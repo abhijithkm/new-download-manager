@@ -1,7 +1,9 @@
 # Download manager: design
 
 Date: 2026-12-22
-Status: draft, waiting for approval
+Status: approved by the owner on 2026-12-22. Changed the same day at the
+owner's request: the app updates itself from its GitHub releases (section
+7.12), and the repository is public.
 Working name: "Download manager" (real name not chosen yet)
 
 Throughout this document, "decided" marks something the owner said or picked.
@@ -42,8 +44,9 @@ sites, and browser capture that reliably takes over downloads.
 
 ### Non-goals
 
-- Other people using it. No installer polish, no auto-update of the app, no
-  store listing for the extension.
+- Other people using it. No installer polish, no store listing for the
+  extension. (The app does update itself, section 7.12. Decided: the owner
+  asked for it after the first release.)
 - Firefox.
 - macOS or Linux.
 - Downloading DRM-protected video (Netflix, Prime Video, Hotstar and
@@ -161,6 +164,14 @@ captured download, the video button, a magnet or `.torrent` link. Adding by
 hand inside the window leaves the window as it is. In the two quiet modes a
 Windows notification says "Download started" with the file name, so a
 capture is never silent. (Call.)
+
+The quiet modes never touch a window that is already on screen. "Minimized"
+only makes sure there is a taskbar button; "minimize to system tray" leaves
+the window wherever it is. (Call.)
+
+A web address given to the app's exe on the command line is added as a
+download and counts as started from outside the window. Until the browser
+extension exists this is the only outside source. (Call.)
 
 ### 5.2 Video
 
@@ -412,6 +423,17 @@ offers "Repair browser link" in Settings.
 - Shut down when done: when nothing is running and nothing is waiting, a
   60-second countdown with a Cancel button, then Windows shuts down. The option switches itself off
   after it fires. (Call.)
+- Details of the above (calls):
+  - Resuming a "Download later" item by hand starts it now and takes the
+    mark off. Pausing one by hand makes it wait for the next start time.
+  - Switching the schedule off pauses nothing that is running.
+  - A stop time earlier than the start time means the window runs past
+    midnight and belongs to the day it starts on.
+  - For shut-down, "waiting" includes "Download later" items while the
+    schedule is on. The countdown starts only after work has finished while
+    the option was on, never when it is switched on with nothing to do.
+    Cancel stops the countdown and leaves the option on. New work arriving
+    during the countdown also stops it.
 
 ### 7.10 Folders by type
 
@@ -436,6 +458,45 @@ Same card style as the main window. Groups:
 - Folders by type: endings and folder per category.
 - Video: preferred quality, "Update video engine".
 - Browser link: connection status per browser, "Repair browser link".
+- Updates: the installed version, what the last check found, "Update
+  automatically" (on by default), "Check now", and "Restart and update"
+  when an update is ready.
+
+A group appears in Settings when the part it controls exists. Capture
+(other than the blocked file types), Video and Browser link arrive with the
+extension and the video work. The blocked file types list is there from the
+start, with a line saying that browser capture uses it. (Call.)
+
+Values are checked in the main process before they are saved: connections 1
+to 16, downloads at the same time 1 to 10, speed limit a whole number of
+KB/s, times as HH:MM, folders as full paths, file endings as letters and
+digits, and no ending in two categories. A refused value shows its reason
+next to the field. (Call.)
+
+### 7.12 App updates
+
+Decided: the app updates itself from the releases of its GitHub repository,
+which is public (decided).
+
+- The standard Electron updater (`electron-updater`) reads the newest
+  release, downloads the installer, checks it against the checksum
+  published with the release, and installs it.
+- With "Update automatically" on: the app checks shortly after it starts
+  and every six hours, downloads a new version in the background, and
+  installs it when the app quits. It never restarts by itself, so running
+  downloads are not interrupted. The header shows "update ready", and
+  Settings offers "Restart and update". (Call.)
+- With it off: nothing is downloaded or installed without a click. "Check
+  now" says whether a newer version exists and offers "Download". (Call.)
+- Restarting to update pauses running downloads; they continue after the
+  restart, like after any restart.
+- A copy of the app that was not installed (a development run) has no
+  updates, and Settings says so.
+- The installer is not code-signed. The updater therefore trusts the
+  release's checksum, which means it trusts whoever can publish releases in
+  the repository. Keep that account secure.
+- Version 0.1.0 has no updater. The first version with one is installed by
+  hand.
 
 ## 8. Safety
 
@@ -492,6 +553,11 @@ Each step ends with something usable.
    shut down when done.
 5. Torrents.
 6. Tray, start with Windows, error handling polish.
+
+Order as built: step 4 came second, straight after step 1, together with
+the tray, "Start with Windows" and app updates (7.12), because the schedule
+and the "when a download starts" choice need the tray. Steps 2, 3 and 5
+follow; what is left of step 6 is error handling polish.
 
 ## 12. Left to the builder
 
