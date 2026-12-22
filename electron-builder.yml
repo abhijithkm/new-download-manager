@@ -31,4 +31,10 @@ nsis:
 toolsets:
   winCodeSign: 1.1.0
 npmRebuild: false
-publish: null
+# Where the installed app looks for newer versions. The build writes this into
+# the app (resources/app-update.yml) and makes latest.yml next to the
+# installer. It uploads nothing: releases are made by hand, see the README.
+publish:
+  provider: github
+  owner: abhijithkm
+  repo: new-download-manager

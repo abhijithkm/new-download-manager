@@ -71,6 +71,26 @@ export interface Settings {
   autoUpdate: boolean
 }
 
+/**
+ * off: this copy was not installed, so it cannot update. idle: nothing newer
+ * known. available: found, not downloaded. ready: downloaded, installs on
+ * quit or on "Restart and update".
+ */
+export type UpdateState =
+  'off' | 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'failed'
+
+export interface UpdateStatus {
+  state: UpdateState
+  currentVersion: string
+  newVersion: string | null
+  /** 0 to 100 while downloading. */
+  percent: number | null
+  /** Why it is off or failed, in plain words. */
+  message: string | null
+  /** When a check last found nothing newer. ISO 8601 UTC. */
+  checkedAt: string | null
+}
+
 export type CategoryRules = Record<Exclude<Category, 'other'>, string[]>
 
 /** The label shown in the window, and also the folder name on disk. */
