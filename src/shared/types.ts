@@ -43,6 +43,9 @@ export interface DownloadRow extends DownloadRecord {
 
 export type NewDownload = Omit<DownloadRecord, 'id' | 'queuePosition'>
 
+/** What adding a download answers: the new row's id, or a message to show. */
+export type AddResult = { ok: true; id: number } | { ok: false; message: string }
+
 export interface Settings {
   connectionsPerDownload: number
   maxSimultaneous: number
