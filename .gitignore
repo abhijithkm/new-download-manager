@@ -6,3 +6,5 @@ out
 *.log*
 resources/bin/
 .superpowers/
+# Reference screenshot for the look: kept on this computer only, not for publishing.
+reference-ui.png

@@ -202,7 +202,9 @@ screenshot). Decided: speed limit, schedule and shut-down controls live in
 Settings, not in the main window.
 
 The reference screenshot is saved next to this document as
-`reference-ui.png`. Take density, icon style and card layout from it.
+`reference-ui.png`, on the owner's computer only: it shows data that is not
+for publishing, so it is not in the repository. Take density, icon style and
+card layout from it.
 
 Style, read from that screenshot (values approximate; the builder samples
 exact ones from the file):
