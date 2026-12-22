@@ -1,0 +1,62 @@
+/*
+ * Colours and sizes, sampled from reference-ui.png.
+ * Components use these variables and no colour values of their own.
+ */
+:root {
+  --page-bg: #eef2fb;
+  --card-bg: #ffffff;
+  --card-border: #e3e8f2;
+  --card-radius: 14px;
+  --control-radius: 10px;
+  --tile-radius: 10px;
+
+  --primary: #2f6fed;
+  --primary-hover: #2660d6;
+  --primary-text: #ffffff;
+  --focus-ring: #9bb8f7;
+
+  --text: #1b2333;
+  --text-muted: #667085;
+  --track: #d9e2f5;
+  --hover-bg: #f4f6fb;
+  --selected-bg: #eaf1fe;
+  --neutral-bg: #f0f2f6;
+  --shadow: 0 8px 24px rgb(27 35 51 / 14%);
+  --backdrop: rgb(27 35 51 / 32%);
+
+  /* The pastel pairs: a pale tile and the strong colour drawn on it. */
+  --blue-bg: #e3edfe;
+  --blue-fg: #2f6fed;
+  --teal-bg: #ddf4f1;
+  --teal-fg: #0e9384;
+  --orange-bg: #fdefe0;
+  --orange-fg: #c2610c;
+  --purple-bg: #efe8fd;
+  --purple-fg: #7c4ddb;
+  --green-bg: #e3f6ea;
+  --green-fg: #1a8a4b;
+  --rose-bg: #fde8f0;
+  --rose-fg: #c9356f;
+  --slate-bg: #eceff5;
+  --slate-fg: #5b6577;
+  --red-bg: #fdeaea;
+  --red-fg: #c92a2a;
+
+  /* One pair per kind of file. */
+  --tile-video-bg: var(--purple-bg);
+  --tile-video-fg: var(--purple-fg);
+  --tile-music-bg: var(--rose-bg);
+  --tile-music-fg: var(--rose-fg);
+  --tile-documents-bg: var(--blue-bg);
+  --tile-documents-fg: var(--blue-fg);
+  --tile-programs-bg: var(--teal-bg);
+  --tile-programs-fg: var(--teal-fg);
+  --tile-archives-bg: var(--orange-bg);
+  --tile-archives-fg: var(--orange-fg);
+  --tile-torrents-bg: var(--green-bg);
+  --tile-torrents-fg: var(--green-fg);
+  --tile-other-bg: var(--slate-bg);
+  --tile-other-fg: var(--slate-fg);
+
+  --font: 'Segoe UI', 'Segoe UI Variable', system-ui, sans-serif;
+}

@@ -1,0 +1,109 @@
+import {
+  factsLine,
+  formatBytes,
+  formatEta,
+  formatSpeed,
+  percent
+} from '../../src/renderer/src/lib/format'
+import { row } from '../helpers/row'
+
+const MB = 1048576
+
+it.each([
+  [null, 'Unknown size'],
+  [0, '0 B'],
+  [900, '900 B'],
+  [2048, '2 KB'],
+  [5 * MB, '5.0 MB'],
+  [85 * MB, '85 MB'],
+  [780140544, '744 MB'],
+  [1288490189, '1.2 GB']
+])('formatBytes(%j) is %j', (n, s) => expect(formatBytes(n)).toBe(s))
+
+it.each([
+  [1023, '1023 B'],
+  [1024, '1 KB'],
+  [MB - 1, '1.0 MB'],
+  [9.96 * MB, '10 MB'],
+  [1023.9 * MB, '1.0 GB'],
+  [5 * 1024 * MB, '5.0 GB']
+])('formatBytes(%j) never shows 1024 of a unit: %j', (n, s) => expect(formatBytes(n)).toBe(s))
+
+it.each([
+  [0, '0 KB/s'],
+  [512000, '500 KB/s'],
+  [8808038, '8.4 MB/s'],
+  [MB - 1, '1.0 MB/s']
+])('formatSpeed(%i) is %s', (n, s) => expect(formatSpeed(n)).toBe(s))
+
+it.each([
+  [0, 8808038 * 52, 8808038, '52 s left'],
+  [0, MB * 1680, MB, '28 min left'],
+  [0, MB * 4320, MB, '1 h 12 min left'],
+  [0, 1000, 0, null],
+  [0, null, 500, null]
+])('formatEta', (d, t, s, want) => expect(formatEta(d, t, s)).toBe(want))
+
+it.each([
+  [0, 59, 1, '59 s left'],
+  [0, 60, 1, '1 min left'],
+  [0, 61, 1, '2 min left'],
+  [0, 3600, 1, '1 h 0 min left'],
+  [0, 1001, 1000, '2 s left'],
+  [1000, 1000, 50, null],
+  [1200, 1000, 50, null]
+])('formatEta at the edges', (d, t, s, want) => expect(formatEta(d, t, s)).toBe(want))
+
+it('writes the facts line for each state', () => {
+  const base = { doneBytes: 780140544, totalBytes: 1288490189, speedBps: 8808038, connections: 8 }
+  expect(factsLine(row({ ...base, status: 'running' }))).toBe(
+    '744 MB of 1.2 GB · 8.4 MB/s · 58 s left · 8 connections'
+  )
+  expect(factsLine(row({ ...base, status: 'paused', speedBps: 0 }))).toBe('744 MB of 1.2 GB · paused')
+  expect(factsLine(row({ totalBytes: 85 * MB, doneBytes: 0, status: 'queued' }))).toBe(
+    '85 MB · waiting in queue'
+  )
+  expect(factsLine(row({ totalBytes: 64 * MB, status: 'done', category: 'music' }))).toBe(
+    '64 MB · saved to Music'
+  )
+  expect(factsLine(row({ status: 'failed', error: 'Network problem' }))).toBe('Network problem')
+})
+
+// Review Focus 2
+it('handles unknown size while running', () => {
+  const r = row({
+    status: 'running',
+    totalBytes: null,
+    doneBytes: 12 * MB,
+    speedBps: 2202010,
+    connections: 1
+  })
+  expect(factsLine(r)).toBe('12 MB · 2.1 MB/s · 1 connection')
+  expect(percent(r)).toBeNull()
+})
+
+it('writes the facts line for the less common states', () => {
+  expect(
+    factsLine(row({ status: 'running', totalBytes: 100 * MB, doneBytes: 50 * MB, connections: 4 }))
+  ).toBe('50 MB of 100 MB · 0 KB/s · 4 connections')
+  expect(factsLine(row({ status: 'queued', totalBytes: 100 * MB, doneBytes: 50 * MB }))).toBe(
+    '50 MB of 100 MB · waiting in queue'
+  )
+  expect(factsLine(row({ status: 'queued', totalBytes: null }))).toBe('Unknown size · waiting in queue')
+  expect(factsLine(row({ status: 'paused', totalBytes: null, doneBytes: 12 * MB }))).toBe(
+    '12 MB · paused'
+  )
+  expect(factsLine(row({ status: 'done', totalBytes: null, doneBytes: 12 * MB, category: 'other' }))).toBe(
+    '12 MB · saved to Other'
+  )
+  expect(factsLine(row({ status: 'failed', error: null }))).toBe('Download failed')
+})
+
+it('gives the percentage as a whole number that reaches 100 only at the end', () => {
+  expect(percent(row({ totalBytes: 1000, doneBytes: 0 }))).toBe(0)
+  expect(percent(row({ totalBytes: 1000, doneBytes: 625 }))).toBe(62)
+  expect(percent(row({ totalBytes: 1000, doneBytes: 999 }))).toBe(99)
+  expect(percent(row({ totalBytes: 1000, doneBytes: 1000 }))).toBe(100)
+  expect(percent(row({ totalBytes: 1000, doneBytes: 1200 }))).toBe(100)
+  expect(percent(row({ totalBytes: 0, doneBytes: 0 }))).toBe(100)
+})
