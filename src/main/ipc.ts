@@ -56,9 +56,12 @@ export function registerIpc(deps: IpcDeps): void {
   }
 
   handle(CHANNELS.list, () => manager.list())
-  handle(CHANNELS.add, (url) => manager.addUrl(asAddress(url)))
+  handle(CHANNELS.add, (url, later) =>
+    manager.addUrl(asAddress(url), { later: later === undefined ? false : asFlag(later) })
+  )
   handle(CHANNELS.pause, (ids) => manager.pause(asIds(ids)))
   handle(CHANNELS.resume, (ids) => manager.resume(asIds(ids)))
+  handle(CHANNELS.setLater, (ids, later) => manager.setLater(asIds(ids), asFlag(later)))
   handle(CHANNELS.retry, (ids) => manager.retry(asIds(ids)))
   handle(CHANNELS.restart, (ids) => manager.restart(asIds(ids)))
   handle(CHANNELS.remove, (ids, deleteFiles) => manager.remove(asIds(ids), asFlag(deleteFiles)))

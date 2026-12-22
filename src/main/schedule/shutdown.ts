@@ -40,7 +40,7 @@ export function createShutdownWatch(deps: {
   seconds?: number
 }): ShutdownWatch {
   const total = deps.seconds ?? COUNTDOWN_SECONDS
-  let wasBusy = false
+  let before: DownloadRow[] = []
   let left: number | null = null
   let timer: ReturnType<typeof setInterval> | null = null
 
@@ -54,7 +54,10 @@ export function createShutdownWatch(deps: {
 
   function tick(): void {
     if (left === null) return
-    if (!deps.settings().shutdownWhenDone) return end()
+    const settings = deps.settings()
+    // A setting changed under the countdown: the option went off, or the
+    // schedule came on and "Download later" items now count as waiting.
+    if (!settings.shutdownWhenDone || isBusy(before, settings.scheduleOn)) return end()
     left -= 1
     if (left > 0) return deps.onCountdown(left)
     end()
@@ -65,13 +68,11 @@ export function createShutdownWatch(deps: {
   return {
     rowsChanged(rows) {
       const settings = deps.settings()
-      if (isBusy(rows, settings.scheduleOn)) {
-        wasBusy = true
-        end()
-        return
-      }
-      const workEnded = wasBusy
-      wasBusy = false
+      // Both lists are judged by today's schedule setting, so changing that
+      // setting never looks like work that finished.
+      const workEnded = isBusy(before, settings.scheduleOn)
+      before = rows
+      if (isBusy(rows, settings.scheduleOn)) return end()
       if (!workEnded || !settings.shutdownWhenDone || left !== null) return
       left = total
       deps.onCountdown(left)

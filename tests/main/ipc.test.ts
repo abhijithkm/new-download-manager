@@ -20,6 +20,10 @@ function fakeManager(): FakeManager {
     addUrl: vi.fn<DownloadManager['addUrl']>(async () => ({ ok: true, id: 1 })),
     pause: vi.fn<DownloadManager['pause']>(async () => {}),
     resume: vi.fn<DownloadManager['resume']>(async () => {}),
+    setLater: vi.fn<DownloadManager['setLater']>(async () => {}),
+    startLater: vi.fn<DownloadManager['startLater']>(async () => {}),
+    pauseLater: vi.fn<DownloadManager['pauseLater']>(async () => {}),
+    settingsChanged: vi.fn<DownloadManager['settingsChanged']>(() => {}),
     retry: vi.fn<DownloadManager['retry']>(async () => {}),
     restart: vi.fn<DownloadManager['restart']>(async () => {}),
     remove: vi.fn<DownloadManager['remove']>(async () => {}),
@@ -70,11 +74,16 @@ beforeEach(() => {
   })
 })
 
-it('registers a handler for every request channel and no others', () => {
-  const { changed, engineChanged, ...requests } = CHANNELS
-  expect([...handlers.keys()].sort()).toEqual(Object.values(requests).sort())
-  expect(handlers.has(changed)).toBe(false)
-  expect(handlers.has(engineChanged)).toBe(false)
+it('registers a handler for every download and engine request channel and no others', () => {
+  const { changed, engineChanged } = CHANNELS
+  const requests = Object.values(CHANNELS).filter(
+    (channel) =>
+      (channel.startsWith('downloads:') || channel.startsWith('engine:')) &&
+      channel !== changed &&
+      channel !== engineChanged
+  )
+  expect(requests).toContain(CHANNELS.setLater)
+  expect([...handlers.keys()].sort()).toEqual(requests.sort())
 })
 
 it('routes each channel to the manager', async () => {
@@ -84,6 +93,22 @@ it('routes each channel to the manager', async () => {
   await invoke(CHANNELS.remove, [3], true)
   expect(manager.remove).toHaveBeenCalledWith([3], true)
   expect(await invoke(CHANNELS.add, 'https://h/a')).toEqual({ ok: true, id: 1 })
+})
+
+it('adds a download for later only when the window says so', async () => {
+  await invoke(CHANNELS.add, 'https://h/a')
+  expect(manager.addUrl).toHaveBeenLastCalledWith('https://h/a', { later: false })
+  await invoke(CHANNELS.add, 'https://h/b', true)
+  expect(manager.addUrl).toHaveBeenLastCalledWith('https://h/b', { later: true })
+  await invoke(CHANNELS.add, 'https://h/c', false)
+  expect(manager.addUrl).toHaveBeenLastCalledWith('https://h/c', { later: false })
+})
+
+it('sets and takes off the "Download later" mark', async () => {
+  await invoke(CHANNELS.setLater, [1, 2], true)
+  expect(manager.setLater).toHaveBeenLastCalledWith([1, 2], true)
+  await invoke(CHANNELS.setLater, [3], false)
+  expect(manager.setLater).toHaveBeenLastCalledWith([3], false)
 })
 
 it('routes the remaining channels', async () => {
@@ -104,6 +129,13 @@ it.each([
   [CHANNELS.add, [42]],
   [CHANNELS.add, ['x'.repeat(9000)]],
   [CHANNELS.add, []],
+  [CHANNELS.add, ['https://h/a', 'yes']],
+  [CHANNELS.add, ['https://h/a', 1]],
+  [CHANNELS.add, ['https://h/a', null]],
+  [CHANNELS.setLater, [[1]]],
+  [CHANNELS.setLater, [[1], 'later']],
+  [CHANNELS.setLater, ['1', true]],
+  [CHANNELS.setLater, [[1.5], true]],
   [CHANNELS.pause, ['1']],
   [CHANNELS.pause, [[1.5]]],
   [CHANNELS.pause, [[1, '2']]],
@@ -121,6 +153,7 @@ it.each([
   expect(manager.addUrl).not.toHaveBeenCalled()
   expect(manager.pause).not.toHaveBeenCalled()
   expect(manager.remove).not.toHaveBeenCalled()
+  expect(manager.setLater).not.toHaveBeenCalled()
   expect(shell.openPath).not.toHaveBeenCalled()
 })
 

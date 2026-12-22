@@ -1,11 +1,14 @@
-import type { AddResult, DownloadRow, EngineStatus } from './types'
+import type { AddResult, DownloadRow, EngineStatus, Settings, UpdateStatus } from './types'
 
 /** Everything the window can ask the main process for. Exposed as window.api. */
 export interface Api {
   listDownloads(): Promise<DownloadRow[]>
-  addUrl(url: string): Promise<AddResult>
+  /** later: mark it "Download later", so it waits for the schedule. */
+  addUrl(url: string, later?: boolean): Promise<AddResult>
   pause(ids: number[]): Promise<void>
   resume(ids: number[]): Promise<void>
+  /** Sets or takes off the "Download later" mark. */
+  setLater(ids: number[], later: boolean): Promise<void>
   retry(ids: number[]): Promise<void>
   restart(ids: number[]): Promise<void>
   remove(ids: number[], deleteFiles: boolean): Promise<void>
@@ -13,9 +16,29 @@ export interface Api {
   openFile(id: number): Promise<void>
   showInFolder(id: number): Promise<void>
   engineStatus(): Promise<EngineStatus>
-  /** Both return a function that stops the updates. */
+
+  getSettings(): Promise<Settings>
+  /** Saves the given settings and answers with all of them. Rejects with the reason when a value is refused. */
+  updateSettings(patch: Partial<Settings>): Promise<Settings>
+  /** Opens the Windows folder dialog. null when it is closed without a choice. */
+  pickFolder(): Promise<string | null>
+
+  updateStatus(): Promise<UpdateStatus>
+  checkForUpdates(): Promise<void>
+  downloadUpdate(): Promise<void>
+  /** Quits, installs the downloaded update and starts the app again. */
+  installUpdate(): Promise<void>
+
+  /** Stops the "shut down when done" countdown. */
+  cancelShutdown(): Promise<void>
+
+  /** Each returns a function that stops the updates. */
   onDownloadsChanged(cb: (rows: DownloadRow[]) => void): () => void
   onEngineStatus(cb: (s: EngineStatus) => void): () => void
+  onSettingsChanged(cb: (settings: Settings) => void): () => void
+  onUpdateStatus(cb: (status: UpdateStatus) => void): () => void
+  /** Seconds until Windows shuts down, or null when no countdown runs. */
+  onShutdownCountdown(cb: (secondsLeft: number | null) => void): () => void
 }
 
 export const CHANNELS = {
@@ -23,6 +46,7 @@ export const CHANNELS = {
   add: 'downloads:add',
   pause: 'downloads:pause',
   resume: 'downloads:resume',
+  setLater: 'downloads:setLater',
   retry: 'downloads:retry',
   restart: 'downloads:restart',
   remove: 'downloads:remove',
@@ -30,8 +54,22 @@ export const CHANNELS = {
   openFile: 'downloads:openFile',
   showInFolder: 'downloads:showInFolder',
   engineStatus: 'engine:status',
+  getSettings: 'settings:get',
+  updateSettings: 'settings:update',
+  pickFolder: 'settings:pickFolder',
+  updateStatus: 'update:status',
+  checkForUpdates: 'update:check',
+  downloadUpdate: 'update:download',
+  installUpdate: 'update:install',
+  cancelShutdown: 'shutdown:cancel',
   /** Main to window: the whole list after a change. */
   changed: 'downloads:changed',
   /** Main to window: the engine's new status. */
-  engineChanged: 'engine:changed'
+  engineChanged: 'engine:changed',
+  /** Main to window: all settings after a change. */
+  settingsChanged: 'settings:changed',
+  /** Main to window: the updater's new status. */
+  updateChanged: 'update:changed',
+  /** Main to window: seconds left before shut-down, or null. */
+  shutdownCountdown: 'shutdown:countdown'
 } as const

@@ -14,9 +14,10 @@ function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
 
 const api: Api = {
   listDownloads: () => ipcRenderer.invoke(CHANNELS.list),
-  addUrl: (url) => ipcRenderer.invoke(CHANNELS.add, url),
+  addUrl: (url, later) => ipcRenderer.invoke(CHANNELS.add, url, later === true),
   pause: (ids) => ipcRenderer.invoke(CHANNELS.pause, ids),
   resume: (ids) => ipcRenderer.invoke(CHANNELS.resume, ids),
+  setLater: (ids, later) => ipcRenderer.invoke(CHANNELS.setLater, ids, later),
   retry: (ids) => ipcRenderer.invoke(CHANNELS.retry, ids),
   restart: (ids) => ipcRenderer.invoke(CHANNELS.restart, ids),
   remove: (ids, deleteFiles) => ipcRenderer.invoke(CHANNELS.remove, ids, deleteFiles),
@@ -24,8 +25,19 @@ const api: Api = {
   openFile: (id) => ipcRenderer.invoke(CHANNELS.openFile, id),
   showInFolder: (id) => ipcRenderer.invoke(CHANNELS.showInFolder, id),
   engineStatus: () => ipcRenderer.invoke(CHANNELS.engineStatus),
+  getSettings: () => ipcRenderer.invoke(CHANNELS.getSettings),
+  updateSettings: (patch) => ipcRenderer.invoke(CHANNELS.updateSettings, patch),
+  pickFolder: () => ipcRenderer.invoke(CHANNELS.pickFolder),
+  updateStatus: () => ipcRenderer.invoke(CHANNELS.updateStatus),
+  checkForUpdates: () => ipcRenderer.invoke(CHANNELS.checkForUpdates),
+  downloadUpdate: () => ipcRenderer.invoke(CHANNELS.downloadUpdate),
+  installUpdate: () => ipcRenderer.invoke(CHANNELS.installUpdate),
+  cancelShutdown: () => ipcRenderer.invoke(CHANNELS.cancelShutdown),
   onDownloadsChanged: (cb) => subscribe(CHANNELS.changed, cb),
-  onEngineStatus: (cb) => subscribe(CHANNELS.engineChanged, cb)
+  onEngineStatus: (cb) => subscribe(CHANNELS.engineChanged, cb),
+  onSettingsChanged: (cb) => subscribe(CHANNELS.settingsChanged, cb),
+  onUpdateStatus: (cb) => subscribe(CHANNELS.updateChanged, cb),
+  onShutdownCountdown: (cb) => subscribe(CHANNELS.shutdownCountdown, cb)
 }
 
 // The window gets exactly this API and nothing else.

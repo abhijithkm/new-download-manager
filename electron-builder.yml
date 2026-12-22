@@ -2,10 +2,12 @@ appId: com.abhijithkm.download-manager
 productName: Download Manager
 directories:
   buildResources: build
-# Only the built app goes into the installer. electron-builder adds package.json
-# and the packages the app needs at run time by itself.
+# Only the built app goes into the installer, with the icon the tray and the
+# notifications show. electron-builder adds package.json and the packages the
+# app needs at run time by itself.
 files:
   - out/**/*
+  - resources/icon.png
 # Copied next to the app, outside app.asar. The main process looks for
 # aria2c.exe in <resources>/bin when the app is packaged.
 extraResources:

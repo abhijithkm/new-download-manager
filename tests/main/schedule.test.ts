@@ -363,6 +363,30 @@ describe('shut down when done', () => {
     r.watch.stop()
   })
 
+  // Nothing finished: the owner changed a setting. A later change of the list must not count either.
+  it('switching the schedule off while "later" downloads wait starts no countdown', () => {
+    const r = rig({ scheduleOn: true })
+    const waiting = [...finished, row({ id: 2, status: 'paused', later: true })]
+    r.watch.rowsChanged(waiting)
+    r.change({ scheduleOn: false })
+    r.watch.rowsChanged(waiting)
+    r.watch.rowsChanged(finished)
+    vi.advanceTimersByTime(300_000)
+    expect(r.seen).toEqual([])
+    expect(r.shutDown).not.toHaveBeenCalled()
+  })
+
+  it('switching the schedule on during the countdown, with "later" downloads waiting, stops it', () => {
+    const r = rig({ scheduleOn: false })
+    r.watch.rowsChanged(running)
+    r.watch.rowsChanged([...finished, row({ id: 2, status: 'paused', later: true })])
+    expect(r.watch.secondsLeft()).toBe(60)
+    r.change({ scheduleOn: true })
+    vi.advanceTimersByTime(300_000)
+    expect(r.watch.secondsLeft()).toBeNull()
+    expect(r.shutDown).not.toHaveBeenCalled()
+  })
+
   it('stop ends a countdown without shutting down', () => {
     const r = rig()
     r.watch.rowsChanged(running)
