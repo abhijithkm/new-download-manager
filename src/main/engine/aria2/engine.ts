@@ -74,6 +74,8 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
   let pollTimer: ReturnType<typeof setInterval> | null = null
   let polling = false
   let disposed = false
+  /** Bytes per second for all jobs together, or null for none. */
+  let speedLimit: number | null = null
 
   function emit(event: EngineEvent): void {
     for (const cb of listeners) cb(event)
@@ -164,11 +166,21 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
     rpc = null
   }
 
+  async function applySpeedLimit(target: Aria2Rpc): Promise<void> {
+    await target.call('aria2.changeGlobalOption', {
+      'max-overall-download-limit': speedLimit === null ? '0' : String(speedLimit)
+    })
+  }
+
   async function connect(): Promise<void> {
     const endpoint = await proc.start()
     try {
       rpc = await connectAria2Rpc(endpoint)
+      // A fresh aria2 knows no limit. It gets one before any job can start.
+      await applySpeedLimit(rpc)
     } catch (err) {
+      rpc?.close()
+      rpc = null
       await proc.stop()
       throw err
     }
@@ -256,6 +268,12 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
       } catch {
         // Already finished or gone; there is nothing left to stop.
       }
+    },
+
+    async setSpeedLimit(bytesPerSecond) {
+      speedLimit = bytesPerSecond === null ? null : Math.max(1, Math.round(bytesPerSecond))
+      // While aria2 is not up there is nothing to tell; connect() applies it.
+      if (rpc && state === 'ready') await applySpeedLimit(rpc)
     },
 
     on(cb) {

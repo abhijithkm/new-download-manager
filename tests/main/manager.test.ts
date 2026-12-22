@@ -75,7 +75,8 @@ async function setup(over: Partial<ManagerDeps> = {}): Promise<Rig> {
     engine,
     probe,
     files,
-    now: over.now ?? (() => new Date('2026-12-22T10:00:00.000Z'))
+    now: over.now ?? (() => new Date('2026-12-22T10:00:00.000Z')),
+    scheduleOpen: over.scheduleOpen
   })
   await m.start()
   return { m, engine, store, files, probe, onDisk }
@@ -200,6 +201,159 @@ describe('settings', () => {
       { fileName: 'a.mp4', category: 'music', folder: 'D:\\Tunes' },
       { fileName: 'b.zip', category: 'archives', folder: `${base}\\Archives` }
     ])
+  })
+})
+
+describe('settings that change while it runs', () => {
+  it('lets a waiting download start when more may run at the same time', async () => {
+    store.setSetting('maxSimultaneous', 1)
+    await m.addUrl('https://h/a.zip')
+    await m.addUrl('https://h/b.zip')
+    expect(m.list().map((r) => r.status)).toEqual(['running', 'queued'])
+    store.setSetting('maxSimultaneous', 2)
+    m.settingsChanged()
+    await settle()
+    expect(m.list().map((r) => r.status)).toEqual(['running', 'running'])
+    expect(engine.started).toHaveLength(2)
+  })
+
+  it('uses the number of connections set at the moment a download starts', async () => {
+    store.setSetting('connectionsPerDownload', 2)
+    await m.addUrl('https://h/a.zip')
+    expect(engine.started[0].connections).toBe(2)
+  })
+})
+
+describe('download later', () => {
+  it('a download added for later waits, and the engine is not asked to start it', async () => {
+    expect(await m.addUrl('https://h/a.zip', { later: true })).toMatchObject({ ok: true })
+    expect(m.list()).toMatchObject([{ later: true, status: 'paused' }])
+    expect(store.listDownloads()).toMatchObject([{ later: true, status: 'paused' }])
+    expect(engine.started).toHaveLength(0)
+  })
+
+  it('starts at once when the schedule window is open', async () => {
+    const rig = await setup({ scheduleOpen: () => true })
+    await rig.m.addUrl('https://h/a.zip', { later: true })
+    expect(rig.m.list()).toMatchObject([{ later: true, status: 'running' }])
+    expect(rig.engine.started).toHaveLength(1)
+  })
+
+  it('marking a running download pauses it while the window is closed', async () => {
+    await m.addUrl('https://h/a.zip')
+    await m.setLater([m.list()[0].id], true)
+    expect(m.list()).toMatchObject([{ later: true, status: 'paused' }])
+    expect(engine.calls).toContain('pause:job-1')
+  })
+
+  it('marking a running download leaves it running while the window is open', async () => {
+    const rig = await setup({ scheduleOpen: () => true })
+    await rig.m.addUrl('https://h/a.zip')
+    await rig.m.setLater([rig.m.list()[0].id], true)
+    expect(rig.m.list()).toMatchObject([{ later: true, status: 'running' }])
+    expect(rig.engine.calls).not.toContain('pause:job-1')
+  })
+
+  it('marking a queued download takes it out of the queue', async () => {
+    store.setSetting('maxSimultaneous', 1)
+    await m.addUrl('https://h/a.zip')
+    await m.addUrl('https://h/b.zip')
+    await m.setLater([m.list()[1].id], true)
+    expect(m.list().map((r) => [r.later, r.status])).toEqual([
+      [false, 'running'],
+      [true, 'paused']
+    ])
+  })
+
+  it('marking a failed download makes it wait for the schedule, without its error', async () => {
+    await m.addUrl('https://h/a.zip')
+    engine.emit({ type: 'failed', jobId: 'job-1', reason: 'Server error' })
+    await m.setLater([m.list()[0].id], true)
+    expect(m.list()).toMatchObject([{ later: true, status: 'paused', error: null }])
+  })
+
+  it('marking a paused or failed download starts it when the window is open', async () => {
+    const rig = await setup({ scheduleOpen: () => true })
+    await rig.m.addUrl('https://h/a.zip')
+    await rig.m.addUrl('https://h/b.zip')
+    const [a, b] = rig.m.list()
+    await rig.m.pause([a.id])
+    rig.engine.emit({ type: 'failed', jobId: 'job-2', reason: 'Server error' })
+    await rig.m.setLater([a.id, b.id], true)
+    expect(rig.m.list()).toMatchObject([
+      { later: true, status: 'running' },
+      { later: true, status: 'running', error: null }
+    ])
+  })
+
+  it('a finished download ignores the mark', async () => {
+    await m.addUrl('https://h/a.zip')
+    engine.emit({ type: 'done', jobId: 'job-1', filePath: `${base}\\Archives\\a.zip` })
+    await m.setLater([m.list()[0].id], true)
+    expect(m.list()).toMatchObject([{ later: false, status: 'done' }])
+  })
+
+  it('taking the mark off leaves the download as it is', async () => {
+    await m.addUrl('https://h/a.zip', { later: true })
+    await m.setLater([m.list()[0].id], false)
+    expect(m.list()).toMatchObject([{ later: false, status: 'paused' }])
+    expect(store.listDownloads()).toMatchObject([{ later: false }])
+  })
+
+  it('resume by hand starts a waiting download now and takes the mark off', async () => {
+    await m.addUrl('https://h/a.zip', { later: true })
+    await m.resume([m.list()[0].id])
+    expect(m.list()).toMatchObject([{ later: false, status: 'running' }])
+  })
+
+  it('the start time starts waiting downloads that carry the mark, and keeps the mark', async () => {
+    await m.addUrl('https://h/a.zip', { later: true })
+    await m.addUrl('https://h/b.zip')
+    await m.pause([m.list()[1].id])
+    await m.startLater()
+    expect(m.list().map((r) => [r.later, r.status])).toEqual([
+      [true, 'running'],
+      [false, 'paused']
+    ])
+  })
+
+  it('the stop time pauses marked downloads that run or wait in the queue, and no others', async () => {
+    const rig = await setup({ scheduleOpen: () => true })
+    rig.store.setSetting('maxSimultaneous', 2)
+    await rig.m.addUrl('https://h/a.zip', { later: true })
+    await rig.m.addUrl('https://h/b.zip')
+    await rig.m.addUrl('https://h/c.zip', { later: true })
+    expect(rig.m.list().map((r) => r.status)).toEqual(['running', 'running', 'queued'])
+    await rig.m.pauseLater()
+    expect(rig.m.list().map((r) => [r.later, r.status])).toEqual([
+      [true, 'paused'],
+      [false, 'running'],
+      [true, 'paused']
+    ])
+    expect(rig.engine.calls.filter((c) => c.startsWith('pause:'))).toEqual(['pause:job-1'])
+  })
+
+  it('a marked download that ran when the app closed waits again if the window has closed since', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dm-manager-'))
+    dirs.push(dir)
+    const kept = openStore(join(dir, 'downloads.db'), defaultSettings(base))
+    stores.push(kept)
+    kept.insertDownload(sample({ fileName: 'a.zip', later: true, status: 'running' }))
+    kept.insertDownload(sample({ fileName: 'b.zip', later: true, status: 'queued' }))
+    kept.insertDownload(sample({ fileName: 'c.zip', status: 'running' }))
+    const rig = await setup({ store: kept })
+    expect(rig.m.list().map((r) => r.status)).toEqual(['paused', 'paused', 'running'])
+    expect(rig.engine.started.map((s) => s.fileName)).toEqual(['c.zip'])
+  })
+
+  it('a marked download that ran when the app closed carries on if the window is still open', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dm-manager-'))
+    dirs.push(dir)
+    const kept = openStore(join(dir, 'downloads.db'), defaultSettings(base))
+    stores.push(kept)
+    kept.insertDownload(sample({ fileName: 'a.zip', later: true, status: 'running' }))
+    const rig = await setup({ store: kept, scheduleOpen: () => true })
+    expect(rig.m.list()).toMatchObject([{ later: true, status: 'running' }])
   })
 })
 

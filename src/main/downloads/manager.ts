@@ -18,15 +18,30 @@ export interface ManagerDeps {
     mkdir(p: string): Promise<void>
   }
   now: () => Date
+  /** Whether the schedule's window is open right now. Without it, never. */
+  scheduleOpen?: () => boolean
 }
 
 export interface DownloadManager {
   /** Call once after launch. */
   start(): Promise<void>
   list(): DownloadRow[]
-  addUrl(url: string): Promise<AddResult>
+  /** later: mark it "Download later"; it then waits unless the schedule's window is open. */
+  addUrl(url: string, options?: { later?: boolean }): Promise<AddResult>
   pause(ids: number[]): Promise<void>
+  /** Paused rows. Started by hand, so a "Download later" mark comes off. */
   resume(ids: number[]): Promise<void>
+  /**
+   * Sets or takes off the "Download later" mark on unfinished rows. A newly
+   * marked row waits while the window is closed and runs while it is open.
+   */
+  setLater(ids: number[], later: boolean): Promise<void>
+  /** The schedule's start time: marked rows that wait go into the queue. */
+  startLater(): Promise<void>
+  /** The schedule's stop time: marked rows that run or wait in the queue are paused. */
+  pauseLater(): Promise<void>
+  /** Call after "downloads at the same time" changed, so waiting rows can start. */
+  settingsChanged(): void
   /** Failed rows; keeps the partial file. */
   retry(ids: number[]): Promise<void>
   /** Any row; deletes the partial file and starts from zero. */
@@ -71,6 +86,7 @@ function nameFromAddress(url: URL): string {
  */
 export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   const { store, engine, probe, files, now } = deps
+  const scheduleOpen = deps.scheduleOpen ?? ((): boolean => false)
   const rows = new Map<number, DownloadRow>()
   const removing = new Set<number>()
   const work = new Map<number, Promise<void>>()
@@ -336,6 +352,19 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     announce()
   }
 
+  /** Stops a row that runs or waits in the queue. The engine work behind it takes its turn. */
+  function pauseRow(row: DownloadRow): void {
+    if (row.status === 'queued') {
+      save(row, { status: 'paused' })
+    } else if (row.status === 'running') {
+      save(row, { status: 'paused', doneBytes: row.doneBytes }, STOPPED)
+      enqueue(row.id, async () => {
+        if (!row.engineJobId || !engine.has(row.engineJobId)) return
+        await engine.pause(row.engineJobId)
+      })
+    }
+  }
+
   function isTaken(candidate: string): boolean {
     if (files.exists(candidate)) return true
     const wanted = candidate.toLowerCase()
@@ -349,9 +378,17 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     async start() {
       engineStatus = engine.status()
       // Nothing is running in a freshly started engine, whatever the store says.
+      const open = scheduleOpen()
       for (const row of rows.values()) {
-        if (row.status === 'running') save(row, { status: 'queued', engineJobId: null })
-        else if (row.engineJobId) saveQuietly(row, { engineJobId: null })
+        const wasActive = row.status === 'running' || row.status === 'queued'
+        if (row.later && wasActive && !open) {
+          // Its window closed while the app was not running.
+          save(row, { status: 'paused', engineJobId: null })
+        } else if (row.status === 'running') {
+          save(row, { status: 'queued', engineJobId: null })
+        } else if (row.engineJobId) {
+          saveQuietly(row, { engineJobId: null })
+        }
       }
       started = true
       await finish([...rows.keys()])
@@ -359,7 +396,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
 
     list,
 
-    async addUrl(text) {
+    async addUrl(text, options = {}) {
+      const later = options.later === true
       let url: URL
       try {
         url = new URL(text.trim())
@@ -399,7 +437,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         category,
         totalBytes,
         doneBytes: 0,
-        status: 'queued',
+        status: later && !scheduleOpen() ? 'paused' : 'queued',
         engine: 'aria2',
         engineJobId: null,
         resumable,
@@ -407,7 +445,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         note: resumable === false ? NO_RESUME_NOTE : null,
         error: null,
         headers: {},
-        later: false,
+        later,
         addedAt: now().toISOString(),
         finishedAt: null
       })
@@ -418,25 +456,58 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     },
 
     async pause(ids) {
-      for (const row of selected(ids)) {
-        if (row.status === 'queued') {
-          save(row, { status: 'paused' })
-        } else if (row.status === 'running') {
-          save(row, { status: 'paused', doneBytes: row.doneBytes }, STOPPED)
-          enqueue(row.id, async () => {
-            if (!row.engineJobId || !engine.has(row.engineJobId)) return
-            await engine.pause(row.engineJobId)
-          })
-        }
-      }
+      for (const row of selected(ids)) pauseRow(row)
       await finish(ids)
     },
 
     async resume(ids) {
       for (const row of selected(ids)) {
-        if (row.status === 'paused') save(row, { status: 'queued' })
+        if (row.status === 'paused') save(row, { status: 'queued', later: false })
       }
       await finish(ids)
+    },
+
+    async setLater(ids, later) {
+      for (const row of selected(ids)) {
+        if (row.status === 'done' || row.later === later) continue
+        save(row, { later })
+        if (!later) continue
+        if (scheduleOpen()) {
+          // The window is open: a marked row that stands still starts now.
+          if (row.status === 'paused') save(row, { status: 'queued' })
+          else if (row.status === 'failed') save(row, { status: 'queued', error: null })
+        } else if (row.status === 'failed') {
+          save(row, { status: 'paused', error: null })
+        } else {
+          pauseRow(row)
+        }
+      }
+      await finish(ids)
+    },
+
+    async startLater() {
+      const ids: number[] = []
+      for (const row of visible()) {
+        if (!row.later || row.status !== 'paused') continue
+        save(row, { status: 'queued' })
+        ids.push(row.id)
+      }
+      await finish(ids)
+    },
+
+    async pauseLater() {
+      const ids: number[] = []
+      for (const row of visible()) {
+        if (!row.later || (row.status !== 'running' && row.status !== 'queued')) continue
+        pauseRow(row)
+        ids.push(row.id)
+      }
+      await finish(ids)
+    },
+
+    settingsChanged() {
+      pump()
+      announce()
     },
 
     async retry(ids) {

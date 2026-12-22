@@ -6,7 +6,7 @@ export type FakeEngine = Engine & {
   emit(e: EngineEvent): void
   /** Every spec passed to start(), in order. */
   started: EngineJobSpec[]
-  /** 'start:job-1', 'pause:job-1' and so on, in order. */
+  /** 'start:job-1', 'pause:job-1', 'limit:65536', 'limit:off' and so on, in order. */
   calls: string[]
 }
 
@@ -44,6 +44,9 @@ export function createFakeEngine(): FakeEngine {
     async cancel(jobId) {
       calls.push(`cancel:${jobId}`)
       live.delete(jobId)
+    },
+    async setSpeedLimit(bytesPerSecond) {
+      calls.push(bytesPerSecond === null ? 'limit:off' : `limit:${bytesPerSecond}`)
     },
     on(cb) {
       listeners.add(cb)

@@ -210,6 +210,32 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     expect(() => rmSync(join(folder, 'd.bin'))).not.toThrow()
   })
 
+  it('holds downloads to the speed limit, and lets go when it is lifted', async () => {
+    const s = await serve({
+      '/slow.bin': { body: randomBytes(384 * 1024) },
+      '/fast.bin': { body: randomBytes(384 * 1024) }
+    })
+    await engine.setSpeedLimit(64 * 1024)
+    const limited = Date.now()
+    await events.waitFor('done', await engine.start(spec(s.url('/slow.bin'), 'slow.bin')))
+    expect(Date.now() - limited).toBeGreaterThan(3000)
+
+    await engine.setSpeedLimit(null)
+    const free = Date.now()
+    await events.waitFor('done', await engine.start(spec(s.url('/fast.bin'), 'fast.bin')))
+    expect(Date.now() - free).toBeLessThan(3000)
+  })
+
+  it('applies the speed limit again after a crash', async () => {
+    await engine.setSpeedLimit(64 * 1024)
+    process.kill(engine.pid()!)
+    await events.waitFor('restarted')
+    const s = await serve({ '/after.bin': { body: randomBytes(384 * 1024) } })
+    const started = Date.now()
+    await events.waitFor('done', await engine.start(spec(s.url('/after.bin'), 'after.bin')))
+    expect(Date.now() - started).toBeGreaterThan(3000)
+  })
+
   it('restarts after a crash and announces it', async () => {
     process.kill(engine.pid()!)
     await events.waitForStatus('restarting')

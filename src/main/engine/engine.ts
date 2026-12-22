@@ -47,6 +47,11 @@ export interface Engine {
   resume(jobId: string): Promise<void>
   /** Stops the job. Leaves its files on disk. */
   cancel(jobId: string): Promise<void>
+  /**
+   * Bytes per second for all jobs together; null for no limit. Holds from
+   * now on, also across a restart of the engine.
+   */
+  setSpeedLimit(bytesPerSecond: number | null): Promise<void>
   on(cb: (e: EngineEvent) => void): () => void
   dispose(): Promise<void>
 }
