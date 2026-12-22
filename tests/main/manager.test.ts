@@ -504,3 +504,124 @@ describe('telling listeners', () => {
     expect(seen).not.toHaveBeenCalled()
   })
 })
+
+describe('found in review', () => {
+  function progress(jobId: string, doneBytes: number): void {
+    engine.emit({
+      type: 'progress',
+      jobId,
+      doneBytes,
+      totalBytes: 1000,
+      speedBps: 1,
+      connections: 1
+    })
+  }
+
+  it('starts each waiting row once when the engine is ready before start() runs', async () => {
+    const first = await setup()
+    for (const n of [1, 2, 3, 4, 5]) {
+      first.store.insertDownload(sample({ fileName: `${n}.zip`, url: `https://h/${n}.zip` }))
+    }
+    // As in the app: the manager is created, the engine reports ready, then start() runs.
+    const late = createFakeEngine()
+    late.emit({ type: 'status', status: 'down' })
+    const again = createDownloadManager({
+      store: first.store,
+      engine: late,
+      probe: first.probe,
+      files: first.files,
+      now: () => new Date('2026-12-22T10:00:00.000Z')
+    })
+    late.emit({ type: 'status', status: 'ready' })
+    await again.start()
+    await settle()
+    expect(late.calls).toEqual(['start:job-1', 'start:job-2', 'start:job-3'])
+    expect(again.list().map((r) => r.status)).toEqual([
+      'running',
+      'running',
+      'running',
+      'queued',
+      'queued'
+    ])
+  })
+
+  it("does not give a finished row's name to a new download", async () => {
+    probe.mockImplementation(async (url) => okProbe(url, { fileName: 'download.pdf' }))
+    await m.addUrl('https://one.example/get?id=1')
+    engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+    // The finished file was moved away by hand: nothing is on disk under that name now.
+    await m.addUrl('https://two.example/get?id=2')
+    expect(m.list().map((r) => r.fileName)).toEqual(['download.pdf', 'download (1).pdf'])
+  })
+
+  it('starts again from zero after a pause when the server cannot resume', async () => {
+    probe.mockImplementation(async (url) => okProbe(url, { resumable: false, validator: null }))
+    await m.addUrl('https://h/a.zip')
+    const row = m.list()[0]
+    progress('job-1', 400)
+    await m.pause([row.id])
+    await m.resume([row.id])
+    expect(engine.calls).toEqual(['start:job-1', 'pause:job-1', 'cancel:job-1', 'start:job-2'])
+    expect(files.remove).toHaveBeenCalledWith(`${row.folder}\\a.zip`)
+    expect(m.list()[0]).toMatchObject({
+      status: 'running',
+      doneBytes: 0,
+      note: 'Resume not available for this server'
+    })
+  })
+
+  it('retry starts from zero when the server cannot resume', async () => {
+    probe.mockImplementation(async (url) => okProbe(url, { resumable: false, validator: null }))
+    await m.addUrl('https://h/a.zip')
+    const row = m.list()[0]
+    progress('job-1', 400)
+    engine.emit({ type: 'failed', jobId: 'job-1', reason: 'Network problem' })
+    await m.retry([row.id])
+    expect(files.remove).toHaveBeenCalledWith(`${row.folder}\\a.zip`)
+    expect(m.list()[0]).toMatchObject({ status: 'running', doneBytes: 0 })
+    expect(engine.started[1]).toMatchObject({ fileName: 'a.zip', continuePartial: false })
+  })
+
+  it('asks the engine to continue only a partial file of its own', async () => {
+    const first = await setup()
+    first.store.insertDownload(sample({ status: 'running', doneBytes: 400 }))
+    first.store.insertDownload(sample({ fileName: 'b.zip', url: 'https://h/b.zip' }))
+    const again = await setup({ store: first.store })
+    expect(again.engine.started.map((s) => s.continuePartial)).toEqual([true, false])
+  })
+
+  it('takes a new name when another file appeared under its name while it waited', async () => {
+    for (const name of ['a', 'b', 'c', 'd']) await m.addUrl(`https://h/${name}.zip`)
+    const waiting = m.list()[3]
+    expect(waiting.status).toBe('queued')
+    // Something else saved a file under the waiting row's name.
+    onDisk.add(`${waiting.folder}\\d.zip`)
+    engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+    await settle()
+    expect(engine.started[3]).toMatchObject({ fileName: 'd (1).zip', continuePartial: false })
+    expect(m.list()[3]).toMatchObject({ fileName: 'd (1).zip', status: 'running' })
+    expect(files.remove).not.toHaveBeenCalled()
+  })
+
+  it('starts again when the download finishes while a restart waits its turn', async () => {
+    await m.addUrl('https://h/a.zip')
+    const row = m.list()[0]
+    let release = (): void => {}
+    // The engine takes a moment to pause.
+    engine.pause = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    void m.pause([row.id])
+    await Promise.resolve()
+    const restarting = m.restart([row.id])
+    // The last bytes land before the pause takes hold.
+    engine.emit({ type: 'done', jobId: 'job-1', filePath: `${row.folder}\\a.zip` })
+    release()
+    await restarting
+    await settle()
+    expect(m.list()[0]).toMatchObject({ status: 'running', doneBytes: 0, finishedAt: null })
+    expect(engine.started).toHaveLength(2)
+    expect(engine.calls.filter((c) => c.startsWith('resume:'))).toEqual([])
+  })
+})

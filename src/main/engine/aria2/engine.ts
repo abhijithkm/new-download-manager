@@ -226,6 +226,7 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
         out: spec.fileName,
         split: connections,
         'max-connection-per-server': connections,
+        continue: spec.continuePartial ? 'true' : 'false',
         header: Object.entries(spec.headers).map(([name, value]) => `${name}: ${value}`)
       })
       jobs.set(gid, { filePath: path.join(spec.folder, spec.fileName), totalKnown: false })

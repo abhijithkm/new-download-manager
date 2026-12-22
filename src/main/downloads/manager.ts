@@ -75,8 +75,12 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   const removing = new Set<number>()
   const work = new Map<number, Promise<void>>()
   const progressSavedAt = new Map<number, number>()
+  /** Rows with a launch waiting its turn. A row never has two. */
+  const launching = new Set<number>()
   const listeners = new Set<(rows: DownloadRow[]) => void>()
   let engineStatus: EngineStatus = engine.status()
+  /** Nothing is started before start() has put the stored rows in order. */
+  let started = false
   let changed = false
   let progressTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -143,7 +147,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   // ---- starting ---------------------------------------------------------------
 
   function pump(): void {
-    if (engineStatus !== 'ready') return
+    if (!started || engineStatus !== 'ready') return
     const max = store.getSetting('maxSimultaneous')
     const ordered = visible()
     let running = ordered.filter((row) => row.status === 'running').length
@@ -153,6 +157,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       save(row, { status: 'running' })
       running++
       const id = row.id
+      if (launching.has(id)) continue
+      launching.add(id)
       enqueue(id, () => launch(id))
     }
   }
@@ -183,23 +189,35 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   }
 
   async function launch(id: number): Promise<void> {
+    launching.delete(id)
     const row = rows.get(id)
     if (!row || removing.has(id) || row.status !== 'running') return
     try {
-      if (row.doneBytes > 0 && row.validator) {
+      if (row.resumable === false && row.doneBytes > 0) {
+        // This server cannot carry on with a file: what is there is no use.
+        await discardPartial(row)
+        save(row, { doneBytes: 0 })
+        if (removing.has(id) || row.status !== 'running') return
+      } else if (row.doneBytes > 0 && row.validator) {
         await startOverIfChanged(row)
         if (removing.has(id) || row.status !== 'running') return
       }
       if (row.engineJobId && engine.has(row.engineJobId)) {
         await engine.resume(row.engineJobId)
       } else {
+        const continuePartial = row.doneBytes > 0 || files.exists(controlFileFor(fullPath(row)))
+        if (!continuePartial && files.exists(fullPath(row))) {
+          // A file that is not this download's own is under its name now. It stays as it is.
+          save(row, { fileName: path.basename(uniquePath(row.folder, row.fileName, isTaken)) })
+        }
         await files.mkdir(row.folder)
         const jobId = await engine.start({
           url: row.url,
           folder: row.folder,
           fileName: row.fileName,
           connections: store.getSetting('connectionsPerDownload'),
-          headers: row.headers
+          headers: row.headers,
+          continuePartial
         })
         saveQuietly(row, { engineJobId: jobId })
       }
@@ -322,7 +340,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     if (files.exists(candidate)) return true
     const wanted = candidate.toLowerCase()
     for (const row of rows.values()) {
-      if (row.status !== 'done' && fullPath(row).toLowerCase() === wanted) return true
+      if (fullPath(row).toLowerCase() === wanted) return true
     }
     return false
   }
@@ -335,6 +353,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         if (row.status === 'running') save(row, { status: 'queued', engineJobId: null })
         else if (row.engineJobId) saveQuietly(row, { engineJobId: null })
       }
+      started = true
       await finish([...rows.keys()])
     },
 
@@ -440,9 +459,14 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           try {
             await discardPartial(row)
             save(row, { doneBytes: 0 })
+            // The download may have ended while this waited its turn. Its file is gone now.
+            if (row.status === 'done' || row.status === 'failed') {
+              save(row, { status: 'queued', error: null, finishedAt: null })
+            }
           } catch (err) {
             save(row, { status: 'failed', error: messageOf(err) })
           } finally {
+            pump()
             announce()
           }
         })

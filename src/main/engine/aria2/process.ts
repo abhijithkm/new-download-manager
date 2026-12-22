@@ -47,9 +47,15 @@ function argumentsFor(port: number, secret: string): string[] {
     `--stop-with-process=${process.pid}`,
     // The app's own queue decides what runs.
     '--max-concurrent-downloads=100',
-    '--continue=true',
+    // A job continues a file only when it says so: a file that is merely
+    // under the same name is never taken over.
+    '--continue=false',
     '--auto-file-renaming=false',
     '--allow-overwrite=false',
+    // The answer to an address is saved as it is. A metalink or torrent
+    // answer must not make aria2 fetch files nobody asked for.
+    '--follow-metalink=false',
+    '--follow-torrent=false',
     '--file-allocation=none',
     '--auto-save-interval=10',
     '--max-tries=5',

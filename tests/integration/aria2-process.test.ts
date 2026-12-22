@@ -27,6 +27,18 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     await p.stop()
   })
 
+  it('follows neither metalink nor torrent answers, and continues a file only when a job asks', async () => {
+    const p = create()
+    const rpc = await connectAria2Rpc(await p.start())
+    const options = await rpc.call<Record<string, string>>('aria2.getGlobalOption')
+    expect(options).toMatchObject({
+      'follow-metalink': 'false',
+      'follow-torrent': 'false',
+      continue: 'false'
+    })
+    rpc.close()
+  })
+
   it('uses a different secret each start and refuses a wrong one', async () => {
     const p = create()
     const a = await p.start()

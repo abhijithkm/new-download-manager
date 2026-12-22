@@ -5,6 +5,7 @@ const REASONS: Record<string, string> = {
   '6': 'Network problem',
   '8': 'Server does not allow resuming',
   '9': 'Disk full',
+  '13': 'A file with this name is already there',
   '19': 'Server name could not be found',
   '22': 'Server gave an unexpected answer',
   '23': 'Server gave an unexpected answer',

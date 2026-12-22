@@ -596,6 +596,8 @@ input {
 .dialog-text {
   margin-bottom: 14px;
   color: var(--text-muted);
+  /* A long file name must not push the dialog wider than the window. */
+  overflow-wrap: anywhere;
 }
 
 .field-label {

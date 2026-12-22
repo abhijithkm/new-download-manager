@@ -11,6 +11,7 @@ it.each([
   ['22', '', 'Server gave an unexpected answer'],
   ['23', '', 'Server gave an unexpected answer'],
   ['29', '', 'Server is busy, try later'],
+  ['13', '', 'A file with this name is already there'],
   ['1', 'something odd', 'something odd'],
   ['1', '', 'Download failed']
 ])('reasonFor(%s) is %s', (c, m, want) => expect(reasonFor(c, m)).toBe(want))

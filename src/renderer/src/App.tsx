@@ -7,6 +7,7 @@ import { DeleteDialog } from './components/DeleteDialog'
 import { DownloadList, type RowAction } from './components/DownloadList'
 import type { SelectHow } from './components/DownloadRow'
 import { Header } from './components/Header'
+import { RestartDialog } from './components/RestartDialog'
 import { SummaryTiles } from './components/SummaryTiles'
 import { Toolbar } from './components/Toolbar'
 import { countByCategory, summarize } from './lib/summary'
@@ -33,6 +34,7 @@ function App(): React.JSX.Element {
   const anchor = useRef<number | null>(null)
   const [adding, setAdding] = useState(false)
   const [deleting, setDeleting] = useState<number[] | null>(null)
+  const [restarting, setRestarting] = useState<RowData | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
   useEffect(() => {
@@ -155,7 +157,9 @@ function App(): React.JSX.Element {
         })
         break
       case 'restart':
-        run(() => window.api.restart([row.id]))
+        // Restart deletes what is on disk, so it asks first when there is something to lose.
+        if (row.status === 'done' || row.doneBytes > 0) setRestarting(row)
+        else run(() => window.api.restart([row.id]))
         break
       case 'retry':
         run(() => window.api.retry([row.id]))
@@ -226,6 +230,18 @@ function App(): React.JSX.Element {
           count={deleting.length}
           onConfirm={confirmDelete}
           onClose={() => setDeleting(null)}
+        />
+      )}
+      {restarting && (
+        <RestartDialog
+          fileName={restarting.fileName}
+          finished={restarting.status === 'done'}
+          onConfirm={() => {
+            const id = restarting.id
+            setRestarting(null)
+            run(() => window.api.restart([id]))
+          }}
+          onClose={() => setRestarting(null)}
         />
       )}
     </div>

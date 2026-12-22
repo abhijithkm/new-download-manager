@@ -6,6 +6,12 @@ export interface EngineJobSpec {
   fileName: string
   connections: number
   headers: Record<string, string>
+  /**
+   * true: the file under this name is this download's own partial file,
+   * carry on with it. false: start from zero, and fail rather than touch a
+   * file that is already there.
+   */
+  continuePartial: boolean
 }
 
 export type EngineEvent =
@@ -34,7 +40,7 @@ export interface Engine {
   init(): Promise<void>
   /** 'down' until init succeeds. */
   status(): EngineStatus
-  /** Returns the jobId. Continues a partial file if one is there. */
+  /** Returns the jobId. Continues a partial file only if the spec says so. */
   start(spec: EngineJobSpec): Promise<string>
   has(jobId: string): boolean
   pause(jobId: string): Promise<void>

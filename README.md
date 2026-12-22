@@ -11,7 +11,7 @@ capture, video capture, settings, torrents and the tray come in later plans. The
 ## What you need
 
 - Windows 10 or 11
-- Node.js 22.12 or newer (built and tested with Node.js 26)
+- Node.js 22.13 or newer (built and tested with Node.js 26)
 - PowerShell 7 (`pwsh`)
 
 ## Set up

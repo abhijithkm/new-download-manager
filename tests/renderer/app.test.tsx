@@ -475,6 +475,31 @@ describe('the row menu', () => {
     expect(api.retry).toHaveBeenCalledWith([4])
   })
 
+  it('asks before restarting a finished download, and restarts it on Restart', async () => {
+    const { api } = renderApp([row({ id: 4, fileName: 'a.zip', status: 'done', doneBytes: 1000 })])
+    await user.click(await screen.findByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Restart' }))
+    const dialog = screen.getByRole('dialog', { name: 'Restart this download?' })
+    expect(api.restart).not.toHaveBeenCalled()
+    expect(dialog).toHaveTextContent('a.zip is deleted from disk and downloaded again from zero.')
+    await user.click(within(dialog).getByRole('button', { name: 'Restart' }))
+    expect(api.restart).toHaveBeenCalledWith([4])
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('asks before restarting a download that has data, and leaves it on Cancel', async () => {
+    const { api } = renderApp([row({ id: 4, fileName: 'a.zip', status: 'paused', doneBytes: 400 })])
+    await user.click(await screen.findByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Restart' }))
+    const dialog = screen.getByRole('dialog', { name: 'Restart this download?' })
+    expect(dialog).toHaveTextContent(
+      'The part of a.zip downloaded so far is deleted and the download starts again from zero.'
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(api.restart).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('offers Show in folder, Copy address and Restart, and Retry only on a failed row', async () => {
     const { api } = renderApp([
       row({ id: 4, fileName: 'a.zip', status: 'running', url: 'https://h/a.zip' })

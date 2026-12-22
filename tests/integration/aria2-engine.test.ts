@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAria2Engine } from '../../src/main/engine/aria2/engine'
@@ -73,7 +73,7 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
   }
 
   function spec(url: string, name: string): EngineJobSpec {
-    return { url, folder, fileName: name, connections: 4, headers: {} }
+    return { url, folder, fileName: name, connections: 4, headers: {}, continuePartial: false }
   }
 
   beforeEach(async () => {
@@ -145,7 +145,7 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     engine = createAria2Engine(ARIA2)
     await engine.init()
     events = collect(engine)
-    const id = await engine.start(spec(s.url('/c.bin'), 'c.bin'))
+    const id = await engine.start({ ...spec(s.url('/c.bin'), 'c.bin'), continuePartial: true })
     expect(readFileSync((await events.waitFor('done', id)).filePath).equals(body)).toBe(true)
     const sent = s.requests('/c.bin').reduce((n, r) => n + r.bytesSent, 0)
     expect(sent).toBeLessThan(body.length * 1.5)
@@ -170,6 +170,17 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     const progress = events.all('progress')
     expect(progress.every((p) => p.totalBytes === null)).toBe(true)
     expect(progress.at(-1)!.doneBytes).toBe(body.length)
+  })
+
+  it('does not touch a file that is already under the name', async () => {
+    const theirs = randomBytes(2200)
+    writeFileSync(join(folder, 'own.bin'), theirs)
+    const s = await serve({ '/own.bin': { body: randomBytes(200 * 1024) } })
+    const id = await engine.start(spec(s.url('/own.bin'), 'own.bin'))
+    expect((await events.waitFor('failed', id)).reason).toBe(
+      'A file with this name is already there'
+    )
+    expect(readFileSync(join(folder, 'own.bin')).equals(theirs)).toBe(true)
   })
 
   it('fails with a plain reason on 404', async () => {
