@@ -1,6 +1,8 @@
 import { win32 as path } from 'node:path'
 
 const RESERVED_DEVICE_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+// Control characters are exactly what this pattern is for: Windows refuses them in a name.
+// eslint-disable-next-line no-control-regex
 const FORBIDDEN_CHARACTERS = /[\u0000-\u001f\u007f<>:"|?*]/g
 const MAX_LENGTH = 180
 const MAX_NUMBERED_TRIES = 100000

@@ -45,7 +45,11 @@ it('keeps changes after closing and reopening', () => {
 
 it('returns the whole record, with empty fields as null', () => {
   const a = store.insertDownload(sample({ totalBytes: null, resumable: false }))
-  expect(a).toEqual({ ...sample({ totalBytes: null, resumable: false }), id: a.id, queuePosition: 1 })
+  expect(a).toEqual({
+    ...sample({ totalBytes: null, resumable: false }),
+    id: a.id,
+    queuePosition: 1
+  })
 })
 
 it('updateDownload returns the changed record and refuses an unknown id', () => {

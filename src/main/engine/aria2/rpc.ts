@@ -79,7 +79,9 @@ export function connectAria2Rpc(endpoint: Aria2Endpoint): Promise<Aria2Rpc> {
         if (!waiting) return
         pending.delete(message.id)
         if (message.error) {
-          waiting.reject(Object.assign(new Error(message.error.message), { code: message.error.code }))
+          waiting.reject(
+            Object.assign(new Error(message.error.message), { code: message.error.code })
+          )
         } else {
           waiting.resolve(message.result)
         }

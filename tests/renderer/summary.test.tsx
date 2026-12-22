@@ -36,7 +36,11 @@ it('leaves paused and failed rows out of active and queued', () => {
 
 it('counts by category', () => {
   expect(
-    countByCategory([row({ category: 'video' }), row({ category: 'video' }), row({ category: 'other' })])
+    countByCategory([
+      row({ category: 'video' }),
+      row({ category: 'video' }),
+      row({ category: 'other' })
+    ])
   ).toMatchObject({ all: 3, video: 2, music: 0, other: 1 })
 })
 

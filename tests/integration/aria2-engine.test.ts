@@ -17,7 +17,13 @@ const MB = 1024 * 1024
 
 type EventOf<T extends EngineEvent['type']> = Extract<EngineEvent, { type: T }>
 
-function collect(engine: Engine) {
+interface Collected {
+  all<T extends EngineEvent['type']>(type: T): EventOf<T>[]
+  waitFor<T extends EngineEvent['type']>(type: T, jobId?: string): Promise<EventOf<T>>
+  waitForStatus(status: EngineStatus): Promise<void>
+}
+
+function collect(engine: Engine): Collected {
   const seen: EngineEvent[] = []
   engine.on((e) => seen.push(e))
   return {
@@ -57,7 +63,7 @@ function sleep(ms: number): Promise<void> {
 describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
   let folder: string
   let engine: ReturnType<typeof createAria2Engine>
-  let events: ReturnType<typeof collect>
+  let events: Collected
   const servers: RangeServer[] = []
 
   async function serve(routes: Record<string, RouteSpec>): Promise<RangeServer> {
@@ -211,7 +217,13 @@ it('reports down, without throwing, when the program is missing', async () => {
   expect(e.status()).toBe('down')
   expect(seen).toContainEqual({ type: 'status', status: 'down' })
   await expect(
-    e.start({ url: 'http://127.0.0.1/x', folder: 'C:\\dl', fileName: 'x', connections: 1, headers: {} })
+    e.start({
+      url: 'http://127.0.0.1/x',
+      folder: 'C:\\dl',
+      fileName: 'x',
+      connections: 1,
+      headers: {}
+    })
   ).rejects.toThrow('Download engine is not running')
 })
 

@@ -23,7 +23,9 @@ export function createFakeEngine(): FakeEngine {
     kind: 'aria2',
     started,
     calls,
-    async init() {},
+    async init() {
+      // Nothing to start: the fake is ready from the first moment.
+    },
     status: () => status,
     async start(spec) {
       const id = `job-${next++}`
@@ -47,7 +49,9 @@ export function createFakeEngine(): FakeEngine {
       listeners.add(cb)
       return () => void listeners.delete(cb)
     },
-    async dispose() {},
+    async dispose() {
+      // Nothing to stop.
+    },
     emit(e) {
       if (e.type === 'status') status = e.status
       if (e.type === 'done' || e.type === 'failed') live.delete(e.jobId)

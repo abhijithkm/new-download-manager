@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest'
 import type { DownloadManager } from '../../src/main/downloads/manager'
 import { registerIpc } from '../../src/main/ipc'
 import { CHANNELS } from '../../src/shared/api'
@@ -7,7 +8,11 @@ import { row } from '../helpers/row'
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown
 
-function fakeManager() {
+type FakeManager = { [K in keyof DownloadManager]: Mock<DownloadManager[K]> } & {
+  emitChanged(rows: DownloadRow[]): void
+}
+
+function fakeManager(): FakeManager {
   let listener: ((rows: DownloadRow[]) => void) | null = null
   return {
     start: vi.fn<DownloadManager['start']>(async () => {}),
@@ -32,7 +37,7 @@ function fakeManager() {
 }
 
 let handlers: Map<string, Handler>
-let manager: ReturnType<typeof fakeManager>
+let manager: FakeManager
 let engine: FakeEngine
 let shell: {
   openPath: ReturnType<typeof vi.fn<(path: string) => Promise<string>>>
@@ -131,7 +136,9 @@ it('opens a finished file and ignores unfinished rows', async () => {
 })
 
 it('says so when a finished file cannot be opened', async () => {
-  manager.list.mockReturnValue([row({ id: 2, status: 'done', folder: 'C:\\dl', fileName: 'a.zip' })])
+  manager.list.mockReturnValue([
+    row({ id: 2, status: 'done', folder: 'C:\\dl', fileName: 'a.zip' })
+  ])
   shell.openPath.mockResolvedValue('Failed to open path')
   await expect(invoke(CHANNELS.openFile, 2)).rejects.toThrow('Could not open the file')
 })

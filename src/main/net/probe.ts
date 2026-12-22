@@ -54,7 +54,11 @@ function nameFromUrl(url: string): string {
   return decodeOrNull(segment) ?? segment
 }
 
-function fileNameFor(disposition: string | null, finalUrl: string, mimeType: string | null): string {
+function fileNameFor(
+  disposition: string | null,
+  finalUrl: string,
+  mimeType: string | null
+): string {
   const name = cleanFileName(nameFromDisposition(disposition) ?? nameFromUrl(finalUrl))
   if (path.extname(name) !== '') return name
   const ending = mimeType ? ENDING_BY_TYPE[mimeType] : undefined

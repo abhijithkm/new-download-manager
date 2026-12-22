@@ -14,7 +14,15 @@ const STOP_POLL_MS = 50
 const NOT_RUNNING = 'Download engine is not running'
 
 const PROGRESS_KEYS = ['gid', 'completedLength', 'totalLength', 'downloadSpeed', 'connections']
-const RESULT_KEYS = ['gid', 'status', 'completedLength', 'totalLength', 'files', 'errorCode', 'errorMessage']
+const RESULT_KEYS = [
+  'gid',
+  'status',
+  'completedLength',
+  'totalLength',
+  'files',
+  'errorCode',
+  'errorMessage'
+]
 
 interface Job {
   filePath: string
@@ -210,7 +218,9 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
     status: () => state,
 
     async start(spec: EngineJobSpec) {
-      const connections = String(Math.min(MAX_CONNECTIONS, Math.max(1, Math.round(spec.connections))))
+      const connections = String(
+        Math.min(MAX_CONNECTIONS, Math.max(1, Math.round(spec.connections)))
+      )
       const gid = await connected().call<string>('aria2.addUri', [spec.url], {
         dir: spec.folder,
         out: spec.fileName,

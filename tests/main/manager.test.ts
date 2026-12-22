@@ -65,7 +65,8 @@ async function setup(over: Partial<ManagerDeps> = {}): Promise<Rig> {
     stores.push(store)
   }
   const engine = (over.engine as FakeEngine | undefined) ?? createFakeEngine()
-  const probe = (over.probe as ProbeMock | undefined) ?? vi.fn<typeof probeUrl>(async (url) => okProbe(url))
+  const probe =
+    (over.probe as ProbeMock | undefined) ?? vi.fn<typeof probeUrl>(async (url) => okProbe(url))
   const onDisk = new Set<string>()
   const files: FilesMock = (over.files as FilesMock | undefined) ?? {
     exists: (p) => onDisk.has(p),
@@ -163,7 +164,9 @@ describe('adding', () => {
 
   it('notes when the server cannot resume', async () => {
     const rig = await setup({
-      probe: vi.fn<typeof probeUrl>(async (url) => okProbe(url, { resumable: false, validator: null }))
+      probe: vi.fn<typeof probeUrl>(async (url) =>
+        okProbe(url, { resumable: false, validator: null })
+      )
     })
     await rig.m.addUrl('https://h/a.zip')
     expect(rig.m.list()[0].note).toBe('Resume not available for this server')
@@ -185,9 +188,21 @@ describe('adding', () => {
 describe('queue', () => {
   it('runs three at a time and starts the next when one finishes', async () => {
     for (const n of [1, 2, 3, 4, 5]) await m.addUrl(`https://h/${n}.zip`)
-    expect(m.list().map((r) => r.status)).toEqual(['running', 'running', 'running', 'queued', 'queued'])
+    expect(m.list().map((r) => r.status)).toEqual([
+      'running',
+      'running',
+      'running',
+      'queued',
+      'queued'
+    ])
     engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
-    expect(m.list().map((r) => r.status)).toEqual(['done', 'running', 'running', 'running', 'queued'])
+    expect(m.list().map((r) => r.status)).toEqual([
+      'done',
+      'running',
+      'running',
+      'running',
+      'queued'
+    ])
   })
 
   it('pause frees a slot, and resume waits for one', async () => {

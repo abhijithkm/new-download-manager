@@ -1,12 +1,6 @@
 export type DownloadStatus = 'queued' | 'running' | 'paused' | 'done' | 'failed'
 export type Category =
-  | 'video'
-  | 'music'
-  | 'documents'
-  | 'programs'
-  | 'archives'
-  | 'torrents'
-  | 'other'
+  'video' | 'music' | 'documents' | 'programs' | 'archives' | 'torrents' | 'other'
 export type EngineKind = 'aria2' | 'ytdlp'
 export type EngineStatus = 'ready' | 'restarting' | 'down'
 
