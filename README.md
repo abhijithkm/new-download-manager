@@ -25,7 +25,8 @@ pwsh scripts/fetch-tools.ps1
 ```
 
 The second command downloads aria2, the program that does the downloading, checks it against the
-SHA-256 in `scripts/tools.lock.json`, and puts `aria2c.exe` in `resources/bin`. The app opens
+SHA-256 in `scripts/tools.lock.json`, and puts `aria2c.exe` and its licence text in
+`resources/bin`. The app opens
 without it, but shows "Download engine could not start" and cannot download.
 
 ## Run
@@ -60,13 +61,31 @@ npm run typecheck
 npm run lint
 ```
 
+## Build the installer
+
+```powershell
+npm run build:win
+```
+
+This makes `dist\download-manager-<version>-setup.exe`. It installs the app for the current
+user with `aria2c.exe` inside, so the computer it is installed on needs neither Node.js nor the
+set-up steps above. The installer is not signed, so Windows SmartScreen asks before running it.
+
+The packing step stops with "could not open file" when the path of the project folder is longer
+than about 170 characters. Move the project to a shorter path, or map the folder above it to a
+drive letter with `subst`, run `npm run build` in the real folder, then run
+`npx electron-builder --win --publish never` from the mapped one.
+
+The programs by others that the installer carries are listed in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
 ## Where things live
 
-| What | Where |
-| --- | --- |
-| Finished files | Your `Downloads` folder, in `Video`, `Music`, `Documents`, `Programs`, `Archives` or `Other` |
-| A download in progress | The same folder, with an `.aria2` file beside it until it is done |
-| The list of downloads | `%APPDATA%\download-manager\downloads.db` (SQLite) |
+| What                   | Where                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------- |
+| Finished files         | Your `Downloads` folder, in `Video`, `Music`, `Documents`, `Programs`, `Archives` or `Other` |
+| A download in progress | The same folder, with an `.aria2` file beside it until it is done                            |
+| The list of downloads  | `%APPDATA%\download-manager\downloads.db` (SQLite)                                           |
 
 Nothing is overwritten: a second file with the same name is saved as `name (1).ext`.
 

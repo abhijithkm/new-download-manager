@@ -1,5 +1,7 @@
 // One-off check: does the bundled Electron ship node:sqlite?
 // Run: npx electron scripts/check-sqlite.cjs
+// A CommonJS script: require() is how it loads modules.
+/* eslint-disable @typescript-eslint/no-require-imports */
 const { app } = require('electron')
 
 app.whenReady().then(() => {

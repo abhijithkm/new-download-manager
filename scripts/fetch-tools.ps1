@@ -1,5 +1,5 @@
 # Downloads aria2 for Windows, checks its SHA-256 against scripts/tools.lock.json,
-# and extracts only aria2c.exe into resources/bin.
+# and extracts only aria2c.exe and its licence text into resources/bin.
 #
 # Run: pwsh scripts/fetch-tools.ps1
 #
@@ -40,9 +40,13 @@ try {
     try {
       $entry = $archive.Entries | Where-Object { $_.Name -eq 'aria2c.exe' } | Select-Object -First 1
       if (-not $entry) { throw 'aria2c.exe was not found in the archive.' }
+      # aria2 is under the GPL: its licence text ships with every copy of the program.
+      $licence = $archive.Entries | Where-Object { $_.Name -eq 'COPYING' } | Select-Object -First 1
+      if (-not $licence) { throw 'COPYING (the aria2 licence) was not found in the archive.' }
       $bin = Join-Path $root 'resources\bin'
       New-Item -ItemType Directory -Force -Path $bin | Out-Null
       [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $bin 'aria2c.exe'), $true)
+      [IO.Compression.ZipFileExtensions]::ExtractToFile($licence, (Join-Path $bin 'aria2-COPYING.txt'), $true)
     }
     finally {
       $archive.Dispose()

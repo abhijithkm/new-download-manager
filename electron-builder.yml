@@ -1,43 +1,34 @@
-appId: com.electron.app
-productName: scaffold-tmp
+appId: com.abhijithkm.download-manager
+productName: Download Manager
 directories:
   buildResources: build
+# Only the built app goes into the installer. electron-builder adds package.json
+# and the packages the app needs at run time by itself.
 files:
-  - '!**/.vscode/*'
-  - '!src/*'
-  - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
-  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
-  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
-asarUnpack:
-  - resources/**
+  - out/**/*
+# Copied next to the app, outside app.asar. The main process looks for
+# aria2c.exe in <resources>/bin when the app is packaged.
+extraResources:
+  - from: resources/bin
+    to: bin
+    filter:
+      - aria2c.exe
+      - aria2-COPYING.txt
+  - from: THIRD-PARTY-NOTICES.md
+    to: THIRD-PARTY-NOTICES.md
 win:
-  executableName: scaffold-tmp
+  executableName: download-manager
+  target:
+    - target: nsis
+      arch: x64
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
-mac:
-  entitlementsInherit: build/entitlements.mac.plist
-  extendInfo:
-    - NSCameraUsageDescription: Application requests access to the device's camera.
-    - NSMicrophoneUsageDescription: Application requests access to the device's microphone.
-    - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
-    - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
-  notarize: false
-dmg:
-  artifactName: ${name}-${version}.${ext}
-linux:
-  target:
-    - AppImage
-    - snap
-    - deb
-  maintainer: electronjs.org
-  category: Utility
-appImage:
-  artifactName: ${name}-${version}.${ext}
+# The newer tool set carries rcedit as a plain zip. The default one fails to
+# unpack on Windows unless developer mode is on.
+toolsets:
+  winCodeSign: 1.1.0
 npmRebuild: false
-publish:
-  provider: generic
-  url: https://example.com/auto-updates
+publish: null
