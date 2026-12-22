@@ -1,6 +1,13 @@
-import { app, BrowserWindow } from 'electron'
-import { join } from 'path'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { existsSync } from 'node:fs'
+import { mkdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
+import { createDownloadManager } from './downloads/manager'
+import { createAria2Engine } from './engine/aria2/engine'
+import { registerIpc } from './ipc'
+import { probeUrl } from './net/probe'
+import { openStore } from './store/store'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -48,6 +55,57 @@ function createWindow(): void {
   }
 }
 
+function sendToWindow(channel: string, payload: unknown): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload)
+}
+
+/** Opens the store, starts the engine and the queue, then shows the window. */
+async function startApp(): Promise<void> {
+  const store = openStore(join(app.getPath('userData'), 'downloads.db'), {
+    connectionsPerDownload: 8,
+    maxSimultaneous: 3,
+    baseFolder: app.getPath('downloads')
+  })
+  const engine = createAria2Engine(toolPath('aria2c.exe'))
+  const manager = createDownloadManager({
+    store,
+    engine,
+    probe: probeUrl,
+    files: {
+      exists: existsSync,
+      // Deletes one file. It never removes a folder.
+      remove: (path) => rm(path, { force: true }),
+      mkdir: async (path) => {
+        await mkdir(path, { recursive: true })
+      }
+    },
+    now: () => new Date()
+  })
+  registerIpc({ ipcMain, manager, engine, shell, send: sendToWindow })
+
+  // Quitting waits for the engine to stop, so partial files are left in a state it can continue from.
+  let closing = false
+  app.on('before-quit', (event) => {
+    if (closing) return
+    closing = true
+    event.preventDefault()
+    void engine
+      .dispose()
+      .catch(() => {})
+      .finally(() => {
+        store.close()
+        app.quit()
+      })
+  })
+
+  // Never rejects: an engine that cannot start is shown in the window, which stays usable.
+  await engine.init()
+  // Rows go back into the queue at once. Waiting for them to start would hold the
+  // window back for as long as a server takes to answer.
+  void manager.start().catch(() => {})
+  createWindow()
+}
+
 if (!app.requestSingleInstanceLock()) {
   // Another copy is already running; it brings its window forward.
   app.quit()
@@ -67,7 +125,13 @@ if (!app.requestSingleInstanceLock()) {
       optimizer.watchWindowShortcuts(window)
     })
 
-    createWindow()
+    startApp().catch((err: unknown) => {
+      dialog.showErrorBox(
+        'Download manager could not start',
+        err instanceof Error ? err.message : String(err)
+      )
+      app.exit(1)
+    })
   })
 
   app.on('window-all-closed', () => {

@@ -1,0 +1,157 @@
+import type { DownloadManager } from '../../src/main/downloads/manager'
+import { registerIpc } from '../../src/main/ipc'
+import { CHANNELS } from '../../src/shared/api'
+import type { DownloadRow } from '../../src/shared/types'
+import { createFakeEngine, type FakeEngine } from '../helpers/fake-engine'
+import { row } from '../helpers/row'
+
+type Handler = (event: unknown, ...args: unknown[]) => unknown
+
+function fakeManager() {
+  let listener: ((rows: DownloadRow[]) => void) | null = null
+  return {
+    start: vi.fn<DownloadManager['start']>(async () => {}),
+    list: vi.fn<DownloadManager['list']>(() => []),
+    addUrl: vi.fn<DownloadManager['addUrl']>(async () => ({ ok: true, id: 1 })),
+    pause: vi.fn<DownloadManager['pause']>(async () => {}),
+    resume: vi.fn<DownloadManager['resume']>(async () => {}),
+    retry: vi.fn<DownloadManager['retry']>(async () => {}),
+    restart: vi.fn<DownloadManager['restart']>(async () => {}),
+    remove: vi.fn<DownloadManager['remove']>(async () => {}),
+    clearFinished: vi.fn<DownloadManager['clearFinished']>(() => 0),
+    onChanged: vi.fn<DownloadManager['onChanged']>((cb) => {
+      listener = cb
+      return () => {
+        listener = null
+      }
+    }),
+    emitChanged(rows: DownloadRow[]): void {
+      listener?.(rows)
+    }
+  }
+}
+
+let handlers: Map<string, Handler>
+let manager: ReturnType<typeof fakeManager>
+let engine: FakeEngine
+let shell: {
+  openPath: ReturnType<typeof vi.fn<(path: string) => Promise<string>>>
+  showItemInFolder: ReturnType<typeof vi.fn<(path: string) => void>>
+}
+let send: ReturnType<typeof vi.fn<(channel: string, payload: unknown) => void>>
+
+/** Calls a handler the way Electron does: a throw and a rejection look the same to the caller. */
+function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
+  const handler = handlers.get(channel)
+  if (!handler) return Promise.reject(new Error(`No handler for ${channel}`))
+  return Promise.resolve().then(() => handler({}, ...args))
+}
+
+beforeEach(() => {
+  handlers = new Map()
+  manager = fakeManager()
+  engine = createFakeEngine()
+  shell = {
+    openPath: vi.fn(async () => ''),
+    showItemInFolder: vi.fn()
+  }
+  send = vi.fn()
+  registerIpc({
+    ipcMain: { handle: (channel: string, handler: Handler) => void handlers.set(channel, handler) },
+    manager,
+    engine,
+    shell,
+    send
+  })
+})
+
+it('registers a handler for every request channel and no others', () => {
+  const { changed, engineChanged, ...requests } = CHANNELS
+  expect([...handlers.keys()].sort()).toEqual(Object.values(requests).sort())
+  expect(handlers.has(changed)).toBe(false)
+  expect(handlers.has(engineChanged)).toBe(false)
+})
+
+it('routes each channel to the manager', async () => {
+  manager.addUrl.mockResolvedValue({ ok: true, id: 1 })
+  await invoke(CHANNELS.pause, [1, 2])
+  expect(manager.pause).toHaveBeenCalledWith([1, 2])
+  await invoke(CHANNELS.remove, [3], true)
+  expect(manager.remove).toHaveBeenCalledWith([3], true)
+  expect(await invoke(CHANNELS.add, 'https://h/a')).toEqual({ ok: true, id: 1 })
+})
+
+it('routes the remaining channels', async () => {
+  manager.list.mockReturnValue([row({ id: 5 })])
+  manager.clearFinished.mockReturnValue(2)
+  expect(await invoke(CHANNELS.list)).toEqual([expect.objectContaining({ id: 5 })])
+  await invoke(CHANNELS.resume, [1])
+  expect(manager.resume).toHaveBeenCalledWith([1])
+  await invoke(CHANNELS.retry, [2])
+  expect(manager.retry).toHaveBeenCalledWith([2])
+  await invoke(CHANNELS.restart, [3])
+  expect(manager.restart).toHaveBeenCalledWith([3])
+  expect(await invoke(CHANNELS.clearFinished)).toBe(2)
+  expect(await invoke(CHANNELS.engineStatus)).toBe('ready')
+})
+
+it.each([
+  [CHANNELS.add, [42]],
+  [CHANNELS.add, ['x'.repeat(9000)]],
+  [CHANNELS.add, []],
+  [CHANNELS.pause, ['1']],
+  [CHANNELS.pause, [[1.5]]],
+  [CHANNELS.pause, [[1, '2']]],
+  [CHANNELS.pause, [[Number.NaN]]],
+  [CHANNELS.resume, [new Array(10001).fill(1)]],
+  [CHANNELS.retry, [null]],
+  [CHANNELS.restart, [{ length: 1, 0: 1 }]],
+  [CHANNELS.remove, [[1], 'yes']],
+  [CHANNELS.remove, [[1]]],
+  [CHANNELS.openFile, ['1']],
+  [CHANNELS.openFile, [1.5]],
+  [CHANNELS.showInFolder, [[1]]]
+])('rejects bad input on %s', async (ch, args) => {
+  await expect(invoke(ch, ...args)).rejects.toThrow('Invalid request')
+  expect(manager.addUrl).not.toHaveBeenCalled()
+  expect(manager.pause).not.toHaveBeenCalled()
+  expect(manager.remove).not.toHaveBeenCalled()
+  expect(shell.openPath).not.toHaveBeenCalled()
+})
+
+it('opens a finished file and ignores unfinished rows', async () => {
+  manager.list.mockReturnValue([
+    row({ id: 1, status: 'running' }),
+    row({ id: 2, status: 'done', folder: 'C:\\dl', fileName: 'a.zip' })
+  ])
+  await invoke(CHANNELS.openFile, 1)
+  expect(shell.openPath).not.toHaveBeenCalled()
+  await invoke(CHANNELS.openFile, 2)
+  expect(shell.openPath).toHaveBeenCalledWith('C:\\dl\\a.zip')
+})
+
+it('says so when a finished file cannot be opened', async () => {
+  manager.list.mockReturnValue([row({ id: 2, status: 'done', folder: 'C:\\dl', fileName: 'a.zip' })])
+  shell.openPath.mockResolvedValue('Failed to open path')
+  await expect(invoke(CHANNELS.openFile, 2)).rejects.toThrow('Could not open the file')
+})
+
+it('shows a row in its folder and ignores an unknown id', async () => {
+  manager.list.mockReturnValue([row({ id: 2, folder: 'C:\\dl', fileName: 'a.zip' })])
+  await invoke(CHANNELS.showInFolder, 9)
+  expect(shell.showItemInFolder).not.toHaveBeenCalled()
+  await invoke(CHANNELS.showInFolder, 2)
+  expect(shell.showItemInFolder).toHaveBeenCalledWith('C:\\dl\\a.zip')
+})
+
+it('forwards manager changes and engine status to the window', () => {
+  manager.emitChanged([row({ id: 1 })])
+  expect(send).toHaveBeenCalledWith(CHANNELS.changed, [expect.objectContaining({ id: 1 })])
+  engine.emit({ type: 'status', status: 'down' })
+  expect(send).toHaveBeenCalledWith(CHANNELS.engineChanged, 'down')
+})
+
+it('forwards nothing for engine events that are not a status', () => {
+  engine.emit({ type: 'restarted' })
+  expect(send).not.toHaveBeenCalled()
+})
