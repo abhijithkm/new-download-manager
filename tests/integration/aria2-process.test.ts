@@ -1,0 +1,70 @@
+import { existsSync } from 'node:fs'
+import { createAria2Process, type Aria2Process } from '../../src/main/engine/aria2/process'
+import { connectAria2Rpc } from '../../src/main/engine/aria2/rpc'
+
+const ARIA2 = 'resources/bin/aria2c.exe'
+
+describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
+  const started: Aria2Process[] = []
+
+  function create(): Aria2Process {
+    const p = createAria2Process(ARIA2)
+    started.push(p)
+    return p
+  }
+
+  afterEach(async () => {
+    await Promise.all(started.splice(0).map((p) => p.stop()))
+  })
+
+  it('starts and answers getVersion', async () => {
+    const p = create()
+    const ep = await p.start()
+    const rpc = await connectAria2Rpc(ep)
+    const v = await rpc.call<{ version: string }>('aria2.getVersion')
+    expect(v.version).toMatch(/^1\./)
+    rpc.close()
+    await p.stop()
+  })
+
+  it('uses a different secret each start and refuses a wrong one', async () => {
+    const p = create()
+    const a = await p.start()
+    await p.stop()
+    const b = await p.start()
+    expect(b.secret).not.toBe(a.secret)
+    expect(b.secret).toMatch(/^[0-9a-f]{32}$/)
+    const bad = await connectAria2Rpc({ port: b.port, secret: 'wrong' })
+    await expect(bad.call('aria2.getVersion')).rejects.toThrow(/Unauthorized/)
+    bad.close()
+    await p.stop()
+  })
+
+  it('stop ends the process and reports an expected exit', async () => {
+    const p = create()
+    const seen: boolean[] = []
+    p.onExit((u) => seen.push(u))
+    await p.start()
+    const pid = p.pid()!
+    await p.stop()
+    expect(() => process.kill(pid, 0)).toThrow()
+    expect(seen).toEqual([false])
+    expect(p.pid()).toBeNull()
+  })
+
+  it('reports an unexpected exit when the process is killed', async () => {
+    const p = create()
+    const seen: boolean[] = []
+    p.onExit((u) => seen.push(u))
+    await p.start()
+    process.kill(p.pid()!)
+    await vi.waitFor(() => expect(seen).toEqual([true]))
+  })
+})
+
+// Review Focus 5
+it('rejects clearly when the program is missing', async () => {
+  await expect(createAria2Process('C:\\nope\\aria2c.exe').start()).rejects.toThrow(
+    'aria2c.exe not found'
+  )
+})
