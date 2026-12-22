@@ -1,5 +1,10 @@
 import { win32 as path } from 'node:path'
-import { CATEGORY_LABELS, type Category, type CategoryRules } from '../../shared/types'
+import {
+  CATEGORY_LABELS,
+  type Category,
+  type CategoryRules,
+  type Settings
+} from '../../shared/types'
 
 export const DEFAULT_CATEGORY_RULES: CategoryRules = {
   video: ['mp4', 'mkv', 'webm', 'avi', 'mov', 'wmv', 'flv', 'm4v', 'mpg', 'mpeg', '3gp', 'ts'],
@@ -35,6 +40,12 @@ export function categoryFor(fileName: string, rules: CategoryRules): Category {
   return 'other'
 }
 
-export function folderFor(category: Category, baseFolder: string): string {
-  return path.join(baseFolder, CATEGORY_LABELS[category])
+/** The category's own folder if it has one, else the folder named after it under the base folder. */
+export function folderFor(
+  category: Category,
+  settings: Pick<Settings, 'baseFolder' | 'categoryFolders'>
+): string {
+  return (
+    settings.categoryFolders[category] || path.join(settings.baseFolder, CATEGORY_LABELS[category])
+  )
 }

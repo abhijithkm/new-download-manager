@@ -23,6 +23,8 @@ export interface DownloadRecord {
   error: string | null
   /** Request headers needed to resume. */
   headers: Record<string, string>
+  /** Marked "Download later": the schedule starts and pauses it. */
+  later: boolean
   queuePosition: number
   /** ISO 8601 UTC. */
   addedAt: string
@@ -40,10 +42,33 @@ export type NewDownload = Omit<DownloadRecord, 'id' | 'queuePosition'>
 /** What adding a download answers: the new row's id, or a message to show. */
 export type AddResult = { ok: true; id: number } | { ok: false; message: string }
 
+/** What the window does when a download starts from outside it. */
+export type StartBehaviour = 'show' | 'minimized' | 'tray'
+
 export interface Settings {
+  /** 1 to 16. */
   connectionsPerDownload: number
+  /** 1 to 10. */
   maxSimultaneous: number
   baseFolder: string
+  whenDownloadStarts: StartBehaviour
+  speedLimitOn: boolean
+  /** KB/s, for all downloads together. */
+  speedLimitKbps: number
+  scheduleOn: boolean
+  /** 0 is Sunday, 6 is Saturday. */
+  scheduleDays: number[]
+  /** HH:MM, 24-hour, local time. */
+  scheduleStart: string
+  scheduleStop: string
+  shutdownWhenDone: boolean
+  startWithWindows: boolean
+  /** File endings browser capture leaves to the browser. Lower case, no dot. */
+  blockedTypes: string[]
+  categoryRules: CategoryRules
+  /** A category's own folder. Empty means the folder named after it under baseFolder. */
+  categoryFolders: Record<Category, string>
+  autoUpdate: boolean
 }
 
 export type CategoryRules = Record<Exclude<Category, 'other'>, string[]>

@@ -8,6 +8,7 @@ import {
 } from '../../src/main/downloads/manager'
 import { controlFileFor } from '../../src/main/engine/engine'
 import type { ProbeResult, probeUrl } from '../../src/main/net/probe'
+import { defaultSettings } from '../../src/main/settings/settings'
 import { openStore, type Store } from '../../src/main/store/store'
 import { createFakeEngine, type FakeEngine } from '../helpers/fake-engine'
 import { sample } from '../helpers/sample'
@@ -57,11 +58,7 @@ async function setup(over: Partial<ManagerDeps> = {}): Promise<Rig> {
   if (!store) {
     const dir = mkdtempSync(join(tmpdir(), 'dm-manager-'))
     dirs.push(dir)
-    store = openStore(join(dir, 'downloads.db'), {
-      connectionsPerDownload: 8,
-      maxSimultaneous: 3,
-      baseFolder: base
-    })
+    store = openStore(join(dir, 'downloads.db'), defaultSettings(base))
     stores.push(store)
   }
   const engine = (over.engine as FakeEngine | undefined) ?? createFakeEngine()
@@ -182,6 +179,27 @@ describe('adding', () => {
       resumable: null,
       status: 'running'
     })
+  })
+})
+
+describe('settings', () => {
+  it('files a download by the endings and folders set in Settings', async () => {
+    const rules = store.getSetting('categoryRules')
+    store.setSetting('categoryRules', {
+      ...rules,
+      video: rules.video.filter((e) => e !== 'mp4'),
+      music: [...rules.music, 'mp4']
+    })
+    store.setSetting('categoryFolders', {
+      ...store.getSetting('categoryFolders'),
+      music: 'D:\\Tunes'
+    })
+    await m.addUrl('https://h/a.mp4')
+    await m.addUrl('https://h/b.zip')
+    expect(m.list()).toMatchObject([
+      { fileName: 'a.mp4', category: 'music', folder: 'D:\\Tunes' },
+      { fileName: 'b.zip', category: 'archives', folder: `${base}\\Archives` }
+    ])
   })
 })
 

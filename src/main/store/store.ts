@@ -35,6 +35,7 @@ const COLUMNS: Record<Field, string> = {
   note: 'note',
   error: 'error',
   headers: 'headers',
+  later: 'later',
   queuePosition: 'queue_position',
   addedAt: 'added_at',
   finishedAt: 'finished_at'
@@ -61,18 +62,21 @@ const SCHEMA = `
     headers text not null,
     queue_position integer not null,
     added_at text not null,
-    finished_at text
+    finished_at text,
+    later integer not null default 0
   );
   create table if not exists settings (
     key text primary key,
     value text not null
   );
-  PRAGMA user_version = 1;
 `
+/** 1: version 0.1.0. 2: the "later" column. */
+const SCHEMA_VERSION = 2
 
 function toSql(field: Field, value: unknown): SqlValue {
   if (field === 'headers') return JSON.stringify(value ?? {})
   if (field === 'resumable') return value == null ? null : value ? 1 : 0
+  if (field === 'later') return value ? 1 : 0
   return (value ?? null) as SqlValue
 }
 
@@ -82,6 +86,7 @@ function toRecord(row: Record<string, unknown>): DownloadRecord {
     const value = row[COLUMNS[field]]
     if (field === 'headers') record[field] = JSON.parse(String(value))
     else if (field === 'resumable') record[field] = value == null ? null : Number(value) === 1
+    else if (field === 'later') record[field] = Number(value) === 1
     else record[field] = value ?? null
   }
   return record as unknown as DownloadRecord
@@ -91,7 +96,12 @@ export function openStore(dbPath: string, defaults: Settings): Store {
   const db = new DatabaseSync(dbPath)
   let open = true
   db.exec('PRAGMA journal_mode = WAL')
+  const found = db.prepare('PRAGMA user_version').get() as { user_version: number }
+  const version = Number(found.user_version)
   db.exec(SCHEMA)
+  // A database from version 0.1.0 has its tables already, without the newer column.
+  if (version === 1) db.exec('alter table downloads add column later integer not null default 0')
+  if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
 
   const insertColumns = INSERT_FIELDS.map((f) => COLUMNS[f]).join(', ')
   const insertMarks = INSERT_FIELDS.map(() => '?').join(', ')

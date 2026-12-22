@@ -17,6 +17,7 @@ export function sample(over: Partial<NewDownload> = {}): NewDownload {
     note: null,
     error: null,
     headers: {},
+    later: false,
     addedAt: '2026-12-22T00:00:00.000Z',
     finishedAt: null,
     ...over

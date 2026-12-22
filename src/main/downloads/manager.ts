@@ -1,7 +1,7 @@
 import { win32 as path } from 'node:path'
 import type { AddResult, DownloadRecord, DownloadRow, EngineStatus } from '../../shared/types'
 import { controlFileFor, type Engine, type EngineEvent } from '../engine/engine'
-import { DEFAULT_CATEGORY_RULES, categoryFor, folderFor } from '../files/categories'
+import { categoryFor, folderFor } from '../files/categories'
 import { cleanFileName, uniquePath } from '../files/names'
 import type { probeUrl } from '../net/probe'
 import type { Store } from '../store/store'
@@ -380,8 +380,11 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         ;({ fileName, totalBytes, resumable, validator } = first)
       }
 
-      const category = categoryFor(fileName, DEFAULT_CATEGORY_RULES)
-      const folder = folderFor(category, store.getSetting('baseFolder'))
+      const category = categoryFor(fileName, store.getSetting('categoryRules'))
+      const folder = folderFor(category, {
+        baseFolder: store.getSetting('baseFolder'),
+        categoryFolders: store.getSetting('categoryFolders')
+      })
       let target: string
       try {
         target = uniquePath(folder, fileName, isTaken)
@@ -404,6 +407,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         note: resumable === false ? NO_RESUME_NOTE : null,
         error: null,
         headers: {},
+        later: false,
         addedAt: now().toISOString(),
         finishedAt: null
       })

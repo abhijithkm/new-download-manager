@@ -7,6 +7,7 @@ import { createDownloadManager } from './downloads/manager'
 import { createAria2Engine } from './engine/aria2/engine'
 import { registerIpc } from './ipc'
 import { probeUrl } from './net/probe'
+import { defaultSettings } from './settings/settings'
 import { openStore } from './store/store'
 
 let mainWindow: BrowserWindow | null = null
@@ -61,11 +62,10 @@ function sendToWindow(channel: string, payload: unknown): void {
 
 /** Opens the store, starts the engine and the queue, then shows the window. */
 async function startApp(): Promise<void> {
-  const store = openStore(join(app.getPath('userData'), 'downloads.db'), {
-    connectionsPerDownload: 8,
-    maxSimultaneous: 3,
-    baseFolder: app.getPath('downloads')
-  })
+  const store = openStore(
+    join(app.getPath('userData'), 'downloads.db'),
+    defaultSettings(app.getPath('downloads'))
+  )
   const engine = createAria2Engine(toolPath('aria2c.exe'))
   const manager = createDownloadManager({
     store,
