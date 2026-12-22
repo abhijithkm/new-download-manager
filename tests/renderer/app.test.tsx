@@ -1,0 +1,508 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent, { type UserEvent } from '@testing-library/user-event'
+import App from '../../src/renderer/src/App'
+import type { Api } from '../../src/shared/api'
+import type { DownloadRow, EngineStatus } from '../../src/shared/types'
+import type { Mock } from 'vitest'
+import { row } from '../helpers/row'
+
+type FakeApi = { [K in keyof Api]: Mock<Api[K]> }
+
+interface Rendered {
+  api: FakeApi
+  /** What the main process sends when the list or the engine changes. */
+  pushRows(next: DownloadRow[]): void
+  pushStatus(next: EngineStatus): void
+}
+
+function renderApp(rows: DownloadRow[], over: { engineStatus?: EngineStatus } = {}): Rendered {
+  let rowsChanged: ((rows: DownloadRow[]) => void) | null = null
+  let statusChanged: ((status: EngineStatus) => void) | null = null
+  const api = {
+    listDownloads: vi.fn<Api['listDownloads']>(async () => rows),
+    addUrl: vi.fn<Api['addUrl']>(async () => ({ ok: true, id: 1 })),
+    pause: vi.fn<Api['pause']>(async () => {}),
+    resume: vi.fn<Api['resume']>(async () => {}),
+    retry: vi.fn<Api['retry']>(async () => {}),
+    restart: vi.fn<Api['restart']>(async () => {}),
+    remove: vi.fn<Api['remove']>(async () => {}),
+    clearFinished: vi.fn<Api['clearFinished']>(async () => 0),
+    openFile: vi.fn<Api['openFile']>(async () => {}),
+    showInFolder: vi.fn<Api['showInFolder']>(async () => {}),
+    engineStatus: vi.fn<Api['engineStatus']>(async () => over.engineStatus ?? 'ready'),
+    onDownloadsChanged: vi.fn<Api['onDownloadsChanged']>((cb) => {
+      rowsChanged = cb
+      return () => {
+        rowsChanged = null
+      }
+    }),
+    onEngineStatus: vi.fn<Api['onEngineStatus']>((cb) => {
+      statusChanged = cb
+      return () => {
+        statusChanged = null
+      }
+    })
+  }
+  window.api = api
+  render(<App />)
+  return {
+    api,
+    pushRows: (next: DownloadRow[]) => act(() => rowsChanged?.(next)),
+    pushStatus: (next: EngineStatus) => act(() => statusChanged?.(next))
+  }
+}
+
+let user: UserEvent
+
+beforeEach(() => {
+  user = userEvent.setup()
+})
+
+describe('what the window shows', () => {
+  it('shows rows, summary tiles and category counts', async () => {
+    renderApp([
+      row({
+        id: 1,
+        fileName: 'movie.mp4',
+        category: 'video',
+        status: 'running',
+        speedBps: 8808038
+      }),
+      row({ id: 2, fileName: 'a.zip', category: 'archives', status: 'queued' })
+    ])
+    expect(await screen.findByText('movie.mp4')).toBeVisible()
+    expect(within(screen.getByTestId('tile-speed')).getByText('8.4 MB/s')).toBeVisible()
+    expect(within(screen.getByTestId('tile-active')).getByText('1')).toBeVisible()
+    expect(within(screen.getByRole('button', { name: /^Video/ })).getByText('1')).toBeVisible()
+  })
+
+  it('labels the summary tiles and counts queued and finished rows', async () => {
+    renderApp([
+      row({ id: 1, fileName: 'a.zip', status: 'queued' }),
+      row({ id: 2, fileName: 'b.zip', status: 'done', finishedAt: new Date().toISOString() })
+    ])
+    await screen.findByText('a.zip')
+    expect(within(screen.getByTestId('tile-speed')).getByText('Speed now')).toBeVisible()
+    expect(within(screen.getByTestId('tile-active')).getByText('Active')).toBeVisible()
+    expect(within(screen.getByTestId('tile-queued')).getByText('Queued')).toBeVisible()
+    expect(within(screen.getByTestId('tile-queued')).getByText('1')).toBeVisible()
+    expect(within(screen.getByTestId('tile-done')).getByText('Done today')).toBeVisible()
+    expect(within(screen.getByTestId('tile-done')).getByText('1')).toBeVisible()
+  })
+
+  it('says how many downloads are active in the header, or Idle', async () => {
+    const { pushRows } = renderApp([row({ id: 1, fileName: 'a.zip', status: 'running' })])
+    expect(await screen.findByText('1 active')).toBeVisible()
+    pushRows([row({ id: 1, fileName: 'a.zip', status: 'paused' })])
+    expect(screen.getByText('Idle')).toBeVisible()
+  })
+
+  it('shows the percentage and a progress bar while running with a known size', async () => {
+    renderApp([
+      row({ id: 1, fileName: 'a.zip', status: 'running', totalBytes: 1000, doneBytes: 625 }),
+      row({ id: 2, fileName: 'b.zip', status: 'paused', totalBytes: 1000, doneBytes: 250 }),
+      row({ id: 3, fileName: 'c.zip', status: 'queued' }),
+      row({ id: 4, fileName: 'd.zip', status: 'done' }),
+      row({ id: 5, fileName: 'e.zip', status: 'failed', error: 'Network problem' })
+    ])
+    await screen.findByText('a.zip')
+    expect(screen.getByText('62%')).toBeVisible()
+    expect(screen.getByText('Paused')).toBeVisible()
+    expect(screen.getByText('Done')).toBeVisible()
+    expect(screen.getByText('Failed')).toBeVisible()
+    expect(screen.getByText('Network problem')).toBeVisible()
+    const bars = screen.getAllByRole('progressbar')
+    expect(bars.map((bar) => bar.getAttribute('aria-valuenow'))).toEqual(['62', '25'])
+  })
+
+  // Review Focus 2
+  it('shows no percentage or bar when the size is unknown', async () => {
+    renderApp([row({ fileName: 's.bin', status: 'running', totalBytes: null, doneBytes: 5000 })])
+    await screen.findByText('s.bin')
+    expect(screen.getByText('Running')).toBeVisible()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+
+  it("shows a row's note as a second line", async () => {
+    renderApp([
+      row({ fileName: 'a.zip', status: 'running', note: 'Resume not available for this server' })
+    ])
+    expect(await screen.findByText('Resume not available for this server')).toBeVisible()
+  })
+
+  it('gives a long file name in full as its title', async () => {
+    const name = 'a-very-long-file-name-'.repeat(8) + '.zip'
+    renderApp([row({ fileName: name })])
+    expect(await screen.findByText(name)).toHaveAttribute('title', name)
+  })
+
+  it('shows the facts line with size, speed, time left and connections', async () => {
+    renderApp([
+      row({
+        fileName: 'talk.mp4',
+        status: 'running',
+        doneBytes: 780140544,
+        totalBytes: 1288490189,
+        speedBps: 8808038,
+        connections: 8
+      })
+    ])
+    expect(
+      await screen.findByText('744 MB of 1.2 GB · 8.4 MB/s · 58 s left · 8 connections')
+    ).toBeVisible()
+  })
+
+  it('shows the empty state', async () => {
+    renderApp([])
+    expect(await screen.findByText('No downloads yet')).toBeVisible()
+    expect(screen.getByText('Add a web address to start one.')).toBeVisible()
+  })
+
+  // Review Focus 5
+  it('shows a banner and stays usable when the engine is down', async () => {
+    renderApp([], { engineStatus: 'down' })
+    expect(await screen.findByText('Download engine could not start')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Add URL' })).toBeEnabled()
+  })
+
+  it('shows no banner while the engine is ready or restarting', async () => {
+    const { pushStatus } = renderApp([])
+    await screen.findByText('No downloads yet')
+    expect(screen.queryByText('Download engine could not start')).toBeNull()
+    pushStatus('restarting')
+    expect(screen.queryByText('Download engine could not start')).toBeNull()
+    pushStatus('down')
+    expect(screen.getByText('Download engine could not start')).toBeVisible()
+    pushStatus('ready')
+    expect(screen.queryByText('Download engine could not start')).toBeNull()
+  })
+
+  it('follows changes sent by the main process', async () => {
+    const { pushRows } = renderApp([row({ id: 1, fileName: 'a.zip' })])
+    await screen.findByText('a.zip')
+    pushRows([row({ id: 1, fileName: 'a.zip' }), row({ id: 2, fileName: 'b.zip' })])
+    expect(screen.getByText('b.zip')).toBeVisible()
+    pushRows([])
+    expect(screen.getByText('No downloads yet')).toBeVisible()
+  })
+})
+
+describe('categories', () => {
+  it('filters by category', async () => {
+    renderApp([
+      row({ id: 1, fileName: 'movie.mp4', category: 'video' }),
+      row({ id: 2, fileName: 'a.zip', category: 'archives' })
+    ])
+    await user.click(await screen.findByRole('button', { name: /^Archives/ }))
+    expect(screen.queryByText('movie.mp4')).toBeNull()
+    expect(screen.getByText('a.zip')).toBeVisible()
+  })
+
+  it('starts on All, lists the seven entries and has no entry for other files', async () => {
+    renderApp([row({ id: 1, fileName: 'thing.xyz', category: 'other' })])
+    expect(await screen.findByText('thing.xyz')).toBeVisible()
+    expect(screen.getByRole('button', { name: /^All/ })).toHaveAttribute('aria-pressed', 'true')
+    for (const label of [
+      'All',
+      'Video',
+      'Music',
+      'Documents',
+      'Programs',
+      'Archives',
+      'Torrents'
+    ]) {
+      expect(screen.getByRole('button', { name: new RegExp(`^${label}`) })).toBeVisible()
+    }
+    expect(screen.queryByRole('button', { name: /^Other/ })).toBeNull()
+    expect(within(screen.getByRole('button', { name: /^Torrents/ })).getByText('0')).toBeVisible()
+    expect(within(screen.getByRole('button', { name: /^All/ })).getByText('1')).toBeVisible()
+  })
+
+  it('says so when a category has nothing in it', async () => {
+    renderApp([row({ id: 1, fileName: 'movie.mp4', category: 'video' })])
+    await user.click(await screen.findByRole('button', { name: /^Music/ }))
+    expect(screen.getByText('No downloads in Music')).toBeVisible()
+    expect(screen.queryByText('No downloads yet')).toBeNull()
+  })
+})
+
+describe('selecting and acting on rows', () => {
+  it('disables row actions until a row is selected, then acts on the selection', async () => {
+    const { api } = renderApp([row({ id: 7, fileName: 'a.zip', status: 'running' })])
+    expect(await screen.findByRole('button', { name: 'Pause' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled()
+    await user.click(screen.getByText('a.zip'))
+    await user.click(screen.getByRole('button', { name: 'Pause' }))
+    expect(api.pause).toHaveBeenCalledWith([7])
+  })
+
+  it('extends the selection with Ctrl-click and Shift-click', async () => {
+    const { api } = renderApp([
+      row({ id: 1, fileName: 'a.zip', status: 'running' }),
+      row({ id: 2, fileName: 'b.zip', status: 'running' }),
+      row({ id: 3, fileName: 'c.zip', status: 'running' }),
+      row({ id: 4, fileName: 'd.zip', status: 'running' })
+    ])
+    await user.click(await screen.findByText('a.zip'))
+    await user.keyboard('{Control>}')
+    await user.click(screen.getByText('c.zip'))
+    await user.keyboard('{/Control}')
+    await user.click(screen.getByRole('button', { name: 'Pause' }))
+    expect(api.pause).toHaveBeenLastCalledWith([1, 3])
+
+    await user.click(screen.getByText('b.zip'))
+    await user.keyboard('{Shift>}')
+    await user.click(screen.getByText('d.zip'))
+    await user.keyboard('{/Shift}')
+    await user.click(screen.getByRole('button', { name: 'Pause' }))
+    expect(api.pause).toHaveBeenLastCalledWith([2, 3, 4])
+
+    await user.keyboard('{Control>}')
+    await user.click(screen.getByText('c.zip'))
+    await user.keyboard('{/Control}')
+    await user.click(screen.getByRole('button', { name: 'Pause' }))
+    expect(api.pause).toHaveBeenLastCalledWith([2, 4])
+  })
+
+  it('marks the selected rows', async () => {
+    renderApp([row({ id: 1, fileName: 'a.zip' }), row({ id: 2, fileName: 'b.zip' })])
+    await user.click(await screen.findByText('b.zip'))
+    const options = screen.getAllByRole('option')
+    expect(options.map((o) => o.getAttribute('aria-selected'))).toEqual(['false', 'true'])
+  })
+
+  it('drops the selection when the category changes', async () => {
+    renderApp([
+      row({ id: 1, fileName: 'movie.mp4', category: 'video' }),
+      row({ id: 2, fileName: 'a.zip', category: 'archives' })
+    ])
+    await user.click(await screen.findByText('movie.mp4'))
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: /^Archives/ }))
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled()
+  })
+
+  it('forgets a selected row that has gone', async () => {
+    const { pushRows } = renderApp([
+      row({ id: 1, fileName: 'a.zip' }),
+      row({ id: 2, fileName: 'b.zip' })
+    ])
+    await user.click(await screen.findByText('a.zip'))
+    pushRows([row({ id: 2, fileName: 'b.zip' })])
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled()
+  })
+
+  it('resumes paused rows and retries failed ones', async () => {
+    const { api } = renderApp([
+      row({ id: 1, fileName: 'a.zip', status: 'paused' }),
+      row({ id: 2, fileName: 'b.zip', status: 'failed', error: 'Network problem' })
+    ])
+    await user.click(await screen.findByText('a.zip'))
+    await user.keyboard('{Shift>}')
+    await user.click(screen.getByText('b.zip'))
+    await user.keyboard('{/Shift}')
+    await user.click(screen.getByRole('button', { name: 'Resume' }))
+    expect(api.resume).toHaveBeenCalledWith([1])
+    expect(api.retry).toHaveBeenCalledWith([2])
+  })
+
+  it('selects with the keyboard and opens the delete dialog on the Delete key', async () => {
+    renderApp([row({ id: 1, fileName: 'a.zip' }), row({ id: 2, fileName: 'b.zip' })])
+    await user.click(await screen.findByText('a.zip'))
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getAllByRole('option').map((o) => o.getAttribute('aria-selected'))).toEqual([
+      'false',
+      'true'
+    ])
+    await user.keyboard('{Delete}')
+    expect(screen.getByText('Delete 1 download?')).toBeVisible()
+  })
+
+  it('clears finished rows', async () => {
+    const { api } = renderApp([row({ status: 'done' })])
+    await user.click(await screen.findByRole('button', { name: 'Clear finished' }))
+    expect(api.clearFinished).toHaveBeenCalled()
+  })
+
+  it('disables Clear finished when no row is done', async () => {
+    renderApp([row({ fileName: 'a.zip', status: 'running' })])
+    await screen.findByText('a.zip')
+    expect(screen.getByRole('button', { name: 'Clear finished' })).toBeDisabled()
+  })
+
+  it('opens a finished file on double-click', async () => {
+    const { api } = renderApp([row({ id: 9, fileName: 'a.zip', status: 'done' })])
+    await user.dblClick(await screen.findByText('a.zip'))
+    expect(api.openFile).toHaveBeenCalledWith(9)
+  })
+
+  it('does not open an unfinished row on double-click', async () => {
+    const { api } = renderApp([row({ id: 9, fileName: 'a.zip', status: 'running' })])
+    await user.dblClick(await screen.findByText('a.zip'))
+    expect(api.openFile).not.toHaveBeenCalled()
+  })
+
+  it('shows the reason when an action fails, and lets it be dismissed', async () => {
+    const { api } = renderApp([row({ id: 9, fileName: 'a.zip', status: 'done' })])
+    api.openFile.mockRejectedValue(
+      new Error("Error invoking remote method 'downloads:openFile': Error: Could not open the file")
+    )
+    await user.dblClick(await screen.findByText('a.zip'))
+    expect(await screen.findByText('Could not open the file')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText('Could not open the file')).toBeNull()
+  })
+})
+
+describe('adding', () => {
+  it('adds an address and closes the dialog', async () => {
+    const { api } = renderApp([])
+    api.addUrl.mockResolvedValue({ ok: true, id: 1 })
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    await user.type(screen.getByRole('textbox'), 'https://h/a.zip')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(api.addUrl).toHaveBeenCalledWith('https://h/a.zip')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('keeps the dialog open and shows the reason when adding fails', async () => {
+    const { api } = renderApp([])
+    api.addUrl.mockResolvedValue({ ok: false, message: 'Server answered 404' })
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    await user.type(screen.getByRole('textbox'), 'https://h/x')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(await screen.findByText('Server answered 404')).toBeVisible()
+    expect(screen.getByRole('dialog')).toBeVisible()
+  })
+
+  it('offers the address field with its hint, ready to type in', async () => {
+    renderApp([])
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    const field = screen.getByRole('textbox')
+    expect(field).toHaveAttribute('placeholder', 'https://example.com/file.zip')
+    expect(field).toHaveFocus()
+  })
+
+  it('adds when Enter is pressed in the field', async () => {
+    const { api } = renderApp([])
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    await user.type(screen.getByRole('textbox'), 'https://h/a.zip{Enter}')
+    expect(api.addUrl).toHaveBeenCalledWith('https://h/a.zip')
+  })
+
+  it('closes on Cancel and on Escape without adding', async () => {
+    const { api } = renderApp([])
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Add URL' }))
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(api.addUrl).not.toHaveBeenCalled()
+  })
+
+  it('stays open with a plain message when the request itself fails', async () => {
+    const { api } = renderApp([])
+    api.addUrl.mockRejectedValue(new Error('boom'))
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    await user.type(screen.getByRole('textbox'), 'https://h/a.zip')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(await screen.findByText('Could not add the download')).toBeVisible()
+    expect(screen.getByRole('dialog')).toBeVisible()
+  })
+})
+
+describe('deleting', () => {
+  it('asks before deleting and passes the tick box', async () => {
+    const { api } = renderApp([row({ id: 3, fileName: 'a.zip', status: 'done' })])
+    await user.click(await screen.findByText('a.zip'))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(screen.getByText('Delete 1 download?')).toBeVisible()
+    await user.click(screen.getByRole('checkbox', { name: 'Also delete the file from disk' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    expect(api.remove).toHaveBeenCalledWith([3], true)
+  })
+
+  it('keeps the file unless the box is ticked, and counts the rows in the title', async () => {
+    const { api } = renderApp([
+      row({ id: 3, fileName: 'a.zip', status: 'done' }),
+      row({ id: 4, fileName: 'b.zip', status: 'done' })
+    ])
+    await user.click(await screen.findByText('a.zip'))
+    await user.keyboard('{Shift>}')
+    await user.click(screen.getByText('b.zip'))
+    await user.keyboard('{/Shift}')
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(screen.getByText('Delete 2 downloads?')).toBeVisible()
+    expect(
+      screen.getByRole('checkbox', { name: 'Also delete the file from disk' })
+    ).not.toBeChecked()
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    expect(api.remove).toHaveBeenCalledWith([3, 4], false)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('deletes nothing on Cancel', async () => {
+    const { api } = renderApp([row({ id: 3, fileName: 'a.zip', status: 'done' })])
+    await user.click(await screen.findByText('a.zip'))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(api.remove).not.toHaveBeenCalled()
+  })
+
+  it('shows the reason when a file could not be deleted', async () => {
+    const { api } = renderApp([row({ id: 3, fileName: 'a.zip', status: 'done' })])
+    api.remove.mockRejectedValue(
+      new Error("Error invoking remote method 'downloads:remove': Error: Could not delete a.zip")
+    )
+    await user.click(await screen.findByText('a.zip'))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText('Could not delete a.zip')).toBeVisible()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+describe('the row menu', () => {
+  it('offers Retry on a failed row from its menu', async () => {
+    const { api } = renderApp([
+      row({ id: 4, fileName: 'a.zip', status: 'failed', error: 'Network problem' })
+    ])
+    await user.click(await screen.findByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Retry' }))
+    expect(api.retry).toHaveBeenCalledWith([4])
+  })
+
+  it('offers Show in folder, Copy address and Restart, and Retry only on a failed row', async () => {
+    const { api } = renderApp([
+      row({ id: 4, fileName: 'a.zip', status: 'running', url: 'https://h/a.zip' })
+    ])
+    await user.click(await screen.findByRole('button', { name: 'More' }))
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Show in folder',
+      'Copy address',
+      'Restart'
+    ])
+    await user.click(screen.getByRole('menuitem', { name: 'Show in folder' }))
+    expect(api.showInFolder).toHaveBeenCalledWith(4)
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Restart' }))
+    expect(api.restart).toHaveBeenCalledWith([4])
+
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Copy address' }))
+    expect(await navigator.clipboard.readText()).toBe('https://h/a.zip')
+  })
+
+  it('opens on right-click and closes on Escape', async () => {
+    renderApp([row({ id: 4, fileName: 'a.zip' })])
+    fireEvent.contextMenu(await screen.findByText('a.zip'))
+    expect(screen.getByRole('menu')).toBeVisible()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+})

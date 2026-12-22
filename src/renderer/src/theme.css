@@ -1,27 +1,29 @@
 /*
  * Colours and sizes, sampled from reference-ui.png.
- * Components use these variables and no colour values of their own.
+ * Components carry class names only; every colour and size is set here.
  */
 :root {
   --page-bg: #eef2fb;
   --card-bg: #ffffff;
   --card-border: #e3e8f2;
   --card-radius: 14px;
+  --control-border: #cfd6e4;
   --control-radius: 10px;
   --tile-radius: 10px;
 
   --primary: #2f6fed;
   --primary-hover: #2660d6;
   --primary-text: #ffffff;
-  --focus-ring: #9bb8f7;
+  --focus-ring: #7ea6f6;
 
   --text: #1b2333;
-  --text-muted: #667085;
+  /* A shade darker than the screenshot's #667085, to stay readable on the tinted rows. */
+  --text-muted: #5f6b7e;
   --track: #d9e2f5;
-  --hover-bg: #f4f6fb;
+  --hover-bg: #f6f8fc;
   --selected-bg: #eaf1fe;
   --neutral-bg: #f0f2f6;
-  --shadow: 0 8px 24px rgb(27 35 51 / 14%);
+  --shadow: 0 12px 32px rgb(27 35 51 / 16%);
   --backdrop: rgb(27 35 51 / 32%);
 
   /* The pastel pairs: a pale tile and the strong colour drawn on it. */
@@ -41,6 +43,10 @@
   --slate-fg: #5b6577;
   --red-bg: #fdeaea;
   --red-fg: #c92a2a;
+  /* Small text on a pale tile needs a darker shade than an icon does. */
+  --blue-text: #1f56c7;
+  --orange-text: #a04e06;
+  --green-text: #137a3f;
 
   /* One pair per kind of file. */
   --tile-video-bg: var(--purple-bg);
@@ -59,4 +65,592 @@
   --tile-other-fg: var(--slate-fg);
 
   --font: 'Segoe UI', 'Segoe UI Variable', system-ui, sans-serif;
+}
+
+/* ---- Page ---------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--page-bg);
+  color: var(--text);
+  font: 14px/1.4 var(--font);
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.app {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 18px;
+  height: 100%;
+  padding: 20px 22px 22px;
+}
+
+.card {
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-radius);
+}
+
+/* ---- Buttons ------------------------------------------------------------- */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--control-radius);
+  background: var(--card-bg);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--hover-bg);
+  border-color: var(--control-border);
+}
+
+.button:disabled {
+  background: var(--neutral-bg);
+  color: var(--text-muted);
+  cursor: default;
+  opacity: 0.7;
+}
+
+/* The one solid button: Add URL. */
+.button.primary {
+  height: 40px;
+  padding: 0 18px;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+
+.button.primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+
+/* A dialog's main action stays outlined, in the primary colour. */
+.button.strong {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.button.danger {
+  border-color: var(--red-fg);
+  color: var(--red-fg);
+}
+
+.button.danger:hover:not(:disabled) {
+  background: var(--red-bg);
+  border-color: var(--red-fg);
+}
+
+.icon-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.icon-button:hover {
+  background: var(--neutral-bg);
+  color: var(--text);
+}
+
+/* ---- Pastel tiles -------------------------------------------------------- */
+
+.icon-tile {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--tile-radius);
+}
+
+.icon-tile.small {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.tone-blue,
+.tile-all {
+  background: var(--blue-bg);
+  color: var(--blue-fg);
+}
+
+.tone-teal {
+  background: var(--teal-bg);
+  color: var(--teal-fg);
+}
+
+.tone-orange {
+  background: var(--orange-bg);
+  color: var(--orange-fg);
+}
+
+.tone-green {
+  background: var(--green-bg);
+  color: var(--green-fg);
+}
+
+.tile-video {
+  background: var(--tile-video-bg);
+  color: var(--tile-video-fg);
+}
+
+.tile-music {
+  background: var(--tile-music-bg);
+  color: var(--tile-music-fg);
+}
+
+.tile-documents {
+  background: var(--tile-documents-bg);
+  color: var(--tile-documents-fg);
+}
+
+.tile-programs {
+  background: var(--tile-programs-bg);
+  color: var(--tile-programs-fg);
+}
+
+.tile-archives {
+  background: var(--tile-archives-bg);
+  color: var(--tile-archives-fg);
+}
+
+.tile-torrents {
+  background: var(--tile-torrents-bg);
+  color: var(--tile-torrents-fg);
+}
+
+.tile-other {
+  background: var(--tile-other-bg);
+  color: var(--tile-other-fg);
+}
+
+/* ---- Header -------------------------------------------------------------- */
+
+.header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+}
+
+.app-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--primary);
+  color: var(--primary-text);
+}
+
+.header h1 {
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.status-line {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* ---- Summary tiles ------------------------------------------------------- */
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.tile {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+}
+
+.tile-value {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.tile-label {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+/* ---- Categories and list ------------------------------------------------- */
+
+.main {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 18px;
+  min-height: 0;
+}
+
+.categories {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-self: start;
+  padding: 10px;
+}
+
+.category {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 10px 6px 8px;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: transparent;
+  text-align: left;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.category:hover {
+  background: var(--hover-bg);
+}
+
+.category.selected {
+  background: var(--selected-bg);
+  font-weight: 600;
+}
+
+.category-count {
+  font-size: 13px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.list-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--card-border);
+}
+
+.toolbar .spacer {
+  flex: 1;
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 14px 0;
+  padding: 8px 8px 8px 12px;
+  min-height: 44px;
+  border-radius: var(--control-radius);
+  background: var(--red-bg);
+  color: var(--red-fg);
+  font-weight: 600;
+}
+
+.banner .icon-button {
+  margin-left: auto;
+  color: inherit;
+}
+
+.list-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--track) transparent;
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-right: 10px;
+  border-bottom: 1px solid var(--card-border);
+}
+
+.row:hover {
+  background: var(--hover-bg);
+}
+
+.row.selected {
+  background: var(--selected-bg);
+}
+
+.row-main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 8px 12px 16px;
+  cursor: default;
+  user-select: none;
+  outline-offset: -2px;
+}
+
+.row-name {
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.row-facts,
+.row-note {
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.row.failed .row-facts {
+  color: var(--red-fg);
+}
+
+.progress {
+  height: 6px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--track);
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--primary);
+  transition: width 300ms ease-out;
+}
+
+.progress.paused .progress-fill {
+  background: var(--text-muted);
+}
+
+.pill {
+  min-width: 68px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.pill-running {
+  background: var(--blue-bg);
+  color: var(--blue-text);
+}
+
+.pill-queued {
+  background: var(--neutral-bg);
+  color: var(--text-muted);
+}
+
+.pill-paused {
+  background: var(--orange-bg);
+  color: var(--orange-text);
+}
+
+.pill-done {
+  background: var(--green-bg);
+  color: var(--green-text);
+}
+
+.pill-failed {
+  background: var(--red-bg);
+  color: var(--red-fg);
+}
+
+.empty {
+  padding: 72px 24px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.empty-title {
+  margin-bottom: 4px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* ---- Row menu ------------------------------------------------------------ */
+
+.menu {
+  position: fixed;
+  z-index: 10;
+  min-width: 180px;
+  padding: 6px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--control-radius);
+  background: var(--card-bg);
+  box-shadow: var(--shadow);
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--selected-bg);
+  outline: none;
+}
+
+/* ---- Dialogs ------------------------------------------------------------- */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--backdrop);
+}
+
+.dialog {
+  width: min(460px, 100%);
+  padding: 22px;
+  box-shadow: var(--shadow);
+}
+
+.dialog h2 {
+  margin-bottom: 14px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.dialog-text {
+  margin-bottom: 14px;
+  color: var(--text-muted);
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.field {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+  background: var(--card-bg);
+}
+
+.field:focus-visible {
+  border-color: var(--primary);
+  outline-offset: 0;
+}
+
+.field::placeholder {
+  color: var(--text-muted);
+}
+
+.field-error {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--red-fg);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 22px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill {
+    transition: none;
+  }
 }
