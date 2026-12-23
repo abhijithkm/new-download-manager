@@ -11,6 +11,26 @@ export interface ShutdownWatch {
   stop(): void
 }
 
+/**
+ * Shuts Windows down now. The app quits only if Windows took the command.
+ * An update that is ready is held back first: installed on this quit, its
+ * installer would be replacing the app's files while Windows closes the
+ * session. It is found again at the next start.
+ */
+export function shutDownNow(deps: {
+  /** Runs Windows' shut-down command. Calls back with an error if Windows refused it. */
+  run(done: (err: Error | null) => void): void
+  /** Keeps an update that is ready from installing on this quit. */
+  holdUpdate(): void
+  quit(): void
+}): void {
+  deps.run((err) => {
+    if (err) return
+    deps.holdUpdate()
+    deps.quit()
+  })
+}
+
 const COUNTDOWN_SECONDS = 60
 
 /**

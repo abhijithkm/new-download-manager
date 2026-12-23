@@ -324,6 +324,25 @@ describe('installing', () => {
   })
 })
 
+describe('holding an install back', () => {
+  it('keeps a ready update from installing when the app quits, and it stays ready', () => {
+    const { fake, updater } = make(true)
+    fake.fire('update-downloaded', { version: '0.3.0' })
+    expect(fake.backend.autoInstallOnAppQuit).toBe(true)
+
+    updater.holdInstall()
+    expect(fake.backend.autoInstallOnAppQuit).toBe(false)
+    expect(updater.status()).toMatchObject({ state: 'ready', newVersion: '0.3.0' })
+  })
+
+  it('stays held when the setting is applied again', () => {
+    const { fake, updater } = make(true)
+    updater.holdInstall()
+    updater.setAutomatic(true)
+    expect(fake.backend.autoInstallOnAppQuit).toBe(false)
+  })
+})
+
 it('stops telling a listener that asked to stop', () => {
   const { fake, updater } = make(true)
   const cb = vi.fn()

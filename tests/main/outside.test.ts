@@ -1,5 +1,7 @@
+import type { AddResult, StartBehaviour } from '../../src/shared/types'
 import {
   addressFrom,
+  createOutsideAdd,
   onScreenOrTaskbar,
   sendToTaskbar,
   startsHidden,
@@ -104,6 +106,101 @@ describe('windowAction', () => {
     ['tray', true, 'none']
   ] as const)('%s with the window on screen %j: %s', (behaviour, windowVisible, action) => {
     expect(windowAction(behaviour, windowVisible)).toBe(action)
+  })
+})
+
+describe('adding from outside the window', () => {
+  interface Rig {
+    add(address: string): void
+    /** 'stopCountdown' and 'addUrl', in the order they happened. */
+    order: string[]
+    /** What the window did and what the notifications said. */
+    seen: string[]
+    /** Lets the add go through: until then the server has not answered. */
+    answer(): Promise<void>
+  }
+
+  function rig(
+    over: { behaviour?: StartBehaviour; windowThere?: boolean; result?: AddResult | Error } = {}
+  ): Rig {
+    const order: string[] = []
+    const seen: string[] = []
+    let release!: () => void
+    const answered = new Promise<void>((resolve) => (release = resolve))
+    const add = createOutsideAdd({
+      addUrl: async () => {
+        order.push('addUrl')
+        await answered
+        const result = over.result ?? { ok: true, id: 7 }
+        if (result instanceof Error) throw result
+        return result
+      },
+      stopCountdown: () => order.push('stopCountdown'),
+      behaviour: () => over.behaviour ?? 'tray',
+      windowOnScreenOrTaskbar: () => over.windowThere ?? false,
+      showWindow: () => seen.push('show window'),
+      windowToTaskbar: () => seen.push('window to taskbar'),
+      fileNameOf: (id) => (id === 7 ? 'a.zip' : undefined),
+      notify: (title, body) => seen.push(`${title}: ${body}`)
+    })
+    return {
+      add,
+      order,
+      seen,
+      answer: async () => {
+        release()
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+    }
+  }
+
+  it('stops a shut-down countdown at once, before the server has answered', () => {
+    const r = rig()
+    r.add('https://h/a.zip')
+    expect(r.order).toEqual(['stopCountdown', 'addUrl'])
+    expect(r.seen).toEqual([])
+  })
+
+  it('"Minimize to system tray" leaves the window alone and says that the download started', async () => {
+    const r = rig({ behaviour: 'tray' })
+    r.add('https://h/a.zip')
+    await r.answer()
+    expect(r.seen).toEqual(['Download started: a.zip'])
+  })
+
+  it('"Minimized" puts a hidden window on the taskbar and says that the download started', async () => {
+    const r = rig({ behaviour: 'minimized' })
+    r.add('https://h/a.zip')
+    await r.answer()
+    expect(r.seen).toEqual(['window to taskbar', 'Download started: a.zip'])
+  })
+
+  it('"Minimized" leaves a window alone that is on screen or on the taskbar', async () => {
+    const r = rig({ behaviour: 'minimized', windowThere: true })
+    r.add('https://h/a.zip')
+    await r.answer()
+    expect(r.seen).toEqual(['Download started: a.zip'])
+  })
+
+  it('"Show window" brings the window forward and sends no notification', async () => {
+    const r = rig({ behaviour: 'show' })
+    r.add('https://h/a.zip')
+    await r.answer()
+    expect(r.seen).toEqual(['show window'])
+  })
+
+  it('says why a download was refused, and leaves the window alone', async () => {
+    const r = rig({ behaviour: 'show', result: { ok: false, message: 'PDF files are blocked' } })
+    r.add('https://h/a.pdf')
+    await r.answer()
+    expect(r.seen).toEqual(['Download not added: PDF files are blocked'])
+  })
+
+  it('names the address when adding fails altogether', async () => {
+    const r = rig({ result: new Error('the engine is gone') })
+    r.add('https://h/a.zip')
+    await r.answer()
+    expect(r.seen).toEqual(['Download not added: https://h/a.zip'])
   })
 })
 

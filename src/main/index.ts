@@ -24,16 +24,16 @@ import { registerIpc } from './ipc'
 import { registerSettingsIpc } from './ipc-settings'
 import { probeUrl } from './net/probe'
 import { createScheduler } from './schedule/schedule'
-import { createShutdownWatch } from './schedule/shutdown'
+import { createShutdownWatch, shutDownNow } from './schedule/shutdown'
 import { applySettings } from './settings/apply'
 import { createSettings, defaultSettings } from './settings/settings'
 import { TITLE_BAR } from './shell/chrome'
 import {
   addressFrom,
+  createOutsideAdd,
   onScreenOrTaskbar,
   sendToTaskbar,
-  startsHidden,
-  windowAction
+  startsHidden
 } from './shell/outside'
 import { openStore } from './store/store'
 import { createUpdater, type UpdateBackend } from './updates/updater'
@@ -175,11 +175,13 @@ function setStartWithWindows(on: boolean): void {
   app.setLoginItemSettings({ openAtLogin: on, args: LOGIN_ARGS })
 }
 
-/** Shuts Windows down now. The app quits only if Windows took the command. */
-function shutDownWindows(): void {
+/** Shuts Windows down now, with an update that is ready held back (see shutDownNow). */
+function shutDownWindows(holdUpdate: () => void): void {
   const exe = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'shutdown.exe')
-  execFile(exe, ['/s', '/t', '0'], (err) => {
-    if (!err) app.quit()
+  shutDownNow({
+    run: (done) => void execFile(exe, ['/s', '/t', '0'], (err) => done(err)),
+    holdUpdate,
+    quit: () => app.quit()
   })
 }
 
@@ -239,7 +241,7 @@ async function startApp(): Promise<void> {
   const shutdown = createShutdownWatch({
     settings: () => settings.get(),
     switchOff: () => void settings.update({ shutdownWhenDone: false }),
-    shutDown: shutDownWindows,
+    shutDown: () => shutDownWindows(() => updater.holdInstall()),
     onCountdown: (secondsLeft) => {
       // The countdown must be seen: its Cancel button is in the window.
       if (secondsLeft !== null && !counting) showWindow()
@@ -280,19 +282,16 @@ async function startApp(): Promise<void> {
   })
 
   // A download that starts from outside the window: the window does what Settings says.
-  addFromOutside = (address) => {
-    void manager
-      .addUrl(address)
-      .then((result) => {
-        if (!result.ok) return notify('Download not added', result.message)
-        const action = windowAction(settings.get().whenDownloadStarts, windowIsVisible())
-        if (action === 'show') return showWindow()
-        if (action === 'minimize') minimizeWindow()
-        const row = manager.list().find((r) => r.id === result.id)
-        notify('Download started', row?.fileName ?? address)
-      })
-      .catch(() => notify('Download not added', address))
-  }
+  addFromOutside = createOutsideAdd({
+    addUrl: (address) => manager.addUrl(address),
+    stopCountdown: () => shutdown.cancel(),
+    behaviour: () => settings.get().whenDownloadStarts,
+    windowOnScreenOrTaskbar: windowIsVisible,
+    showWindow,
+    windowToTaskbar: minimizeWindow,
+    fileNameOf: (id) => manager.list().find((row) => row.id === id)?.fileName,
+    notify
+  })
 
   // Never rejects: an engine that cannot start is shown in the window, which stays usable.
   await engine.init()

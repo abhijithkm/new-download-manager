@@ -1,5 +1,5 @@
 import { createScheduler, isOpen } from '../../src/main/schedule/schedule'
-import { createShutdownWatch, isBusy } from '../../src/main/schedule/shutdown'
+import { createShutdownWatch, isBusy, shutDownNow } from '../../src/main/schedule/shutdown'
 import { defaultSettings } from '../../src/main/settings/settings'
 import type { DownloadRow, Settings } from '../../src/shared/types'
 import { row } from '../helpers/row'
@@ -211,6 +211,36 @@ describe('isBusy', () => {
 
   it('an empty list is not busy', () => {
     expect(isBusy([], true)).toBe(false)
+  })
+})
+
+describe('shutting Windows down', () => {
+  function rig(refusal: Error | null): { calls: string[]; go(): void } {
+    const calls: string[] = []
+    return {
+      calls,
+      go: () =>
+        shutDownNow({
+          run: (done) => {
+            calls.push('run')
+            done(refusal)
+          },
+          holdUpdate: () => calls.push('holdUpdate'),
+          quit: () => calls.push('quit')
+        })
+    }
+  }
+
+  it('holds a ready update back before the app quits: its installer must not run while Windows closes', () => {
+    const r = rig(null)
+    r.go()
+    expect(r.calls).toEqual(['run', 'holdUpdate', 'quit'])
+  })
+
+  it('neither quits nor holds anything when Windows refuses the command', () => {
+    const r = rig(new Error('Access is denied.'))
+    r.go()
+    expect(r.calls).toEqual(['run'])
   })
 })
 

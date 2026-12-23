@@ -1,4 +1,4 @@
-import type { StartBehaviour } from '../../shared/types'
+import type { AddResult, StartBehaviour } from '../../shared/types'
 
 const MAX_ADDRESS_LENGTH = 8192
 const WEB_ADDRESS = /^(https?|ftp):\/\/[^/\s]/i
@@ -37,6 +37,44 @@ export function onScreenOrTaskbar(win: Pick<AppWindow, 'isVisible' | 'isMinimize
  */
 export function sendToTaskbar(win: Pick<AppWindow, 'isMinimized' | 'minimize'>): void {
   if (!win.isMinimized()) win.minimize()
+}
+
+/** What adding from outside the window needs from the rest of the app. */
+export interface OutsideAddDeps {
+  addUrl(address: string): Promise<AddResult>
+  /** Stops a shut-down countdown that is running. */
+  stopCountdown(): void
+  behaviour(): StartBehaviour
+  windowOnScreenOrTaskbar(): boolean
+  showWindow(): void
+  windowToTaskbar(): void
+  /** The file name the download got, if it is in the list. */
+  fileNameOf(id: number): string | undefined
+  notify(title: string, body: string): void
+}
+
+/**
+ * Adds a download that starts from outside the window: today an address given
+ * to the exe. The window then does what Settings says.
+ *
+ * New work stops a shut-down countdown, and it does so at once: the row only
+ * appears after the server has been asked about the file, which can take
+ * longer than the countdown has left.
+ */
+export function createOutsideAdd(deps: OutsideAddDeps): (address: string) => void {
+  return (address) => {
+    deps.stopCountdown()
+    void deps
+      .addUrl(address)
+      .then((result) => {
+        if (!result.ok) return deps.notify('Download not added', result.message)
+        const action = windowAction(deps.behaviour(), deps.windowOnScreenOrTaskbar())
+        if (action === 'show') return deps.showWindow()
+        if (action === 'minimize') deps.windowToTaskbar()
+        deps.notify('Download started', deps.fileNameOf(result.id) ?? address)
+      })
+      .catch(() => deps.notify('Download not added', address))
+  }
 }
 
 /** Started by Windows at sign-in: straight to the tray, no window. */

@@ -20,6 +20,11 @@ export interface Updater {
   download(): Promise<void>
   /** Quits, installs and starts the app again. Does nothing unless an update is ready. */
   install(): void
+  /**
+   * From now on an update is not installed when the app quits. For the quit that follows
+   * the app's own shut-down of Windows. The update stays ready and is found at the next start.
+   */
+  holdInstall(): void
   onStatus(cb: (status: UpdateStatus) => void): () => void
   stop(): void
 }
@@ -62,6 +67,7 @@ export function createUpdater(deps: {
   const { backend } = deps
   const listeners = new Set<(status: UpdateStatus) => void>()
   let automatic = deps.automatic
+  let held = false
   let firstTimer: ReturnType<typeof setTimeout> | null = null
   let everyTimer: ReturnType<typeof setInterval> | null = null
   let current: UpdateStatus = {
@@ -134,7 +140,8 @@ export function createUpdater(deps: {
   function apply(): void {
     if (!backend) return
     backend.autoDownload = automatic
-    backend.autoInstallOnAppQuit = automatic
+    // The back end asks this again at the moment the app quits.
+    backend.autoInstallOnAppQuit = automatic && !held
     if (automatic) startTimers()
     else stopTimers()
   }
@@ -196,6 +203,11 @@ export function createUpdater(deps: {
       if (!backend || current.state !== 'ready') return
       deps.beforeInstall?.()
       backend.quitAndInstall(true, true)
+    },
+
+    holdInstall() {
+      held = true
+      if (backend) backend.autoInstallOnAppQuit = false
     },
 
     onStatus(cb) {
