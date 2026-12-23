@@ -315,7 +315,11 @@ function App(): React.JSX.Element {
       </div>
       {adding && (
         <AddUrlDialog
-          scheduleStart={settings?.scheduleOn ? settings.scheduleStart : null}
+          schedule={
+            settings?.scheduleOn
+              ? { start: settings.scheduleStart, stop: settings.scheduleStop }
+              : null
+          }
           onAdd={(url, later) => window.api.addUrl(url, later)}
           onClose={() => setAdding(false)}
         />

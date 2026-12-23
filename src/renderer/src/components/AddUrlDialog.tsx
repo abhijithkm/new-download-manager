@@ -3,13 +3,13 @@ import type { AddResult } from '../../../shared/types'
 import { Modal } from './Modal'
 
 interface Props {
-  /** The schedule's start time (HH:MM) when the schedule is on, else null. */
-  scheduleStart: string | null
+  /** The schedule's hours (HH:MM) when the schedule is on, else null. */
+  schedule: { start: string; stop: string } | null
   onAdd(url: string, later: boolean): Promise<AddResult>
   onClose(): void
 }
 
-export function AddUrlDialog({ scheduleStart, onAdd, onClose }: Props): React.JSX.Element {
+export function AddUrlDialog({ schedule, onAdd, onClose }: Props): React.JSX.Element {
   const fieldId = useId()
   const messageId = useId()
   const laterHintId = useId()
@@ -73,8 +73,8 @@ export function AddUrlDialog({ scheduleStart, onAdd, onClose }: Props): React.JS
           Download later
         </label>
         <p id={laterHintId} className="check-hint">
-          {scheduleStart
-            ? `It starts with the schedule, at ${scheduleStart}.`
+          {schedule
+            ? `It runs in the hours of the schedule, from ${schedule.start} to ${schedule.stop}.`
             : 'The schedule is off, so it waits until you resume it.'}
         </p>
         <div className="dialog-actions">

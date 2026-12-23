@@ -443,9 +443,10 @@ describe('adding', () => {
     expect(screen.getByLabelText('Download later')).toHaveAccessibleDescription(
       'The schedule is off, so it waits until you resume it.'
     )
-    pushSettings({ scheduleOn: true, scheduleStart: '01:00' })
+    // True whether the schedule's hours are running now or still to come.
+    pushSettings({ scheduleOn: true, scheduleStart: '01:00', scheduleStop: '05:30' })
     expect(screen.getByLabelText('Download later')).toHaveAccessibleDescription(
-      'It starts with the schedule, at 01:00.'
+      'It runs in the hours of the schedule, from 01:00 to 05:30.'
     )
   })
 
