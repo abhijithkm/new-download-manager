@@ -33,7 +33,7 @@ interface Rig {
   calls: string[][]
 }
 
-function rig(reg: Reg = () => ({ ok: true, out: '' }), failWrite = false): Rig {
+function rig(reg: Reg = () => ({ ok: true, out: '' }), failWrite = false, readOnly = false): Rig {
   const r: Rig = {
     registration: undefined as unknown as Registration,
     log: [],
@@ -43,6 +43,7 @@ function rig(reg: Reg = () => ({ ok: true, out: '' }), failWrite = false): Rig {
   r.registration = createRegistration({
     dir: DIR,
     ...PATHS,
+    readOnly,
     mkdir: async (path) => void r.log.push(`mkdir ${path}`),
     writeFile: async (path, text) => {
       if (failWrite) throw new Error('EACCES')
@@ -167,6 +168,14 @@ describe('repair()', () => {
     )
   })
 
+  it('is refused, with the reason, in a copy that only reads: no file is written and no key', async () => {
+    const r = rig(undefined, false, true)
+    await expect(r.registration.repair()).rejects.toThrow(
+      'Only the installed app can repair the browser link'
+    )
+    expect(r.log).toEqual([])
+  })
+
   it('points no browser at files that could not be written', async () => {
     const r = rig(undefined, true)
     await expect(r.registration.repair()).rejects.toThrow()
@@ -225,5 +234,16 @@ describe('registered()', () => {
       throw new Error('spawn reg.exe ENOENT')
     })
     expect(await r.registration.registered()).toEqual({ chrome: false, edge: false, brave: false })
+  })
+})
+
+describe('a copy that only reads', () => {
+  it('still writes its own files and reads the keys, and never asks reg to change one', async () => {
+    const r = rig((args) => ({ ok: true, out: queried(args[1], MANIFEST) }), false, true)
+    await r.registration.writeFiles()
+    expect([...r.files.keys()]).toEqual([BAT, MANIFEST])
+    expect(await r.registration.registered()).toEqual({ chrome: true, edge: true, brave: true })
+    await r.registration.repair().catch(() => undefined)
+    expect(r.calls.map((args) => args[0])).toEqual(['query', 'query', 'query'])
   })
 })

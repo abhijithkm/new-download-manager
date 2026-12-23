@@ -6,21 +6,28 @@ import {
   Menu,
   nativeImage,
   Notification,
+  safeStorage,
   shell,
   Tray,
   type OpenDialogOptions
 } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import { CHANNELS } from '../shared/api'
+import { syncExtension } from './capture/extension-files'
+import { createBrowserLink } from './capture/link'
+import { createRegistration } from './capture/register'
+import { createSecrets } from './capture/secrets'
+import { createCapture } from './capture/service'
 import { createDownloadManager } from './downloads/manager'
 import { createAria2Engine } from './engine/aria2/engine'
 import { registerIpc } from './ipc'
+import { registerLinkIpc } from './ipc-link'
 import { registerSettingsIpc } from './ipc-settings'
 import { probeUrl } from './net/probe'
 import { createScheduler } from './schedule/schedule'
@@ -30,6 +37,7 @@ import { createSettings, defaultSettings } from './settings/settings'
 import { TITLE_BAR } from './shell/chrome'
 import {
   addressFrom,
+  announceOutside,
   createOutsideAdd,
   onScreenOrTaskbar,
   sendToTaskbar,
@@ -42,6 +50,8 @@ import { createUpdater, type UpdateBackend } from './updates/updater'
 const APP_ID = 'com.abhijithkm.download-manager'
 /** How Windows starts the app at sign-in: in the tray, without a window. */
 const LOGIN_ARGS = ['--hidden']
+/** How long reg.exe gets. It answers in a fraction of a second, or something is wrong. */
+const REG_MS = 5000
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -185,6 +195,16 @@ function shutDownWindows(holdUpdate: () => void): void {
   })
 }
 
+/** Runs reg.exe, hidden, and gives what it printed. ok: it ended in time and without an error. */
+function runReg(args: string[]): Promise<{ ok: boolean; out: string }> {
+  const exe = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'reg.exe')
+  return new Promise((resolve) => {
+    execFile(exe, args, { windowsHide: true, timeout: REG_MS }, (err, out) =>
+      resolve({ ok: !err, out })
+    )
+  })
+}
+
 async function pickFolder(): Promise<string | null> {
   const options: OpenDialogOptions = {
     title: 'Choose a folder',
@@ -226,7 +246,13 @@ async function startApp(): Promise<void> {
       }
     },
     now: () => new Date(),
-    scheduleOpen: () => scheduler.isOpen()
+    scheduleOpen: () => scheduler.isOpen(),
+    // A cookie a browser handed over is stored sealed by Windows data protection.
+    secrets: createSecrets({
+      available: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (plain) => safeStorage.encryptString(plain),
+      decrypt: (sealed) => safeStorage.decryptString(sealed)
+    })
   })
 
   // Only the installed app can update itself.
@@ -262,7 +288,74 @@ async function startApp(): Promise<void> {
     setStartWithWindows
   })
 
-  // Quitting waits for the engine to stop, so partial files are left in a state it can continue from.
+  // A download that starts from outside the window: the window does what Settings says.
+  const outside = {
+    behaviour: () => settings.get().whenDownloadStarts,
+    windowOnScreenOrTaskbar: windowIsVisible,
+    showWindow,
+    windowToTaskbar: minimizeWindow,
+    fileNameOf: (id: number) => manager.list().find((row) => row.id === id)?.fileName,
+    notify
+  }
+  addFromOutside = createOutsideAdd({
+    addUrl: (address) => manager.addUrl(address),
+    stopCountdown: () => shutdown.cancel(),
+    ...outside
+  })
+
+  // The browsers. Each one that runs with the extension starts a relay, which finds
+  // the app's pipe through the link file. Everything a browser sends goes to "capture".
+  const linkFolder = join(app.getPath('userData'), 'browser-link')
+  const linkFile = join(linkFolder, 'link.json')
+  const extensionFolder = join(app.getPath('userData'), 'extension')
+  // Only the installed app with its usual profile writes the registry: a copy under
+  // test must not take the browsers away from it.
+  const ownsLink = app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')
+  const link = createBrowserLink({
+    linkFile,
+    onMessage: (peer, raw) => capture.message(peer, raw),
+    onGone: (peer) => capture.gone(peer)
+  })
+  const capture = createCapture({
+    settings: () => settings.get(),
+    updateSettings: (patch) => void settings.update(patch),
+    onSettingsChange: (cb) => settings.onChange(cb),
+    peers: () => link.peers(),
+    addCaptured: (d) => manager.addCaptured(d),
+    drop: (id) => manager.remove([id], true),
+    engineUp: () => engine.status() !== 'down',
+    stopCountdown: () => shutdown.cancel(),
+    announce: (id, fallbackName, title) => announceOutside(outside, id, fallbackName, title),
+    refused: (message) => notify('Download not added', message)
+  })
+  const registration = createRegistration({
+    dir: linkFolder,
+    // The app's own exe runs the relay, as plain Node (see host.bat).
+    exe: process.execPath,
+    script: join(__dirname, 'native-host.js'),
+    linkFile,
+    mkdir: async (path) => {
+      await mkdir(path, { recursive: true })
+    },
+    writeFile: (path, text) => writeFile(path, text),
+    reg: runReg,
+    readOnly: !ownsLink
+  })
+  registerLinkIpc({
+    ipcMain,
+    link,
+    registration,
+    extensionFolder,
+    showFolder: async (path) => {
+      // openPath answers with what went wrong, in words meant for developers.
+      if ((await shell.openPath(path)) !== '')
+        throw new Error('Could not open the extension folder')
+    },
+    send: sendToWindow
+  })
+
+  // Quitting waits for the engine to stop, so partial files are left in a state it can
+  // continue from, and for the browsers to hear that the app is gone.
   let closing = false
   app.on('before-quit', (event) => {
     if (closing) return
@@ -272,25 +365,11 @@ async function startApp(): Promise<void> {
     scheduler.stop()
     shutdown.stop()
     updater.stop()
-    void engine
-      .dispose()
-      .catch(() => {})
-      .finally(() => {
-        store.close()
-        app.quit()
-      })
-  })
-
-  // A download that starts from outside the window: the window does what Settings says.
-  addFromOutside = createOutsideAdd({
-    addUrl: (address) => manager.addUrl(address),
-    stopCountdown: () => shutdown.cancel(),
-    behaviour: () => settings.get().whenDownloadStarts,
-    windowOnScreenOrTaskbar: windowIsVisible,
-    showWindow,
-    windowToTaskbar: minimizeWindow,
-    fileNameOf: (id) => manager.list().find((row) => row.id === id)?.fileName,
-    notify
+    capture.stop()
+    void Promise.allSettled([link.stop(), engine.dispose()]).then(() => {
+      store.close()
+      app.quit()
+    })
   })
 
   // Never rejects: an engine that cannot start is shown in the window, which stays usable.
@@ -298,6 +377,13 @@ async function startApp(): Promise<void> {
   // Rows go back into the queue at once. Waiting for them to start would hold the
   // window back for as long as a server takes to answer.
   void manager.start().catch(() => {})
+
+  // The browser link comes up beside everything else: nothing in it may keep the app
+  // from starting. The browser needs a real folder to load the extension from, and the
+  // packed app keeps its files inside an archive.
+  void link.start().catch(() => {})
+  void (ownsLink ? registration.repair() : registration.writeFiles()).catch(() => {})
+  void syncExtension(join(__dirname, '../extension'), extensionFolder).catch(() => {})
 
   const first = addressFrom(process.argv)
   started = true

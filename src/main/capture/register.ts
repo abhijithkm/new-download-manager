@@ -60,7 +60,10 @@ export interface Registration {
   writeFiles(): Promise<void>
   /** Whose key points at this copy's manifest. */
   registered(): Promise<Record<LinkedBrowser, boolean>>
-  /** writeFiles, then the three values. Rejects naming the browsers it failed for. */
+  /**
+   * writeFiles, then the three values. Rejects naming the browsers it failed for, and
+   * rejects at once in a copy that only reads.
+   */
   repair(): Promise<void>
 }
 
@@ -75,6 +78,11 @@ export interface RegistrationDeps {
   writeFile(path: string, text: string): Promise<void>
   /** Runs reg.exe with these arguments. */
   reg(args: string[]): Promise<{ ok: boolean; out: string }>
+  /**
+   * For a copy that is not the installed app: it reads the keys and never writes one,
+   * so that a copy under test cannot take the browsers away from the installed app.
+   */
+  readOnly?: boolean
 }
 
 /** "Chrome", "Chrome and Edge", "Chrome, Edge and Brave". */
@@ -122,6 +130,7 @@ export function createRegistration(deps: RegistrationDeps): Registration {
     },
 
     async repair() {
+      if (deps.readOnly) throw new Error('Only the installed app can repair the browser link')
       // The files first: a key must never point at a manifest that is not there.
       await writeFiles()
       const failed: string[] = []
