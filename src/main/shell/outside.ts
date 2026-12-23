@@ -42,6 +42,8 @@ export function sendToTaskbar(win: Pick<AppWindow, 'isMinimized' | 'minimize'>):
 /** What adding from outside the window needs from the rest of the app. */
 export interface OutsideAddDeps {
   addUrl(address: string): Promise<AddResult>
+  /** Adds the quality of an offer that addUrl answered with. */
+  addVideo(offerId: number, format: string): Promise<AddResult>
   /** Stops a shut-down countdown that is running. */
   stopCountdown(): void
   behaviour(): StartBehaviour
@@ -66,6 +68,14 @@ export function createOutsideAdd(deps: OutsideAddDeps): (address: string) => voi
     deps.stopCountdown()
     void deps
       .addUrl(address)
+      .then((result) => {
+        // A page with a video in it: the quality that is preferred is added.
+        const offer = result.ok ? undefined : result.video
+        if (offer && offer.choices.length > 0) {
+          return deps.addVideo(offer.id, offer.choices[offer.preferred].format)
+        }
+        return result
+      })
       .then((result) => {
         if (!result.ok) return deps.notify('Download not added', result.message)
         announceOutside(deps, result.id, address, 'Download started')

@@ -122,7 +122,12 @@ describe('adding from outside the window', () => {
   }
 
   function rig(
-    over: { behaviour?: StartBehaviour; windowThere?: boolean; result?: AddResult | Error } = {}
+    over: {
+      behaviour?: StartBehaviour
+      windowThere?: boolean
+      result?: AddResult | Error
+      video?: AddResult | Error
+    } = {}
   ): Rig {
     const order: string[] = []
     const seen: string[] = []
@@ -133,6 +138,12 @@ describe('adding from outside the window', () => {
         order.push('addUrl')
         await answered
         const result = over.result ?? { ok: true, id: 7 }
+        if (result instanceof Error) throw result
+        return result
+      },
+      addVideo: async (offerId, format) => {
+        order.push(`addVideo ${offerId} ${format}`)
+        const result = over.video ?? { ok: true, id: 7 }
         if (result instanceof Error) throw result
         return result
       },
@@ -195,6 +206,64 @@ describe('adding from outside the window', () => {
     r.add('https://h/a.pdf')
     await r.answer()
     expect(r.seen).toEqual(['Download not added: PDF files are blocked'])
+  })
+
+  describe('an address that offers a video', () => {
+    const offer = {
+      id: 4,
+      title: 'A video',
+      choices: [
+        { format: '313+140', label: '2160p', height: 2160, totalBytes: null, approximate: false },
+        { format: '299+140', label: '1080p60', height: 1080, totalBytes: 61000, approximate: false }
+      ],
+      preferred: 1
+    }
+    const choose: AddResult = { ok: false, message: 'Choose a quality', video: offer }
+
+    it('adds the quality that is preferred and says that the download started', async () => {
+      const r = rig({ result: choose })
+      r.add('https://video.test/watch?v=abc')
+      await r.answer()
+      expect(r.order).toEqual(['stopCountdown', 'addUrl', 'addVideo 4 299+140'])
+      expect(r.seen).toEqual(['Download started: a.zip'])
+    })
+
+    it('says why the video was not added', async () => {
+      const r = rig({
+        result: choose,
+        video: { ok: false, message: 'That list is out of date. Add the address again.' }
+      })
+      r.add('https://video.test/watch?v=abc')
+      await r.answer()
+      expect(r.seen).toEqual([
+        'Download not added: That list is out of date. Add the address again.'
+      ])
+    })
+
+    it('names the address when adding the video fails altogether', async () => {
+      const r = rig({ result: choose, video: new Error('the engine is gone') })
+      r.add('https://video.test/watch?v=abc')
+      await r.answer()
+      expect(r.seen).toEqual(['Download not added: https://video.test/watch?v=abc'])
+    })
+
+    it('adds nothing for an offer without choices', async () => {
+      const r = rig({
+        result: { ok: false, message: 'Choose a quality', video: { ...offer, choices: [] } }
+      })
+      r.add('https://video.test/watch?v=abc')
+      await r.answer()
+      expect(r.order).toEqual(['stopCountdown', 'addUrl'])
+      expect(r.seen).toEqual(['Download not added: Choose a quality'])
+    })
+
+    it('leaves a plain refusal as it was and adds no video', async () => {
+      const r = rig({ result: { ok: false, message: 'No video found on this page' } })
+      r.add('https://video.test/watch?v=abc')
+      await r.answer()
+      expect(r.order).toEqual(['stopCountdown', 'addUrl'])
+      expect(r.seen).toEqual(['Download not added: No video found on this page'])
+    })
   })
 
   it('names the address when adding fails altogether', async () => {

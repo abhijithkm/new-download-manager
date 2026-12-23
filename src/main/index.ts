@@ -307,6 +307,11 @@ async function startApp(): Promise<void> {
   }
   addFromOutside = createOutsideAdd({
     addUrl: (address) => manager.addUrl(address),
+    // Nothing offers a video yet, so addUrl never asks for this. Task 12 wires the real one.
+    addVideo: async () => ({
+      ok: false,
+      message: 'That list is out of date. Add the address again.'
+    }),
     stopCountdown: () => shutdown.cancel(),
     ...outside
   })

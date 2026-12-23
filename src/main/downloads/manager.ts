@@ -9,7 +9,7 @@ import type {
 } from '../../shared/types'
 import type { Engine, EngineEvent, JobFile } from '../engine/engine'
 import { categoryFor, folderFor } from '../files/categories'
-import { cleanFileName, uniquePath } from '../files/names'
+import { cleanFileName, uniquePath, videoFileName } from '../files/names'
 import type { ProbeResult, probeUrl } from '../net/probe'
 import type { Store } from '../store/store'
 
@@ -30,6 +30,17 @@ export interface CapturedDownload {
 
 /** continued: a row that showed "Link expired" took this download over. No new row was made. */
 export type CapturedResult = AddResult & { continued?: true }
+
+/** A video chosen from an offer, to be added as a download. */
+export interface NewVideo {
+  /** The video's page, or the stream's own address. */
+  url: string
+  title: string
+  /** The video engine's words for the chosen quality. */
+  format: string
+  totalBytes: number | null
+  later?: boolean
+}
 
 export interface ManagerDeps {
   store: Store
@@ -56,6 +67,11 @@ export interface ManagerDeps {
   secrets?: { seal(plain: string): string; open(sealed: string): string | null }
   /** Resolves this many milliseconds later. Without it, a timer. */
   wait?: (ms: number) => Promise<void>
+  /**
+   * Asked about a web address before it becomes a plain download. A non-null answer is
+   * the answer to the add.
+   */
+  offerFor?: (url: string, first: ProbeResult) => Promise<AddResult | null>
 }
 
 export interface DownloadManager {
@@ -64,6 +80,8 @@ export interface DownloadManager {
   list(): DownloadRow[]
   /** later: mark it "Download later"; it then waits unless the schedule's window is open. */
   addUrl(url: string, options?: { later?: boolean }): Promise<AddResult>
+  /** A video chosen from an offer: a download on the video engine. */
+  addVideo(d: NewVideo): Promise<AddResult>
   /**
    * A download from a browser. The server is asked first, as the browser asked it, and
    * the download is taken only if the answer is the file the browser was told about. It
@@ -101,6 +119,8 @@ export interface DownloadManager {
 export const LINK_EXPIRED = 'Link expired'
 
 const REFUSED = 'Enter a web address that starts with http, https or ftp'
+const VIDEO_REFUSED = 'Enter a web address that starts with http or https'
+const NO_QUALITY = 'Choose a quality'
 const UNUSABLE = 'The browser sent an address this app cannot use'
 const DIFFERENT_FILE = 'Server answered with a different file'
 const BAD_NAME = 'That file name cannot be used'
@@ -726,6 +746,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     captured: boolean
     mimeType: string | null
     later: boolean
+    /** Without these, the file engine's download. */
+    video?: { format: string }
   }): Promise<AddResult> {
     const category = categoryFor(d.fileName, store.getSetting('categoryRules'))
     const folder = folderFor(category, {
@@ -747,7 +769,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       totalBytes: d.totalBytes,
       doneBytes: 0,
       status: d.later && !scheduleOpen() ? 'paused' : 'queued',
-      engine: 'aria2',
+      engine: d.video ? 'ytdlp' : 'aria2',
       engineJobId: null,
       resumable: d.resumable,
       validator: d.validator,
@@ -758,7 +780,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       sourcePage: d.sourcePage,
       captured: d.captured,
       mimeType: d.mimeType,
-      videoFormat: null,
+      videoFormat: d.video?.format ?? null,
       addedAt: now().toISOString(),
       finishedAt: null
     })
@@ -856,6 +878,14 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         fileName = cleanFileName(nameFromAddress(url))
       } else {
         const first = await probe(url.href, {})
+        if (deps.offerFor) {
+          try {
+            const offered = await deps.offerFor(url.href, first)
+            if (offered !== null) return offered
+          } catch {
+            // A hook that fails leaves the add as a plain download.
+          }
+        }
         if (!first.ok) return { ok: false, message: first.reason }
         ;({ fileName, totalBytes, resumable, validator, mimeType } = first)
       }
@@ -870,6 +900,24 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         captured: false,
         mimeType,
         later
+      })
+    },
+
+    async addVideo(d) {
+      if (webAddress(d.url) === null) return { ok: false, message: VIDEO_REFUSED }
+      if (d.format.trim() === '') return { ok: false, message: NO_QUALITY }
+      return addRow({
+        url: d.url,
+        fileName: videoFileName(d.title),
+        totalBytes: d.totalBytes,
+        resumable: null,
+        validator: null,
+        headers: {},
+        sourcePage: null,
+        captured: false,
+        mimeType: 'video/mp4',
+        later: d.later === true,
+        video: { format: d.format }
       })
     },
 

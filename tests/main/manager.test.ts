@@ -10,7 +10,7 @@ import {
 import type { ProbeResult, probeUrl } from '../../src/main/net/probe'
 import { defaultSettings } from '../../src/main/settings/settings'
 import { openStore, type Store } from '../../src/main/store/store'
-import type { DownloadRow, NewDownload } from '../../src/shared/types'
+import type { AddResult, DownloadRow, NewDownload } from '../../src/shared/types'
 import { createFakeEngine, type FakeEngine } from '../helpers/fake-engine'
 import { sample } from '../helpers/sample'
 
@@ -86,6 +86,7 @@ async function setup(over: Partial<ManagerDeps> = {}): Promise<Rig> {
     now: over.now ?? (() => new Date('2026-12-22T10:00:00.000Z')),
     scheduleOpen: over.scheduleOpen,
     secrets: over.secrets,
+    offerFor: over.offerFor,
     wait:
       over.wait ??
       (async (ms) => {
@@ -2045,5 +2046,143 @@ describe('one engine per kind', () => {
     await rig.m.remove([rig.m.list()[0].id], false)
     expect(rig.m.list().map((r) => r.fileName)).toEqual(['a.zip'])
     expect(rig.store.listDownloads()).toHaveLength(1)
+  })
+})
+
+describe('a page address that offers a video', () => {
+  const OFFER = {
+    id: 3,
+    title: 'A video',
+    choices: [{ format: '18', label: '360p', height: 360, totalBytes: 5000, approximate: true }],
+    preferred: 0
+  }
+
+  it('returns the answer of the hook as it is, and makes no row', async () => {
+    const answer: AddResult = { ok: false, message: 'Choose a quality', video: OFFER }
+    const offerFor = vi.fn(async () => answer)
+    const rig = await setup({
+      offerFor,
+      probe: vi.fn<typeof probeUrl>(async (url) => okProbe(url, { mimeType: 'text/html' }))
+    })
+    expect(await rig.m.addUrl('https://video.test/watch?v=abc')).toEqual(answer)
+    expect(offerFor).toHaveBeenCalledWith(
+      'https://video.test/watch?v=abc',
+      expect.objectContaining({ ok: true, mimeType: 'text/html' })
+    )
+    expect(rig.m.list()).toHaveLength(0)
+    expect(rig.engine.started).toHaveLength(0)
+  })
+
+  it('hands the hook a first answer that failed too', async () => {
+    const offerFor = vi.fn(async () => null)
+    const rig = await setup({
+      offerFor,
+      probe: vi.fn<typeof probeUrl>(async () => ({
+        ok: false,
+        reason: 'Server answered 403',
+        refused: true
+      }))
+    })
+    expect(await rig.m.addUrl('https://h/x')).toEqual({ ok: false, message: 'Server answered 403' })
+    expect(offerFor).toHaveBeenCalledWith('https://h/x', {
+      ok: false,
+      reason: 'Server answered 403',
+      refused: true
+    })
+  })
+
+  it('adds a plain download when the hook answers null', async () => {
+    const rig = await setup({ offerFor: async () => null })
+    expect((await rig.m.addUrl('https://h/a.zip')).ok).toBe(true)
+    expect(rig.m.list()[0].fileName).toBe('a.zip')
+  })
+
+  it('adds a plain download when the hook throws', async () => {
+    const rig = await setup({
+      offerFor: async () => {
+        throw new Error('boom')
+      }
+    })
+    expect((await rig.m.addUrl('https://h/a.zip')).ok).toBe(true)
+    expect(rig.m.list()[0].fileName).toBe('a.zip')
+  })
+
+  it('does not ask the hook about an ftp address', async () => {
+    const offerFor = vi.fn(async () => null)
+    const rig = await setup({ offerFor })
+    await rig.m.addUrl('ftp://h/pub/a.zip')
+    expect(offerFor).not.toHaveBeenCalled()
+  })
+})
+
+describe('adding a chosen video', () => {
+  const CHOSEN = {
+    url: 'https://video.test/watch?v=abc',
+    title: 'AC/DC: Live',
+    format: '299+140',
+    totalBytes: 61000
+  }
+  let file: FakeEngine
+  let video: FakeEngine
+  let rig: Rig
+
+  beforeEach(async () => {
+    file = createFakeEngine()
+    video = createFakeEngine('ytdlp')
+    rig = await setup({ engines: [file, video] })
+  })
+
+  it('files a row for the video engine and starts it there', async () => {
+    const added = await rig.m.addVideo(CHOSEN)
+    expect(added.ok).toBe(true)
+    expect(rig.m.list()[0]).toMatchObject({
+      url: CHOSEN.url,
+      engine: 'ytdlp',
+      videoFormat: '299+140',
+      fileName: 'AC-DC Live.mp4',
+      category: 'video',
+      folder: `${base}\\Video`,
+      totalBytes: 61000,
+      mimeType: 'video/mp4',
+      resumable: null,
+      validator: null,
+      captured: false,
+      headers: {},
+      sourcePage: null,
+      later: false,
+      status: 'running'
+    })
+    expect(video.started).toMatchObject([
+      { url: CHOSEN.url, fileName: 'AC-DC Live.mp4', videoFormat: '299+140', headers: {} }
+    ])
+    expect(file.started).toEqual([])
+    expect(rig.probe).not.toHaveBeenCalled()
+  })
+
+  it('gives the same video a second time a numbered name', async () => {
+    await rig.m.addVideo(CHOSEN)
+    await rig.m.addVideo(CHOSEN)
+    expect(rig.m.list().map((r) => r.fileName)).toEqual(['AC-DC Live.mp4', 'AC-DC Live (1).mp4'])
+  })
+
+  it('waits when it is added for later and the schedule is closed', async () => {
+    await rig.m.addVideo({ ...CHOSEN, later: true })
+    expect(rig.m.list()).toMatchObject([{ later: true, status: 'paused' }])
+    expect(video.started).toHaveLength(0)
+  })
+
+  it('keeps a size that is not known', async () => {
+    await rig.m.addVideo({ ...CHOSEN, totalBytes: null })
+    expect(rig.m.list()[0].totalBytes).toBeNull()
+  })
+
+  it.each([
+    ['an ftp address', { url: 'ftp://h/v' }],
+    ['an address that is not one', { url: 'watch it' }],
+    ['no format', { format: '' }]
+  ])('refuses %s and makes no row', async (_name, over) => {
+    expect(await rig.m.addVideo({ ...CHOSEN, ...over })).toMatchObject({ ok: false })
+    expect(rig.m.list()).toHaveLength(0)
+    expect(video.started).toHaveLength(0)
   })
 })
