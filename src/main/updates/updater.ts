@@ -25,6 +25,11 @@ export interface Updater {
    * the app's own shut-down of Windows. The update stays ready and is found at the next start.
    */
   holdInstall(): void
+  /**
+   * Whether the back end installs the update by itself when the app quits now: one is
+   * ready, updates are automatic, and the install is not held back.
+   */
+  installsOnQuit(): boolean
   onStatus(cb: (status: UpdateStatus) => void): () => void
   stop(): void
 }
@@ -209,6 +214,8 @@ export function createUpdater(deps: {
       held = true
       if (backend) backend.autoInstallOnAppQuit = false
     },
+
+    installsOnQuit: () => backend !== null && current.state === 'ready' && automatic && !held,
 
     onStatus(cb) {
       listeners.add(cb)

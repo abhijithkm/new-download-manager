@@ -343,6 +343,42 @@ describe('holding an install back', () => {
   })
 })
 
+describe('whether an install follows when the app quits', () => {
+  it('does once an update is ready, while updates are automatic', () => {
+    const { fake, updater } = make(true)
+    expect(updater.installsOnQuit()).toBe(false)
+    fake.fire('update-available', { version: '0.3.0' })
+    expect(updater.installsOnQuit()).toBe(false)
+    fake.fire('update-downloaded', { version: '0.3.0' })
+    expect(updater.installsOnQuit()).toBe(true)
+  })
+
+  it('does not while updates are not automatic, and does once they are switched on', () => {
+    const { fake, updater } = make(false)
+    fake.fire('update-downloaded', { version: '0.3.0' })
+    expect(updater.installsOnQuit()).toBe(false)
+    updater.setAutomatic(true)
+    expect(updater.installsOnQuit()).toBe(true)
+  })
+
+  it('does not once the install is held back', () => {
+    const { fake, updater } = make(true)
+    fake.fire('update-downloaded', { version: '0.3.0' })
+    updater.holdInstall()
+    expect(updater.installsOnQuit()).toBe(false)
+  })
+
+  it('never does in a copy that was not installed', () => {
+    const updater = createUpdater({
+      backend: null,
+      currentVersion: '0.2.0',
+      automatic: true,
+      now: () => new Date(NOW)
+    })
+    expect(updater.installsOnQuit()).toBe(false)
+  })
+})
+
 it('stops telling a listener that asked to stop', () => {
   const { fake, updater } = make(true)
   const cb = vi.fn()

@@ -1,8 +1,14 @@
+import { spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   createRegistration,
+  createRelayHold,
   hostManifestText,
   launcherText,
   REGISTRY_KEYS,
+  UPDATING_FILE,
   type Registration
 } from '../../src/main/capture/register'
 import { EXTENSION_ORIGIN } from '../../src/shared/capture'
@@ -71,9 +77,10 @@ describe('the registry keys', () => {
 })
 
 describe('launcherText', () => {
-  it('is the four lines that start the relay, with line ends a batch file wants', () => {
+  it('is the five lines that start the relay, with line ends a batch file wants', () => {
     expect(launcherText(PATHS)).toBe(
       '@echo off\r\n' +
+        'if exist "%~dp0updating" exit /b 0\r\n' +
         'chcp 65001 >nul 2>&1\r\n' +
         'set ELECTRON_RUN_AS_NODE=1\r\n' +
         '"C:\\Apps\\dm\\download-manager.exe" "C:\\Apps\\dm\\resources\\app.asar\\out\\main\\native-host.js" "--link=C:\\Users\\me\\AppData\\Roaming\\download-manager\\browser-link\\link.json" %*\r\n'
@@ -95,6 +102,153 @@ describe('launcherText', () => {
     expect(launcherText({ ...PATHS, exe: 'C:\\Programme\\Größe\\dm.exe' })).toContain(
       '"C:\\Programme\\Größe\\dm.exe"'
     )
+  })
+})
+
+// The real thing: the launcher as cmd.exe runs it for a browser, with a batch file that
+// stands in for the app's exe and writes down how it was started.
+describe.runIf(process.platform === 'win32')('the launcher, run by cmd.exe', () => {
+  let dir: string
+  let bat: string
+  let ran: string
+
+  /** Runs the launcher the way a browser does: its path in quotes, then what the browser adds. */
+  function run(): Promise<{ code: number; out: string }> {
+    return new Promise((resolve) => {
+      const child = spawn(
+        'cmd.exe',
+        ['/d', '/c', `""${bat}" chrome-extension://abc/ --parent-window=0"`],
+        { windowsVerbatimArguments: true, windowsHide: true }
+      )
+      let out = ''
+      child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()))
+      child.stderr.on('data', (chunk: Buffer) => (out += chunk.toString()))
+      child.on('close', (code) => resolve({ code: code ?? -1, out }))
+    })
+  }
+
+  beforeEach(() => {
+    // A folder as awkward as a profile folder can be: a space, brackets and a percent sign.
+    dir = mkdtempSync(join(tmpdir(), 'dm (x86) 100% launcher-'))
+    bat = join(dir, 'host.bat')
+    ran = join(dir, 'ran.txt')
+    const exe = join(dir, 'stand-in.cmd')
+    writeFileSync(
+      exe,
+      ['@echo off', '>"%~dp0ran.txt" echo %ELECTRON_RUN_AS_NODE% %*', 'exit /b 7', ''].join('\r\n')
+    )
+    writeFileSync(
+      bat,
+      launcherText({ exe, script: join(dir, 'native-host.js'), linkFile: join(dir, 'link.json') })
+    )
+  })
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('starts the exe as plain Node on the relay script, passes on what the browser adds, and prints nothing', async () => {
+    const result = await run()
+    expect(result).toEqual({ code: 7, out: '' })
+    expect(readFileSync(ran, 'utf8').trim()).toBe(
+      `1 "${join(dir, 'native-host.js')}" "--link=${join(dir, 'link.json')}" chrome-extension://abc/ --parent-window=0`
+    )
+  })
+
+  it('starts nothing, and prints nothing, while the relays are held back', async () => {
+    createRelayHold(dir).hold()
+    expect(await run()).toEqual({ code: 0, out: '' })
+    expect(existsSync(ran)).toBe(false)
+  })
+
+  it('starts the relay again once they are let go', async () => {
+    const relays = createRelayHold(dir)
+    relays.hold()
+    await run()
+    relays.release()
+    expect((await run()).code).toBe(7)
+    expect(existsSync(ran)).toBe(true)
+  })
+})
+
+describe('holding the relays back', () => {
+  const MINUTE = 60_000
+  let dir: string
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'dm-hold-'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('hold() puts the "updating" file into the link folder, and makes the folder when it is not there', () => {
+    const folder = join(dir, 'browser-link')
+    createRelayHold(folder).hold()
+    expect(existsSync(join(folder, UPDATING_FILE))).toBe(true)
+  })
+
+  it('hold() says nothing when the folder cannot be made', () => {
+    writeFileSync(join(dir, 'in-the-way'), '')
+    expect(() => createRelayHold(join(dir, 'in-the-way', 'browser-link')).hold()).not.toThrow()
+  })
+
+  it('release() takes the file away again, and leaves the rest of the folder', () => {
+    writeFileSync(join(dir, 'host.bat'), 'the launcher')
+    const relays = createRelayHold(dir)
+    relays.hold()
+    relays.release()
+    expect(existsSync(join(dir, UPDATING_FILE))).toBe(false)
+    expect(readFileSync(join(dir, 'host.bat'), 'utf8')).toBe('the launcher')
+  })
+
+  it('release() takes away a file an earlier run of the app left', () => {
+    createRelayHold(dir).hold()
+    createRelayHold(dir).release()
+    expect(existsSync(join(dir, UPDATING_FILE))).toBe(false)
+  })
+
+  it('release() says nothing when nothing was held, not even a folder', () => {
+    expect(() => createRelayHold(join(dir, 'never-made')).release()).not.toThrow()
+  })
+
+  // An installer that started ends the app within seconds. An app that still runs a
+  // minute later was not replaced, and the browsers must be able to link again.
+  it('a hold with a time limit lets go by itself when the app still runs after it', () => {
+    vi.useFakeTimers()
+    createRelayHold(dir).hold(MINUTE)
+    vi.advanceTimersByTime(MINUTE - 1)
+    expect(existsSync(join(dir, UPDATING_FILE))).toBe(true)
+    vi.advanceTimersByTime(1)
+    expect(existsSync(join(dir, UPDATING_FILE))).toBe(false)
+  })
+
+  it('a hold without a time limit stays', () => {
+    vi.useFakeTimers()
+    createRelayHold(dir).hold()
+    vi.advanceTimersByTime(60 * MINUTE)
+    expect(existsSync(join(dir, UPDATING_FILE))).toBe(true)
+  })
+
+  it('a later hold without a time limit takes the limit off', () => {
+    vi.useFakeTimers()
+    const relays = createRelayHold(dir)
+    relays.hold(MINUTE)
+    relays.hold()
+    vi.advanceTimersByTime(MINUTE)
+    expect(existsSync(join(dir, UPDATING_FILE))).toBe(true)
+  })
+
+  it('a release ends the time limit of the hold before it', () => {
+    vi.useFakeTimers()
+    const relays = createRelayHold(dir)
+    relays.hold(MINUTE)
+    relays.release()
+    relays.hold()
+    vi.advanceTimersByTime(MINUTE)
+    expect(existsSync(join(dir, UPDATING_FILE))).toBe(true)
   })
 })
 

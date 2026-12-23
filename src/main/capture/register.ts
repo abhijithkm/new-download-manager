@@ -1,4 +1,5 @@
-import { win32 } from 'node:path'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join, win32 } from 'node:path'
 import {
   BROWSER_LABELS,
   EXTENSION_ORIGIN,
@@ -19,6 +20,59 @@ export const REGISTRY_KEYS: Record<LinkedBrowser, string> = {
 
 const LAUNCHER_FILE = 'host.bat'
 const MANIFEST_FILE = `${HOST_NAME}.json`
+/**
+ * While a file of this name lies next to the launcher, the launcher starts no relay.
+ * The app puts it there before an installer replaces the app's files, and takes it away
+ * when it starts: a relay is the app's own exe, and a browser would start one again
+ * within seconds of the installer ending it, in the middle of the files being replaced.
+ */
+export const UPDATING_FILE = 'updating'
+
+/** Keeps the launcher from starting relays while an installer replaces the app's files. */
+export interface RelayHold {
+  /**
+   * Right before an installer takes over. With a time limit the hold lets go by itself
+   * when this copy of the app still runs after it: an installer that started ends the
+   * app within seconds, so an app that is still there was not replaced. Never throws.
+   */
+  hold(forMs?: number): void
+  /** The app has started, so whatever update there was is over. Never throws. */
+  release(): void
+}
+
+export function createRelayHold(dir: string): RelayHold {
+  const file = join(dir, UPDATING_FILE)
+  let limit: ReturnType<typeof setTimeout> | null = null
+
+  function endLimit(): void {
+    if (limit) clearTimeout(limit)
+    limit = null
+  }
+
+  function release(): void {
+    endLimit()
+    try {
+      rmSync(file, { force: true })
+    } catch {
+      // It stays until the app starts the next time.
+    }
+  }
+
+  return {
+    hold(forMs) {
+      endLimit()
+      try {
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(file, '')
+      } catch {
+        // The update goes on without it.
+        return
+      }
+      if (forMs !== undefined) limit = setTimeout(release, forMs)
+    },
+    release
+  }
+}
 
 /** In a batch file a percent sign starts a variable, also between quotes. Doubled, it is itself. */
 function batchPath(path: string): string {
@@ -29,10 +83,12 @@ function batchPath(path: string): string {
  * host.bat: starts the app's own exe as plain Node on the relay script. It prints
  * nothing itself, because the browser reads everything on its output as a message.
  * Saved as UTF-8 without a byte order mark; "chcp 65001" makes the paths read as that.
+ * While the app is being updated it starts nothing; "%~dp0" is the launcher's own folder.
  */
 export function launcherText(p: { exe: string; script: string; linkFile: string }): string {
   return [
     '@echo off',
+    `if exist "%~dp0${UPDATING_FILE}" exit /b 0`,
     'chcp 65001 >nul 2>&1',
     'set ELECTRON_RUN_AS_NODE=1',
     `"${batchPath(p.exe)}" "${batchPath(p.script)}" "--link=${batchPath(p.linkFile)}" %*`,

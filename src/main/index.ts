@@ -21,7 +21,7 @@ import icon from '../../resources/icon.png?asset'
 import { CHANNELS } from '../shared/api'
 import { syncExtension } from './capture/extension-files'
 import { createBrowserLink } from './capture/link'
-import { createRegistration } from './capture/register'
+import { createRegistration, createRelayHold } from './capture/register'
 import { createSecrets } from './capture/secrets'
 import { createCapture } from './capture/service'
 import { createDownloadManager } from './downloads/manager'
@@ -53,6 +53,8 @@ const APP_ID = 'com.abhijithkm.download-manager'
 const LOGIN_ARGS = ['--hidden']
 /** How long reg.exe gets. It answers in a fraction of a second, or something is wrong. */
 const REG_MS = 5000
+/** An installer that started ends the app within seconds. An app that still runs after this long was not replaced. */
+const INSTALL_HOLD_MS = 60_000
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -263,7 +265,10 @@ async function startApp(): Promise<void> {
     backend: app.isPackaged ? (autoUpdater as unknown as UpdateBackend) : null,
     currentVersion: app.getVersion(),
     automatic: settings.get().autoUpdate,
-    now: () => new Date()
+    now: () => new Date(),
+    // The installer starts the moment the app is told to restart and update. From then
+    // on no browser may bring up a relay, which is the app's own exe.
+    beforeInstall: () => relays.hold(INSTALL_HOLD_MS)
   })
 
   let counting = false
@@ -310,6 +315,8 @@ async function startApp(): Promise<void> {
   // the app's pipe through the link file. Everything a browser sends goes to "capture".
   const linkFolder = join(app.getPath('userData'), 'browser-link')
   const linkFile = join(linkFolder, 'link.json')
+  // While an installer replaces the app's files, the launcher in that folder starts no relay.
+  const relays = createRelayHold(linkFolder)
   const extensionFolder = join(app.getPath('userData'), 'extension')
   // Only the installed app with its usual profile writes the registry: a copy under
   // test must not take the browsers away from it.
@@ -367,6 +374,8 @@ async function startApp(): Promise<void> {
     stopApplying()
     scheduler.stop()
     shutdown.stop()
+    // An update that is ready installs itself once the app has quit.
+    if (updater.installsOnQuit()) relays.hold()
     updater.stop()
     capture.stop()
     void Promise.allSettled([link.stop(), engine.dispose()]).then(() => {
@@ -383,7 +392,9 @@ async function startApp(): Promise<void> {
 
   // The browser link comes up beside everything else: nothing in it may keep the app
   // from starting. The browser needs a real folder to load the extension from, and the
-  // packed app keeps its files inside an archive.
+  // packed app keeps its files inside an archive. Whatever update there was is over now
+  // that the app runs: the launcher may start relays again.
+  relays.release()
   void link.start().catch(() => {})
   void (ownsLink ? registration.repair() : registration.writeFiles()).catch(() => {})
   void syncExtension(join(__dirname, '../extension'), extensionFolder).catch(() => {})
