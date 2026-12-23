@@ -37,6 +37,8 @@ const PRESENT = [EXE, FFMPEG, FFPROBE, DENO].every((file) => existsSync(file))
 
 const CASE_MS = 90000
 const SLOW_PIECE_MS = 400
+/** Eight pieces at this pace take about 16 s: longer than a second engine's init plus 5000 ms. */
+const SLOWER_PIECE_MS = 2000
 
 type EventOf<T extends EngineEvent['type']> = Extract<EngineEvent, { type: T }>
 type Outcome = EventOf<'done'> | EventOf<'failed'>
@@ -230,6 +232,7 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
   let media: string
   let server: MediaServer
   let slow: MediaServer
+  let slower: MediaServer
   let engines: YtdlpEngine[] = []
   /** One engine for the cases that need no engine of their own: each start of yt-dlp.exe costs seconds. */
   let shared: { engine: YtdlpEngine; seen: Seen }
@@ -293,6 +296,7 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
     await makeMedia(media)
     server = await startMediaServer(media)
     slow = await startMediaServer(media, { segmentDelayMs: SLOW_PIECE_MS })
+    slower = await startMediaServer(media, { segmentDelayMs: SLOWER_PIECE_MS })
     shared = await ready(join(root, 'shared'))
     engines = []
     master = await choicesAt(shared.engine, server.url + 'master.m3u8')
@@ -301,7 +305,7 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
 
   afterAll(async () => {
     await shared?.engine.dispose()
-    await Promise.all([server?.close(), slow?.close()])
+    await Promise.all([server?.close(), slow?.close(), slower?.close()])
     if (root) rmSync(root, { recursive: true, force: true })
   })
 
@@ -466,13 +470,17 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
     'ends the program a first engine left running when a second one starts on the same folder',
     async () => {
       const { engine, seen } = await ready()
-      const id = await engine.start(spec(slow.url + 'master.m3u8', 'left.mp4', format240, 1))
+      // So slow that the job cannot end by itself before the case has looked.
+      const id = await engine.start(spec(slower.url + 'master.m3u8', 'left.mp4', format240, 1))
       await seen.first('progress', id)
       const [pid] = notedPids(data)
       expect(await imageOf(pid)).toBe('yt-dlp.exe')
       const second = makeEngine(data)
       await second.init()
       expect(await until(async () => (await imageOf(pid)) !== 'yt-dlp.exe', 5000)).toBe(true)
+      // Ended by the second engine, not finished: an ended job only waits for a restart try.
+      expect(seen.all('done').filter((e) => e.jobId === id)).toEqual([])
+      expect(existsSync(join(downloads, 'left.mp4'))).toBe(false)
       await Promise.all(engines.splice(0).map((e) => e.dispose()))
     },
     CASE_MS
