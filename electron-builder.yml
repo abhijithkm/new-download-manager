@@ -9,13 +9,23 @@ files:
   - out/**/*
   - resources/icon.png
 # Copied next to the app, outside app.asar. The main process looks for
-# aria2c.exe in <resources>/bin when the app is packaged.
+# aria2c.exe, yt-dlp.exe, deno.exe and ffmpeg.exe in <resources>/bin when the
+# app is packaged. The names are the ones in scripts/tool-files.json.
 extraResources:
   - from: resources/bin
     to: bin
     filter:
       - aria2c.exe
       - aria2-COPYING.txt
+      - yt-dlp.exe
+      - yt-dlp-LICENSE.txt
+      - yt-dlp-THIRD_PARTY_LICENSES.txt
+      - deno.exe
+      - deno-LICENSE.md
+      - ffmpeg.exe
+      - ffprobe.exe
+      - ffmpeg-LICENSE.txt
+      - ffmpeg-README.txt
   - from: THIRD-PARTY-NOTICES.md
     to: THIRD-PARTY-NOTICES.md
 win:

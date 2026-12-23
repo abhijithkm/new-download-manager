@@ -11,6 +11,35 @@ The installer of Download Manager carries these programs made by others.
   `bin/aria2-COPYING.txt` next to `aria2c.exe`.
 - Source code: <https://github.com/aria2/aria2/releases/tag/release-1.37.0>
 
+## yt-dlp
+
+- What it does here: finds and downloads video. The app starts `yt-dlp.exe` as a separate
+  program. The app's own code is not linked with it.
+- Version: 2026.12.12. After "Update video engine" the copy in the app's data folder is a newer
+  release from the same place.
+- Licence: yt-dlp's own code is under the Unlicense. The single-file program also contains parts
+  under the GNU General Public License, version 3 or later, so that copy as a whole is under the
+  GPL. The texts are in `bin/yt-dlp-LICENSE.txt` and `bin/yt-dlp-THIRD_PARTY_LICENSES.txt`.
+- Source code: <https://github.com/yt-dlp/yt-dlp/tree/2026.12.12>
+
+## Deno
+
+- What it does here: runs scripts for `yt-dlp`. The app starts `deno.exe` as a separate program
+  (through `yt-dlp`).
+- Version: 2.9.10, the unchanged Windows build published by the Deno project.
+- Licence: MIT. The text is in `bin/deno-LICENSE.md`.
+- Source code: <https://github.com/denoland/deno/tree/v2.9.10>
+
+## FFmpeg
+
+- What it does here: joins video and sound. The app starts `ffmpeg.exe` and `ffprobe.exe` as
+  separate programs.
+- Version: 9.1, the unchanged "essentials" build by gyan.dev.
+- Licence: GNU General Public License, version 3. The full text is in `bin/ffmpeg-LICENSE.txt`.
+  `bin/ffmpeg-README.txt` lists what the build was made from.
+- Source code: <https://github.com/FFmpeg/FFmpeg> and
+  <https://github.com/GyanD/codexffmpeg/releases/tag/9.1>
+
 ## Electron and Chromium
 
 The licence texts are in `LICENSE.electron.txt` and `LICENSES.chromium.html` in the folder the

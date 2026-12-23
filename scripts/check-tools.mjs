@@ -1,11 +1,14 @@
-// Stops a build that would ship without the download engine or its licence.
+// Stops a build that would ship without the programs or their licence texts.
+// The names come from tool-files.json, the same list the installer filter uses.
 // Run by the build:unpack and build:win scripts.
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const bin = join(dirname(fileURLToPath(import.meta.url)), '..', 'resources', 'bin')
-const missing = ['aria2c.exe', 'aria2-COPYING.txt'].filter((name) => !existsSync(join(bin, name)))
+const here = dirname(fileURLToPath(import.meta.url))
+const bin = join(here, '..', 'resources', 'bin')
+const names = JSON.parse(readFileSync(join(here, 'tool-files.json'), 'utf8'))
+const missing = names.filter((name) => !existsSync(join(bin, name)))
 
 if (missing.length > 0) {
   console.error(
