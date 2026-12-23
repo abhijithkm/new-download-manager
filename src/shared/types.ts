@@ -69,6 +69,13 @@ export interface Settings {
   /** A category's own folder. Empty means the folder named after it under baseFolder. */
   categoryFolders: Record<Category, string>
   autoUpdate: boolean
+  /** Browser capture as a whole. Off: the browser downloads everything itself. */
+  captureOn: boolean
+  captureMinSizeOn: boolean
+  /** KB. While captureMinSizeOn, smaller files stay with the browser. */
+  captureMinSizeKb: number
+  /** Sites whose downloads stay with the browser. Host names in lower case. */
+  captureOffSites: string[]
 }
 
 /**

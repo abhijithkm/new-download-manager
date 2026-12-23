@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  captureRules,
   createSettings,
   defaultSettings,
   type SettingsService
@@ -44,7 +45,11 @@ it('starts with the defaults', () => {
     shutdownWhenDone: false,
     startWithWindows: false,
     blockedTypes: [],
-    autoUpdate: true
+    autoUpdate: true,
+    captureOn: true,
+    captureMinSizeOn: false,
+    captureMinSizeKb: 1024,
+    captureOffSites: []
   })
   expect(now.categoryRules.video).toContain('mp4')
   expect(now.categoryFolders).toEqual({
@@ -66,6 +71,19 @@ it('saves a change, keeps it after a restart and names the keys that changed', (
   store.close()
   store = openStore(file, defaultSettings(DOWNLOADS))
   expect(createSettings(store).get()).toMatchObject({ maxSimultaneous: 5, speedLimitOn: true })
+})
+
+it('gives a database from before capture the capture defaults, and keeps what it had', () => {
+  settings.update({ maxSimultaneous: 5 })
+  store.close()
+  store = openStore(file, defaultSettings(DOWNLOADS))
+  expect(createSettings(store).get()).toMatchObject({
+    maxSimultaneous: 5,
+    captureOn: true,
+    captureMinSizeOn: false,
+    captureMinSizeKb: 1024,
+    captureOffSites: []
+  })
 })
 
 it('tells nobody when nothing changed', () => {
@@ -95,6 +113,8 @@ const SPEED = 'Speed limit must be a whole number of KB/s from 1 to 1000000'
 const TIME = 'Enter the time as HH:MM, for example 07:30'
 const DAYS = 'Pick days from Sunday to Saturday, each once'
 const ENDING = 'File endings are letters and digits only, for example pdf'
+const MIN_SIZE = 'Smallest size must be a whole number of KB from 1 to 1000000'
+const SITES = 'Site names look like example.com, without http:// or a path'
 
 describe('refuses, and saves nothing', () => {
   it.each<[string, unknown, string]>([
@@ -156,7 +176,21 @@ describe('refuses, and saves nothing', () => {
       'mp4 is listed under both Video and Music'
     ],
     ['an unknown category', { categoryRules: { games: ['iso'] } }, 'Invalid settings'],
-    ['rules for the Other category', { categoryRules: { other: ['bin'] } }, 'Invalid settings']
+    ['rules for the Other category', { categoryRules: { other: ['bin'] } }, 'Invalid settings'],
+    ['a smallest size of 0', { captureMinSizeKb: 0 }, MIN_SIZE],
+    ['a smallest size of 1.5', { captureMinSizeKb: 1.5 }, MIN_SIZE],
+    ['a smallest size as text', { captureMinSizeKb: '5' }, MIN_SIZE],
+    ['a smallest size of 1000001', { captureMinSizeKb: 1000001 }, MIN_SIZE],
+    ['a site name with a space in it', { captureOffSites: ['exa mple.com'] }, SITES],
+    ['a site that is not text', { captureOffSites: [5] }, SITES],
+    ['sites that are not a list', { captureOffSites: 'example.com' }, SITES],
+    [
+      'more than 200 sites',
+      { captureOffSites: Array.from({ length: 201 }, (_, i) => `s${i}.example`) },
+      'Too many sites (200 at most)'
+    ],
+    ['capture that is not on or off', { captureOn: 'yes' }, 'Choose on or off'],
+    ['a smallest-size switch that is not on or off', { captureMinSizeOn: 1 }, 'Choose on or off']
   ])('%s', (_name, patch, message) => {
     const before = settings.get()
     const cb = vi.fn()
@@ -205,5 +239,41 @@ describe('tidies what it is given', () => {
   it('a schedule that runs past midnight is allowed', () => {
     const now = settings.update({ scheduleOn: true, scheduleStart: '23:00', scheduleStop: '06:00' })
     expect(now).toMatchObject({ scheduleOn: true, scheduleStart: '23:00', scheduleStop: '06:00' })
+  })
+
+  it('site names lose spaces, capitals, the rest of an address and repeats', () => {
+    const now = settings.update({
+      captureOffSites: [' Example.COM ', 'https://Docs.Example.com/page', 'example.com']
+    })
+    expect(now.captureOffSites).toEqual(['example.com', 'docs.example.com'])
+  })
+})
+
+describe('capture', () => {
+  it.each([1, 1000000])('saves a smallest size of %d KB', (kb) => {
+    expect(settings.update({ captureMinSizeKb: kb }).captureMinSizeKb).toBe(kb)
+  })
+
+  it('saves its two switches', () => {
+    const now = settings.update({ captureOn: false, captureMinSizeOn: true })
+    expect(now).toMatchObject({ captureOn: false, captureMinSizeOn: true })
+  })
+
+  it('has no smallest size in its rules while that switch is off', () => {
+    const now = settings.update({ blockedTypes: ['pdf'], captureOffSites: ['example.com'] })
+    expect(captureRules(now)).toEqual({
+      capture: true,
+      blockedTypes: ['pdf'],
+      minBytes: null,
+      offSites: ['example.com']
+    })
+  })
+
+  it('gives the smallest size in bytes while that switch is on', () => {
+    expect(captureRules(settings.update({ captureMinSizeOn: true })).minBytes).toBe(1048576)
+  })
+
+  it('says in its rules when capture is off', () => {
+    expect(captureRules(settings.update({ captureOn: false })).capture).toBe(false)
   })
 })

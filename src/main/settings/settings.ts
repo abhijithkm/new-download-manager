@@ -7,6 +7,7 @@ import {
   type Settings,
   type StartBehaviour
 } from '../../shared/types'
+import { siteName, type CaptureRules } from '../../shared/capture'
 import { DEFAULT_CATEGORY_RULES } from '../files/categories'
 import type { Store } from '../store/store'
 
@@ -23,6 +24,7 @@ const CATEGORIES = Object.keys(CATEGORY_LABELS) as Category[]
 const RULE_CATEGORIES = CATEGORIES.filter((c) => c !== 'other') as (keyof CategoryRules)[]
 const START_BEHAVIOURS: StartBehaviour[] = ['show', 'minimized', 'tray']
 const MAX_ENDINGS = 200
+const MAX_SITES = 200
 const MAX_FOLDER_LENGTH = 240
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 const ENDING = /^[a-z0-9]{1,10}$/
@@ -42,6 +44,9 @@ const WINDOW = 'Choose show window, minimized or minimize to system tray'
 const SWITCH = 'Choose on or off'
 const ENDINGS = 'File endings are letters and digits only, for example pdf'
 const TOO_MANY = `Too many file endings (${MAX_ENDINGS} at most)`
+const MIN_SIZE = 'Smallest size must be a whole number of KB from 1 to 1000000'
+const SITES = 'Site names look like example.com, without http:// or a path'
+const TOO_MANY_SITES = `Too many sites (${MAX_SITES} at most)`
 
 export function defaultSettings(downloadsFolder: string): Settings {
   return {
@@ -68,7 +73,21 @@ export function defaultSettings(downloadsFolder: string): Settings {
       torrents: '',
       other: ''
     },
-    autoUpdate: true
+    autoUpdate: true,
+    captureOn: true,
+    captureMinSizeOn: false,
+    captureMinSizeKb: 1024,
+    captureOffSites: []
+  }
+}
+
+/** The part of the settings that decides whether a download from the browser is taken. */
+export function captureRules(s: Settings): CaptureRules {
+  return {
+    capture: s.captureOn,
+    blockedTypes: s.blockedTypes,
+    minBytes: s.captureMinSizeOn ? s.captureMinSizeKb * 1024 : null,
+    offSites: s.captureOffSites
   }
 }
 
@@ -125,6 +144,19 @@ function endings(value: unknown): string[] {
     const ending = item.trim().replace(/^\./, '').toLowerCase()
     if (!ENDING.test(ending)) return fail(ENDINGS)
     seen.add(ending)
+  }
+  return [...seen]
+}
+
+/** Lower case, the site name alone, each once. */
+function sites(value: unknown): string[] {
+  if (!Array.isArray(value)) return fail(SITES)
+  if (value.length > MAX_SITES) return fail(TOO_MANY_SITES)
+  const seen = new Set<string>()
+  for (const item of value) {
+    const name = typeof item === 'string' ? siteName(item) : null
+    if (name === null) return fail(SITES)
+    seen.add(name)
   }
   return [...seen]
 }
@@ -201,7 +233,15 @@ export function checkSettings(patch: unknown, current: Settings): Partial<Settin
       case 'shutdownWhenDone':
       case 'startWithWindows':
       case 'autoUpdate':
+      case 'captureOn':
+      case 'captureMinSizeOn':
         out[key] = onOrOff(value)
+        break
+      case 'captureMinSizeKb':
+        out.captureMinSizeKb = whole(value, 1, 1000000, MIN_SIZE)
+        break
+      case 'captureOffSites':
+        out.captureOffSites = sites(value)
         break
       case 'blockedTypes':
         out.blockedTypes = endings(value)
