@@ -1,6 +1,6 @@
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { listenLocal } from './local-port'
 
 export interface RouteSpec {
   body: Buffer
@@ -149,9 +149,7 @@ export async function startRangeServer(routes: Record<string, RouteSpec>): Promi
   }
 
   const server = createServer(handle)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const { port } = server.address() as AddressInfo
+  const port = await listenLocal(server)
 
   return {
     url: (path) => `http://127.0.0.1:${port}${path}`,

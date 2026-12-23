@@ -1,6 +1,6 @@
-import { once } from 'node:events'
-import { createServer, type AddressInfo } from 'node:net'
+import { createServer } from 'node:net'
 import { probeUrl } from '../../src/main/net/probe'
+import { listenLocal } from '../helpers/local-port'
 import { startRangeServer, type RangeServer, type RouteSpec } from '../helpers/range-server'
 
 const servers: RangeServer[] = []
@@ -299,9 +299,7 @@ it('fails when the server cannot be reached', async () => {
 it('fails when the server does not answer in time', async () => {
   // Accepts the connection and then says nothing.
   const silent = createServer(() => {})
-  silent.listen(0, '127.0.0.1')
-  await once(silent, 'listening')
-  const { port } = silent.address() as AddressInfo
+  const port = await listenLocal(silent)
   try {
     expect(await probeUrl(`http://127.0.0.1:${port}/x`, {}, 300)).toEqual({
       ok: false,
