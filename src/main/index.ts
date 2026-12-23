@@ -26,6 +26,7 @@ import { createSecrets } from './capture/secrets'
 import { createCapture } from './capture/service'
 import { createDownloadManager } from './downloads/manager'
 import { createAria2Engine } from './engine/aria2/engine'
+import { markFromInternet } from './files/internet-mark'
 import { registerIpc } from './ipc'
 import { registerLinkIpc } from './ipc-link'
 import { registerSettingsIpc } from './ipc-settings'
@@ -243,7 +244,9 @@ async function startApp(): Promise<void> {
       remove: (path) => rm(path, { force: true }),
       mkdir: async (path) => {
         await mkdir(path, { recursive: true })
-      }
+      },
+      // A file a browser handed over is marked as the browser would have marked it.
+      markFromInternet: (file, from) => markFromInternet(file, from)
     },
     now: () => new Date(),
     scheduleOpen: () => scheduler.isOpen(),
