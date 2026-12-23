@@ -19,6 +19,7 @@ export function row(over: Partial<DownloadRow> = {}): DownloadRow {
     error: null,
     headers: {},
     later: false,
+    sourcePage: null,
     queuePosition: 0,
     addedAt: '',
     finishedAt: null,

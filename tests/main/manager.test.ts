@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   createDownloadManager,
+  type CapturedDownload,
   type DownloadManager,
   type ManagerDeps
 } from '../../src/main/downloads/manager'
@@ -76,7 +77,8 @@ async function setup(over: Partial<ManagerDeps> = {}): Promise<Rig> {
     probe,
     files,
     now: over.now ?? (() => new Date('2026-12-22T10:00:00.000Z')),
-    scheduleOpen: over.scheduleOpen
+    scheduleOpen: over.scheduleOpen,
+    secrets: over.secrets
   })
   await m.start()
   return { m, engine, store, files, probe, onDisk }
@@ -180,6 +182,337 @@ describe('adding', () => {
       resumable: null,
       status: 'running'
     })
+  })
+
+  it('knows no source page for a download added by hand', async () => {
+    await m.addUrl('https://h/a.zip')
+    expect(m.list()[0].sourcePage).toBeNull()
+    expect(engine.started[0].headers).toEqual({})
+  })
+})
+
+describe('handed over by the browser', () => {
+  const D: CapturedDownload = {
+    url: 'https://cdn.test/files/a.zip',
+    sourcePage: 'https://page.test/dl',
+    cookie: 'sid=1',
+    userAgent: 'UA/1',
+    expect: { totalBytes: 1000, mime: 'application/zip', fileName: 'a.zip' }
+  }
+  const TOLD = { totalBytes: 1000, mime: 'application/zip', fileName: 'a.zip' }
+  const secrets: NonNullable<ManagerDeps['secrets']> = {
+    seal: (plain) => 'sealed:' + plain.length,
+    open: (sealed) => (sealed === 'sealed:5' ? 'sid=1' : null)
+  }
+  /** What the file's site is sent. Of a page on another site only the site, as a browser does. */
+  const SENT = { Referer: 'https://page.test/', 'User-Agent': 'UA/1', Cookie: 'sid=1' }
+  const NO_COOKIE = { Referer: 'https://page.test/', 'User-Agent': 'UA/1' }
+  const DIFFERENT = 'Server answered with a different file'
+  const UNUSABLE = 'The browser sent an address this app cannot use'
+
+  let rig: Rig
+
+  beforeEach(async () => {
+    rig = await setup({ secrets })
+  })
+
+  /** A rig whose server gives this as its first answer. */
+  function answering(over: Partial<Extract<ProbeResult, { ok: true }>>): Promise<Rig> {
+    return setup({ secrets, probe: vi.fn<typeof probeUrl>(async (url) => okProbe(url, over)) })
+  }
+
+  it('asks the server as the browser did, and does not wait long for the answer', async () => {
+    await rig.m.addCaptured(D)
+    expect(rig.probe).toHaveBeenCalledTimes(1)
+    expect(rig.probe).toHaveBeenCalledWith('https://cdn.test/files/a.zip', SENT, 6000)
+  })
+
+  it('adds a row that knows its page, and starts it with the cookie', async () => {
+    const result = await rig.m.addCaptured(D)
+    const row = rig.m.list()[0]
+    expect(result).toEqual({ ok: true, id: row.id })
+    expect(row).toMatchObject({
+      url: 'https://cdn.test/files/a.zip',
+      sourcePage: 'https://page.test/dl',
+      fileName: 'a.zip',
+      folder: `${base}\\Archives`,
+      totalBytes: 1000,
+      resumable: true,
+      validator: '"v1"',
+      status: 'running',
+      later: false
+    })
+    expect(rig.engine.started[0]).toMatchObject({ url: 'https://cdn.test/files/a.zip' })
+    expect(rig.engine.started[0].headers).toEqual(SENT)
+  })
+
+  it('stores the cookie sealed', async () => {
+    await rig.m.addCaptured(D)
+    expect(rig.store.listDownloads()[0].headers).toEqual({ ...SENT, Cookie: 'sealed:5' })
+  })
+
+  it('stores the cookie as it is when it has nothing to seal it with', async () => {
+    await m.addCaptured(D)
+    expect(store.listDownloads()[0].headers).toEqual(SENT)
+    expect(engine.started[0].headers).toEqual(SENT)
+  })
+
+  it('takes the address the server answered from', async () => {
+    const r = await answering({ finalUrl: 'https://cdn.test/real/a.zip' })
+    await r.m.addCaptured(D)
+    expect(r.m.list()[0].url).toBe('https://cdn.test/real/a.zip')
+    expect(r.engine.started[0]).toMatchObject({ url: 'https://cdn.test/real/a.zip' })
+    expect(r.engine.started[0].headers).toEqual(SENT)
+  })
+
+  it('keeps the cookie away from a file that turns out to be on another site', async () => {
+    const r = await answering({ finalUrl: 'https://other.test/a.zip' })
+    await r.m.addCaptured(D)
+    expect(r.store.listDownloads()[0]).toMatchObject({ url: 'https://other.test/a.zip' })
+    expect(r.store.listDownloads()[0].headers).toEqual(NO_COOKIE)
+    expect(r.engine.started[0].headers).toEqual(NO_COOKIE)
+  })
+
+  it.each<[string, Partial<CapturedDownload>, Record<string, string>]>([
+    ['no cookie', { cookie: '' }, NO_COOKIE],
+    ['no page', { sourcePage: null }, { 'User-Agent': 'UA/1', Cookie: 'sid=1' }],
+    ['no browser name', { userAgent: '' }, { Referer: 'https://page.test/', Cookie: 'sid=1' }]
+  ])('sends %s when it was given none', async (_name, over, headers) => {
+    await rig.m.addCaptured({ ...D, ...over })
+    expect(rig.probe).toHaveBeenCalledWith(D.url, headers, 6000)
+    expect(rig.engine.started[0].headers).toEqual(headers)
+  })
+
+  it('keeps its page without a name and password', async () => {
+    await rig.m.addCaptured({ ...D, sourcePage: 'https://me:secret@page.test/dl' })
+    expect(rig.m.list()[0].sourcePage).toBe('https://page.test/dl')
+    expect(rig.store.listDownloads()[0].sourcePage).toBe('https://page.test/dl')
+  })
+
+  it('keeps no page that is not a web address', async () => {
+    await rig.m.addCaptured({ ...D, sourcePage: 'javascript:alert(1)' })
+    expect(rig.m.list()[0].sourcePage).toBeNull()
+    expect(rig.engine.started[0].headers).toEqual({ 'User-Agent': 'UA/1', Cookie: 'sid=1' })
+  })
+
+  describe('the page it names to the server', () => {
+    it.each<[string, string, string, string | undefined]>([
+      [
+        'is the whole address inside one site, without the part after #',
+        'https://cdn.test/list?x=1#top',
+        'https://cdn.test/files/a.zip',
+        'https://cdn.test/list?x=1'
+      ],
+      [
+        'never holds a name and password',
+        'https://me:secret@cdn.test/list',
+        'https://cdn.test/files/a.zip',
+        'https://cdn.test/list'
+      ],
+      [
+        'is only the site for a file on another site',
+        'https://page.test/private?token=5',
+        'https://cdn.test/files/a.zip',
+        'https://page.test/'
+      ],
+      [
+        'is only the site from plain http to https',
+        'http://page.test/dl',
+        'https://cdn.test/files/a.zip',
+        'http://page.test/'
+      ],
+      [
+        'is left out from https to plain http',
+        'https://page.test/dl',
+        'http://cdn.test/files/a.zip',
+        undefined
+      ]
+    ])('%s', async (_name, sourcePage, url, referer) => {
+      await rig.m.addCaptured({ ...D, sourcePage, url })
+      expect(rig.probe.mock.calls[0][1].Referer).toBe(referer)
+      expect(rig.engine.started[0].headers.Referer).toBe(referer)
+    })
+
+    it('is worked out again for the address the file is really at', async () => {
+      const r = await answering({ finalUrl: 'https://other.test/a.zip' })
+      await r.m.addCaptured({ ...D, sourcePage: 'https://cdn.test/list' })
+      expect(r.probe.mock.calls[0][1].Referer).toBe('https://cdn.test/list')
+      expect(r.engine.started[0].headers.Referer).toBe('https://cdn.test/')
+      expect(r.m.list()[0].sourcePage).toBe('https://cdn.test/list')
+    })
+  })
+
+  it('leaves out a stored cookie that cannot be opened', async () => {
+    await rig.m.addCaptured({ ...D, cookie: 'sid=12' })
+    expect(rig.store.listDownloads()[0].headers.Cookie).toBe('sealed:6')
+    expect(rig.engine.started[0].headers).toEqual(NO_COOKIE)
+  })
+
+  it('opens the cookie again for the request made before a partial file is continued', async () => {
+    await rig.m.addCaptured(D)
+    const row = rig.m.list()[0]
+    rig.engine.emit({
+      type: 'progress',
+      jobId: 'job-1',
+      doneBytes: 400,
+      totalBytes: 1000,
+      speedBps: 1,
+      connections: 1
+    })
+    await rig.m.pause([row.id])
+    await rig.m.resume([row.id])
+    expect(rig.probe).toHaveBeenCalledTimes(2)
+    expect(rig.probe).toHaveBeenLastCalledWith(row.url, SENT)
+  })
+
+  it('still has the cookie for the engine after the app has been closed and opened', async () => {
+    await rig.m.addCaptured({ ...D, later: true })
+    const again = await setup({ store: rig.store, secrets })
+    await again.m.resume([again.m.list()[0].id])
+    expect(again.engine.started[0].headers).toEqual(SENT)
+  })
+
+  it('reports why the server refused, and adds no row', async () => {
+    const r = await setup({
+      secrets,
+      probe: vi.fn<typeof probeUrl>(async () => ({ ok: false, reason: 'Server answered 403' }))
+    })
+    expect(await r.m.addCaptured(D)).toEqual({ ok: false, message: 'Server answered 403' })
+    expect(r.m.list()).toHaveLength(0)
+  })
+
+  it.each([
+    'ftp://cdn.test/a.zip',
+    'file:///C:/a.zip',
+    'javascript:alert(1)',
+    'not an address',
+    ''
+  ])('refuses the address %j without asking any server', async (url) => {
+    expect(await rig.m.addCaptured({ ...D, url })).toEqual({ ok: false, message: UNUSABLE })
+    expect(rig.probe).not.toHaveBeenCalled()
+    expect(rig.m.list()).toHaveLength(0)
+  })
+
+  describe('is the file the browser was told about', () => {
+    it('or is refused: another size', async () => {
+      const r = await answering({ totalBytes: 2000 })
+      expect(await r.m.addCaptured(D)).toEqual({ ok: false, message: DIFFERENT })
+      expect(r.m.list()).toHaveLength(0)
+      expect(r.store.listDownloads()).toHaveLength(0)
+      expect(r.engine.started).toHaveLength(0)
+    })
+
+    it.each(['text/html', 'text/plain', 'application/json', 'application/xml'])(
+      'or is refused: an answer of type %s in place of a zip file',
+      async (mimeType) => {
+        const r = await answering({ mimeType })
+        expect(await r.m.addCaptured(D)).toEqual({ ok: false, message: DIFFERENT })
+        expect(r.m.list()).toHaveLength(0)
+      }
+    )
+
+    it('or is refused: a page in place of a file when neither side knows a size', async () => {
+      const r = await answering({ mimeType: 'text/html', totalBytes: null })
+      const told = { ...TOLD, totalBytes: null }
+      expect(await r.m.addCaptured({ ...D, expect: told })).toEqual({
+        ok: false,
+        message: DIFFERENT
+      })
+    })
+
+    it('or is refused: a page when the browser knew no type', async () => {
+      const r = await answering({ mimeType: 'text/html' })
+      const told = { ...TOLD, mime: null }
+      expect(await r.m.addCaptured({ ...D, expect: told })).toEqual({
+        ok: false,
+        message: DIFFERENT
+      })
+    })
+
+    it.each(['text/plain', 'Text/Plain; charset=utf-8'])(
+      'a text file that the browser saw as %s is taken',
+      async (mime) => {
+        const r = await answering({ mimeType: 'text/plain' })
+        const told = { totalBytes: 1000, mime, fileName: 'a.txt' }
+        expect(await r.m.addCaptured({ ...D, expect: told })).toMatchObject({ ok: true })
+      }
+    )
+
+    it('a file of another type that is not text is taken', async () => {
+      const r = await answering({ mimeType: 'application/octet-stream' })
+      expect(await r.m.addCaptured(D)).toMatchObject({ ok: true })
+    })
+
+    it('any size is taken when the browser knew none', async () => {
+      const r = await answering({ totalBytes: 2000 })
+      const told = { ...TOLD, totalBytes: null }
+      expect(await r.m.addCaptured({ ...D, expect: told })).toMatchObject({ ok: true })
+      expect(r.m.list()[0].totalBytes).toBe(2000)
+    })
+
+    it('a file whose size the server does not say is taken', async () => {
+      const r = await answering({ totalBytes: null })
+      expect(await r.m.addCaptured(D)).toMatchObject({ ok: true })
+      expect(r.m.list()[0].totalBytes).toBeNull()
+    })
+
+    it('whatever the server answers is taken when the browser told nothing', async () => {
+      const r = await answering({ totalBytes: 2000, mimeType: 'text/html' })
+      expect(await r.m.addCaptured({ ...D, expect: undefined })).toMatchObject({ ok: true })
+    })
+  })
+
+  describe('its name', () => {
+    it('comes from the browser when the server gives one without an ending', async () => {
+      const r = await answering({ fileName: 'get' })
+      await r.m.addCaptured({ ...D, expect: { ...TOLD, fileName: 'get.zip' } })
+      expect(r.m.list()[0]).toMatchObject({ fileName: 'get.zip', folder: `${base}\\Archives` })
+    })
+
+    it("stays the server's when that has an ending", async () => {
+      const r = await answering({ fileName: 'real.zip' })
+      await r.m.addCaptured({ ...D, expect: { ...TOLD, fileName: 'other.rar' } })
+      expect(r.m.list()[0].fileName).toBe('real.zip')
+    })
+
+    it("stays the server's when the browser has no ending for it either", async () => {
+      const r = await answering({ fileName: 'get' })
+      await r.m.addCaptured({ ...D, expect: { ...TOLD, fileName: 'file' } })
+      expect(r.m.list()[0].fileName).toBe('get')
+    })
+
+    it('never leaves its folder, whatever the browser calls it', async () => {
+      const r = await answering({ fileName: 'get' })
+      await r.m.addCaptured({ ...D, expect: { ...TOLD, fileName: '..\\..\\evil.exe' } })
+      expect(r.m.list()[0]).toMatchObject({ fileName: 'evil.exe', folder: `${base}\\Programs` })
+      expect(r.engine.started[0]).toMatchObject({
+        fileName: 'evil.exe',
+        folder: `${base}\\Programs`
+      })
+    })
+
+    it('gets a number when the name is taken', async () => {
+      await rig.m.addCaptured(D)
+      await rig.m.addCaptured(D)
+      expect(rig.m.list().map((r) => r.fileName)).toEqual(['a.zip', 'a (1).zip'])
+    })
+  })
+
+  it('waits for the schedule when it is marked for later', async () => {
+    expect(await rig.m.addCaptured({ ...D, later: true })).toMatchObject({ ok: true })
+    expect(rig.m.list()).toMatchObject([
+      { later: true, status: 'paused', sourcePage: 'https://page.test/dl' }
+    ])
+    expect(rig.engine.started).toHaveLength(0)
+  })
+
+  it('still asks the server and joins the queue when enough downloads run already', async () => {
+    rig.store.setSetting('maxSimultaneous', 1)
+    await rig.m.addUrl('https://h/first.zip')
+    expect(await rig.m.addCaptured(D)).toMatchObject({ ok: true })
+    expect(rig.probe).toHaveBeenCalledWith(D.url, SENT, 6000)
+    expect(rig.m.list().map((r) => r.status)).toEqual(['running', 'queued'])
+    expect(rig.engine.started).toHaveLength(1)
   })
 })
 

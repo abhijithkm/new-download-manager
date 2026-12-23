@@ -1,12 +1,29 @@
 import { win32 as path } from 'node:path'
+import { CAPTURE_PROBE_MS } from '../../shared/capture'
 import type { AddResult, DownloadRecord, DownloadRow, EngineStatus } from '../../shared/types'
 import { controlFileFor, type Engine, type EngineEvent } from '../engine/engine'
 import { categoryFor, folderFor } from '../files/categories'
 import { cleanFileName, uniquePath } from '../files/names'
-import type { probeUrl } from '../net/probe'
+import type { ProbeResult, probeUrl } from '../net/probe'
 import type { Store } from '../store/store'
 
 export type { AddResult }
+
+/** A download a browser hands over in place of saving it itself. */
+export interface CapturedDownload {
+  /** The address the browser ended up at, after redirects. */
+  url: string
+  sourcePage: string | null
+  /** For url's site only. '' when there is none. */
+  cookie: string
+  userAgent: string
+  /** What the browser was told about the file. The app's own first answer must fit it. */
+  expect?: { totalBytes: number | null; mime: string | null; fileName: string }
+  later?: boolean
+}
+
+/** continued: a row that showed "Link expired" took this download over. No new row was made. */
+export type CapturedResult = AddResult & { continued?: true }
 
 export interface ManagerDeps {
   store: Store
@@ -20,6 +37,11 @@ export interface ManagerDeps {
   now: () => Date
   /** Whether the schedule's window is open right now. Without it, never. */
   scheduleOpen?: () => boolean
+  /**
+   * Keeps a cookie unreadable while it is stored. open answers null for text it cannot
+   * read. Without it the text is stored as it is.
+   */
+  secrets?: { seal(plain: string): string; open(sealed: string): string | null }
 }
 
 export interface DownloadManager {
@@ -28,6 +50,11 @@ export interface DownloadManager {
   list(): DownloadRow[]
   /** later: mark it "Download later"; it then waits unless the schedule's window is open. */
   addUrl(url: string, options?: { later?: boolean }): Promise<AddResult>
+  /**
+   * A download from a browser. The server is asked first, as the browser asked it, and
+   * the download is taken only if the answer is the file the browser was told about.
+   */
+  addCaptured(d: CapturedDownload): Promise<CapturedResult>
   pause(ids: number[]): Promise<void>
   /** Paused rows. Started by hand, so a "Download later" mark comes off. */
   resume(ids: number[]): Promise<void>
@@ -52,9 +79,14 @@ export interface DownloadManager {
 }
 
 const REFUSED = 'Enter a web address that starts with http, https or ftp'
+const UNUSABLE = 'The browser sent an address this app cannot use'
+const DIFFERENT_FILE = 'Server answered with a different file'
+const BAD_NAME = 'That file name cannot be used'
 const NO_RESUME_NOTE = 'Resume not available for this server'
 const CHANGED_NOTE = 'File changed on server, restarted from zero'
 const ACCEPTED_SCHEMES = new Set(['http:', 'https:', 'ftp:'])
+/** What a server sends for a page or a message, and seldom for a file somebody asked for. */
+const TEXT_ANSWER = /^(text\/.*|application\/(json|xml))$/
 const PROGRESS_SAVE_MS = 5000
 const PROGRESS_NOTICE_MS = 500
 const STOPPED = { speedBps: 0, connections: 0 }
@@ -79,13 +111,67 @@ function nameFromAddress(url: URL): string {
   }
 }
 
+function webAddress(text: string | null): URL | null {
+  if (text === null) return null
+  try {
+    const url = new URL(text)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url : null
+  } catch {
+    return null
+  }
+}
+
+/** A page's address as it is kept: a web address, without a name and password. */
+function pageAddress(text: string | null): URL | null {
+  const page = webAddress(text)
+  if (page === null) return null
+  page.username = ''
+  page.password = ''
+  return page
+}
+
+/**
+ * The page a request names to the server, by the rule browsers follow unless a page
+ * asks for another: the whole address inside one site, the site alone to another site,
+ * and nothing from https to plain http. A page's path can hold what only its own site
+ * should see.
+ */
+function refererFor(page: URL | null, target: URL): string | null {
+  if (page === null) return null
+  if (page.origin !== target.origin) {
+    return page.protocol === 'https:' && target.protocol === 'http:' ? null : `${page.origin}/`
+  }
+  const whole = new URL(page.href)
+  whole.username = ''
+  whole.password = ''
+  whole.hash = ''
+  return whole.href
+}
+
+type Told = NonNullable<CapturedDownload['expect']>
+
+/** Whether the server's answer is something else than the file the browser was told about. */
+function isAnotherFile(answer: Extract<ProbeResult, { ok: true }>, told: Told): boolean {
+  if (
+    told.totalBytes !== null &&
+    answer.totalBytes !== null &&
+    told.totalBytes !== answer.totalBytes
+  ) {
+    return true
+  }
+  // A page that says "sign in" or "link expired" comes with status 200 too.
+  if (answer.mimeType === null || !TEXT_ANSWER.test(answer.mimeType)) return false
+  const toldType = told.mime?.split(';')[0].trim().toLowerCase() || null
+  return toldType !== answer.mimeType
+}
+
 /**
  * Owns the list of downloads and the queue. Status changes are applied at
  * once; the engine and file work behind them runs one step at a time per
  * row, in the order it was asked for.
  */
 export function createDownloadManager(deps: ManagerDeps): DownloadManager {
-  const { store, engine, probe, files, now } = deps
+  const { store, engine, probe, files, now, secrets } = deps
   const scheduleOpen = deps.scheduleOpen ?? ((): boolean => false)
   const rows = new Map<number, DownloadRow>()
   const removing = new Set<number>()
@@ -187,9 +273,17 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     saveQuietly(row, { engineJobId: null })
   }
 
+  /** What a request for this row carries: the stored headers, with the cookie readable again. */
+  function headersToSend(row: DownloadRow): Record<string, string> {
+    const { Cookie: stored, ...rest } = row.headers
+    if (stored === undefined) return rest
+    const cookie = secrets ? secrets.open(stored) : stored
+    return cookie === null ? rest : { ...rest, Cookie: cookie }
+  }
+
   /** A partial file is only worth continuing if the server still has the same file. */
   async function startOverIfChanged(row: DownloadRow): Promise<void> {
-    const again = await probe(row.url, row.headers)
+    const again = await probe(row.url, headersToSend(row))
     if (!again.ok) return
     const sizeDiffers =
       again.totalBytes !== null && row.totalBytes !== null && again.totalBytes !== row.totalBytes
@@ -232,7 +326,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           folder: row.folder,
           fileName: row.fileName,
           connections: store.getSetting('connectionsPerDownload'),
-          headers: row.headers,
+          headers: headersToSend(row),
           continuePartial
         })
         saveQuietly(row, { engineJobId: jobId })
@@ -374,6 +468,55 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     return false
   }
 
+  /** Files a new download in its folder under a free name, and puts it in the list. */
+  async function addRow(d: {
+    url: string
+    fileName: string
+    totalBytes: number | null
+    resumable: boolean | null
+    validator: string | null
+    headers: Record<string, string>
+    sourcePage: string | null
+    later: boolean
+  }): Promise<AddResult> {
+    const category = categoryFor(d.fileName, store.getSetting('categoryRules'))
+    const folder = folderFor(category, {
+      baseFolder: store.getSetting('baseFolder'),
+      categoryFolders: store.getSetting('categoryFolders')
+    })
+    let target: string
+    try {
+      target = uniquePath(folder, d.fileName, isTaken)
+    } catch {
+      return { ok: false, message: BAD_NAME }
+    }
+
+    const record = store.insertDownload({
+      url: d.url,
+      fileName: path.basename(target),
+      folder,
+      category,
+      totalBytes: d.totalBytes,
+      doneBytes: 0,
+      status: d.later && !scheduleOpen() ? 'paused' : 'queued',
+      engine: 'aria2',
+      engineJobId: null,
+      resumable: d.resumable,
+      validator: d.validator,
+      note: d.resumable === false ? NO_RESUME_NOTE : null,
+      error: null,
+      headers: d.headers,
+      later: d.later,
+      sourcePage: d.sourcePage,
+      addedAt: now().toISOString(),
+      finishedAt: null
+    })
+    rows.set(record.id, { ...record, ...STOPPED })
+    changed = true
+    await finish([record.id])
+    return { ok: true, id: record.id }
+  }
+
   return {
     async start() {
       engineStatus = engine.status()
@@ -417,42 +560,58 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         if (!first.ok) return { ok: false, message: first.reason }
         ;({ fileName, totalBytes, resumable, validator } = first)
       }
-
-      const category = categoryFor(fileName, store.getSetting('categoryRules'))
-      const folder = folderFor(category, {
-        baseFolder: store.getSetting('baseFolder'),
-        categoryFolders: store.getSetting('categoryFolders')
-      })
-      let target: string
-      try {
-        target = uniquePath(folder, fileName, isTaken)
-      } catch {
-        return { ok: false, message: 'That file name cannot be used' }
-      }
-
-      const record = store.insertDownload({
+      return addRow({
         url: url.href,
-        fileName: path.basename(target),
-        folder,
-        category,
+        fileName,
         totalBytes,
-        doneBytes: 0,
-        status: later && !scheduleOpen() ? 'paused' : 'queued',
-        engine: 'aria2',
-        engineJobId: null,
         resumable,
         validator,
-        note: resumable === false ? NO_RESUME_NOTE : null,
-        error: null,
         headers: {},
-        later,
-        addedAt: now().toISOString(),
-        finishedAt: null
+        sourcePage: null,
+        later
       })
-      rows.set(record.id, { ...record, ...STOPPED })
-      changed = true
-      await finish([record.id])
-      return { ok: true, id: record.id }
+    },
+
+    async addCaptured(d) {
+      const asked = webAddress(d.url)
+      if (asked === null) return { ok: false, message: UNUSABLE }
+      const cookieSite = asked.origin
+      const page = pageAddress(d.sourcePage)
+
+      /** What a request to this address carries. The cookie goes to the site it was given for only. */
+      function headersFor(target: URL, cookie: string): Record<string, string> {
+        const headers: Record<string, string> = {}
+        const referer = refererFor(page, target)
+        if (referer !== null) headers.Referer = referer
+        if (d.userAgent !== '') headers['User-Agent'] = d.userAgent
+        if (cookie !== '' && target.origin === cookieSite) headers.Cookie = cookie
+        return headers
+      }
+
+      const first = await probe(asked.href, headersFor(asked, d.cookie), CAPTURE_PROBE_MS)
+      if (!first.ok) return { ok: false, message: first.reason }
+      if (d.expect && isAnotherFile(first, d.expect)) return { ok: false, message: DIFFERENT_FILE }
+      const found = webAddress(first.finalUrl)
+      if (found === null) return { ok: false, message: UNUSABLE }
+
+      let fileName = first.fileName
+      if (d.expect && path.extname(fileName) === '') {
+        // The server names it without an ending: the browser's name says what kind of file it is.
+        const told = cleanFileName(d.expect.fileName)
+        if (path.extname(told) !== '') fileName = told
+      }
+      const headers = headersFor(found, d.cookie)
+      if (headers.Cookie !== undefined && secrets) headers.Cookie = secrets.seal(headers.Cookie)
+      return addRow({
+        url: found.href,
+        fileName,
+        totalBytes: first.totalBytes,
+        resumable: first.resumable,
+        validator: first.validator,
+        headers,
+        sourcePage: page?.href ?? null,
+        later: d.later === true
+      })
     },
 
     async pause(ids) {

@@ -36,6 +36,7 @@ const COLUMNS: Record<Field, string> = {
   error: 'error',
   headers: 'headers',
   later: 'later',
+  sourcePage: 'source_page',
   queuePosition: 'queue_position',
   addedAt: 'added_at',
   finishedAt: 'finished_at'
@@ -63,15 +64,24 @@ const SCHEMA = `
     queue_position integer not null,
     added_at text not null,
     finished_at text,
-    later integer not null default 0
+    later integer not null default 0,
+    source_page text
   );
   create table if not exists settings (
     key text primary key,
     value text not null
   );
 `
-/** 1: version 0.1.0. 2: the "later" column. */
-const SCHEMA_VERSION = 2
+/**
+ * Columns that came after version 0.1.0, each with what adds it to an older table. An
+ * older version of the app does not name them when it adds a row, so each has a default.
+ */
+const LATER_COLUMNS: Record<string, string> = {
+  later: 'alter table downloads add column later integer not null default 0',
+  source_page: 'alter table downloads add column source_page text'
+}
+/** 1: version 0.1.0. 2: the "later" column. 3: the "source_page" column. */
+const SCHEMA_VERSION = 3
 
 function toSql(field: Field, value: unknown): SqlValue {
   if (field === 'headers') return JSON.stringify(value ?? {})
@@ -96,7 +106,7 @@ function toRecord(row: Record<string, unknown>): DownloadRecord {
  * Makes the tables, and brings a database of an older version up to date.
  * What is missing is read from the table itself, not from the version number:
  * version 0.1.0 writes 1 over that number every time it opens the file, also
- * after a newer version has added its column. All of it happens in one step,
+ * after a newer version has added its columns. All of it happens in one step,
  * so a start that dies half-way leaves the file as it was.
  */
 function upgrade(db: DatabaseSync): void {
@@ -104,8 +114,9 @@ function upgrade(db: DatabaseSync): void {
   try {
     db.exec(SCHEMA)
     const columns = db.prepare('pragma table_info(downloads)').all() as { name: string }[]
-    if (!columns.some((column) => column.name === 'later')) {
-      db.exec('alter table downloads add column later integer not null default 0')
+    const present = new Set(columns.map((column) => column.name))
+    for (const [name, add] of Object.entries(LATER_COLUMNS)) {
+      if (!present.has(name)) db.exec(add)
     }
     const found = db.prepare('PRAGMA user_version').get() as { user_version: number }
     if (Number(found.user_version) < SCHEMA_VERSION) {

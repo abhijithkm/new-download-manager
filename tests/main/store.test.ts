@@ -111,7 +111,7 @@ it('opens again after version 0.1.0 has put its own version number back', () => 
   expect(store.listDownloads()).toMatchObject([{ fileName: 'kept.zip', later: true }])
   store.close()
   const now = new DatabaseSync(file)
-  expect(now.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 })
+  expect(now.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 })
   now.close()
   store = openStore(file, defaults)
 })
@@ -141,11 +141,96 @@ it('opens a database made by version 0.1.0 and keeps its rows', () => {
 
   store = openStore(old, defaults)
   expect(store.listDownloads()).toMatchObject([
-    { fileName: 'a.zip', status: 'paused', doneBytes: 400, later: false }
+    { fileName: 'a.zip', status: 'paused', doneBytes: 400, later: false, sourcePage: null }
   ])
   expect(store.getSetting('maxSimultaneous')).toBe(5)
   // Opening it a second time must not try to add the column again.
   store.close()
   store = openStore(old, defaults)
   expect(store.insertDownload(sample({ later: true })).later).toBe(true)
+})
+
+it('keeps the page a download came from', () => {
+  const a = store.insertDownload(sample({ sourcePage: 'https://page.test/dl' }))
+  const b = store.insertDownload(sample())
+  expect([a.sourcePage, b.sourcePage]).toEqual(['https://page.test/dl', null])
+  expect(store.updateDownload(b.id, { sourcePage: 'https://page.test/b' }).sourcePage).toBe(
+    'https://page.test/b'
+  )
+  store.close()
+  store = openStore(file, defaults)
+  expect(store.listDownloads().map((r) => r.sourcePage)).toEqual([
+    'https://page.test/dl',
+    'https://page.test/b'
+  ])
+})
+
+describe('a database made by version 0.2.0', () => {
+  /** Its tables: the "later" column is there, the page a download came from is not. */
+  const TABLES = `
+    create table downloads (
+      id integer primary key autoincrement, url text not null, file_name text not null,
+      folder text not null, category text not null, total_bytes integer,
+      done_bytes integer not null, status text not null, engine text not null,
+      engine_job_id text, resumable integer, validator text, note text, error text,
+      headers text not null, queue_position integer not null, added_at text not null,
+      finished_at text, later integer not null default 0
+    );
+    create table settings (key text primary key, value text not null);
+    PRAGMA user_version = 2;
+  `
+  /** A row the way that version adds one: it names every column it knows, and no other. */
+  const ADD_ROW = `
+    insert into downloads (url, file_name, folder, category, total_bytes, done_bytes, status,
+      engine, engine_job_id, resumable, validator, note, error, headers, later, added_at,
+      finished_at, queue_position)
+      values ('https://h/a.zip', ?, 'C:\\dl', 'archives', 1000, 400, 'paused', 'aria2', null,
+      1, null, null, null, '{}', 1, '2026-12-22T00:00:00.000Z', null,
+      (select coalesce(max(queue_position), 0) + 1 from downloads))
+  `
+  let old: string
+
+  function asVersion020(work: (db: DatabaseSync) => void): void {
+    const db = new DatabaseSync(old)
+    try {
+      work(db)
+    } finally {
+      db.close()
+    }
+  }
+
+  beforeEach(() => {
+    store.close()
+    old = join(dir, 'old.db')
+    asVersion020((db) => {
+      db.exec(TABLES)
+      db.prepare(ADD_ROW).run('a.zip')
+    })
+    store = openStore(old, defaults)
+  })
+
+  it('opens, keeps its rows and reads them without a source page', () => {
+    expect(store.listDownloads()).toMatchObject([
+      { fileName: 'a.zip', status: 'paused', doneBytes: 400, later: true, sourcePage: null }
+    ])
+    store.close()
+    asVersion020((db) => {
+      expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 })
+    })
+    // Opening it a second time must not try to add the column again.
+    store = openStore(old, defaults)
+    expect(store.insertDownload(sample({ sourcePage: 'https://page.test/' })).sourcePage).toBe(
+      'https://page.test/'
+    )
+  })
+
+  it('reads a row that version 0.2.0 adds afterwards without a source page', () => {
+    store.close()
+    asVersion020((db) => db.prepare(ADD_ROW).run('b.zip'))
+    store = openStore(old, defaults)
+    expect(store.listDownloads().map((r) => [r.fileName, r.sourcePage])).toEqual([
+      ['a.zip', null],
+      ['b.zip', null]
+    ])
+  })
 })

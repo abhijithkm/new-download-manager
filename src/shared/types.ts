@@ -25,6 +25,8 @@ export interface DownloadRecord {
   headers: Record<string, string>
   /** Marked "Download later": the schedule starts and pauses it. */
   later: boolean
+  /** The web page a browser was on when it handed this download over. Null when added by hand. */
+  sourcePage: string | null
   queuePosition: number
   /** ISO 8601 UTC. */
   addedAt: string
