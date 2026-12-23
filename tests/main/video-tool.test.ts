@@ -395,6 +395,53 @@ describe('update', () => {
     expect(readCheck(s)).toEqual({ checkedAt: null, triedAt: NOW.toISOString() })
   })
 
+  it.each([
+    ['code 1 with no error line', collected({ code: 1 })],
+    ['a program that could not start', collected({ code: null })]
+  ])('says the update did not finish for %s', async (_, result) => {
+    const s = await readySetup()
+    const before = new Date(NOW.getTime() - DAY)
+    await writeCheck(s, before)
+    s.fake.selfUpdate.mockResolvedValue(result)
+    await expect(s.tool.update()).rejects.toThrow(
+      /^Could not update the video engine: the update did not finish$/
+    )
+    expect(s.fake.release).toHaveBeenCalledTimes(1)
+    expect(s.fake.isHeld()).toBe(false)
+    expect(readCheck(s)).toEqual({ checkedAt: before.toISOString(), triedAt: NOW.toISOString() })
+  })
+
+  it('says the update did not finish when selfUpdate rejects', async () => {
+    const s = await readySetup()
+    const before = new Date(NOW.getTime() - DAY)
+    await writeCheck(s, before)
+    s.fake.selfUpdate.mockRejectedValue(new Error('raw failure'))
+    await expect(s.tool.update()).rejects.toThrow(
+      /^Could not update the video engine: the update did not finish$/
+    )
+    expect(s.fake.release).toHaveBeenCalledTimes(1)
+    expect(s.fake.isHeld()).toBe(false)
+    expect(s.fake.init).toHaveBeenCalledTimes(2)
+    expect(readCheck(s)).toEqual({ checkedAt: before.toISOString(), triedAt: NOW.toISOString() })
+    expect(s.tool.status().state).toBe('ready')
+  })
+
+  it('says the new version does not run when the previous copy cannot be put back', async () => {
+    const s = await readySetup()
+    s.fake.selfUpdate.mockImplementation(async () => {
+      await writeFile(s.working, BROKEN)
+      await rm(path.join(s.dataFolder, 'yt-dlp.previous.exe'))
+      return collected()
+    })
+    await expect(s.tool.update()).rejects.toThrow(
+      /^Could not update the video engine: the new version does not run$/
+    )
+    expect(s.fake.init).toHaveBeenCalledTimes(3)
+    expect(readCheck(s)).toEqual({ checkedAt: null, triedAt: NOW.toISOString() })
+    expect(s.tool.status()).toEqual({ state: 'down', version: null, checkedAt: null })
+    expect(s.statuses[s.statuses.length - 1]).toEqual(s.tool.status())
+  })
+
   it('puts the previous copy back when the new version does not run', async () => {
     const s = await readySetup()
     s.fake.selfUpdate.mockImplementation(async () => {

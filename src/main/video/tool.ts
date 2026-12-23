@@ -4,7 +4,7 @@ import { copyFile, mkdir, stat, writeFile } from 'node:fs/promises'
 import { win32 as path } from 'node:path'
 import type { VideoEngineStatus, VideoUpdateResult } from '../../shared/types'
 import type { YtdlpEngine } from '../engine/ytdlp/engine'
-import { isNewer, reasonFor } from '../engine/ytdlp/output'
+import { hasError, isNewer, reasonFor } from '../engine/ytdlp/output'
 import type { Collected } from '../engine/ytdlp/process'
 
 /** <dataFolder>\yt-dlp.exe */
@@ -50,6 +50,7 @@ const COULD_NOT_START = 'Video engine could not start'
 const COULD_NOT_UPDATE = 'Could not update the video engine'
 const NO_ANSWER = 'the update server did not answer'
 const DOES_NOT_RUN = 'the new version does not run'
+const NOT_FINISHED = 'the update did not finish'
 const NOT_KEPT = 'the current copy could not be kept'
 const CHECK_EVERY_MS = 7 * 24 * 60 * 60 * 1000
 const TRY_AGAIN_AFTER_MS = 24 * 60 * 60 * 1000
@@ -75,6 +76,13 @@ async function bundledInfo(file: string): Promise<BundledNote | null> {
   } catch {
     return null
   }
+}
+
+/** Why a self-update that did not end with code 0 failed, in plain words. Null: it rejected. */
+function failureOf(result: Collected | null): string {
+  if (result === null) return NOT_FINISHED
+  if (result.timedOut) return NO_ANSWER
+  return hasError(result.err) ? reasonFor(result.err).reason : NOT_FINISHED
 }
 
 /** Whether a time is null or at least this long before now. */
@@ -164,22 +172,24 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
     } catch {
       throw new Error(BUSY)
     }
-    let result: Collected
+    let result: Collected | null = null
     try {
       result = await deps.engine.selfUpdate()
+    } catch {
+      // Said below as an update that did not finish.
     } finally {
       release()
     }
     await deps.engine.init()
     const now = deps.now().toISOString()
-    if (result.code !== 0) {
+    if (result === null || result.code !== 0) {
       await saveCheck({ triedAt: now })
-      const reason = result.timedOut ? NO_ANSWER : reasonFor(result.err).reason
-      throw new Error(`${COULD_NOT_UPDATE}: ${reason}`)
+      throw new Error(`${COULD_NOT_UPDATE}: ${failureOf(result)}`)
     }
     const version = deps.engine.version()
     if (deps.engine.status() !== 'ready' || version === null) {
-      await copyFile(previous, working)
+      // When the previous copy cannot be put back, the status says what runs now.
+      await copyFile(previous, working).catch(() => {})
       await deps.engine.init()
       await saveCheck({ triedAt: now })
       throw new Error(`${COULD_NOT_UPDATE}: ${DOES_NOT_RUN}`)
