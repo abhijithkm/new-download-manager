@@ -165,6 +165,53 @@ it('keeps the page a download came from', () => {
   ])
 })
 
+it('keeps whether a download came from a browser, and the type of its first answer', () => {
+  const a = store.insertDownload(sample({ captured: true, mimeType: 'application/zip' }))
+  const b = store.insertDownload(sample())
+  expect([a.captured, a.mimeType]).toEqual([true, 'application/zip'])
+  expect([b.captured, b.mimeType]).toEqual([false, null])
+  expect(store.updateDownload(b.id, { mimeType: 'text/csv' }).mimeType).toBe('text/csv')
+  store.close()
+  store = openStore(file, defaults)
+  expect(store.listDownloads().map((r) => [r.captured, r.mimeType])).toEqual([
+    [true, 'application/zip'],
+    [false, 'text/csv']
+  ])
+})
+
+it('adds what it keeps about a download from a browser to a database that has only its page', () => {
+  // A database of this same version, from before those two columns were there.
+  store.close()
+  const old = join(dir, 'old.db')
+  const db = new DatabaseSync(old)
+  db.exec(`
+    create table downloads (
+      id integer primary key autoincrement, url text not null, file_name text not null,
+      folder text not null, category text not null, total_bytes integer,
+      done_bytes integer not null, status text not null, engine text not null,
+      engine_job_id text, resumable integer, validator text, note text, error text,
+      headers text not null, queue_position integer not null, added_at text not null,
+      finished_at text, later integer not null default 0, source_page text
+    );
+    create table settings (key text primary key, value text not null);
+    insert into downloads (url, file_name, folder, category, total_bytes, done_bytes, status,
+      engine, headers, queue_position, added_at, source_page)
+      values ('https://h/a.zip', 'a.zip', 'C:\\dl', 'archives', 1000, 400, 'paused', 'aria2',
+      '{}', 1, '2026-12-22T00:00:00.000Z', 'https://page.test/dl');
+    PRAGMA user_version = 3;
+  `)
+  db.close()
+
+  store = openStore(old, defaults)
+  expect(store.listDownloads()).toMatchObject([
+    { fileName: 'a.zip', sourcePage: 'https://page.test/dl', captured: false, mimeType: null }
+  ])
+  // Opening it a second time must not try to add the columns again.
+  store.close()
+  store = openStore(old, defaults)
+  expect(store.insertDownload(sample({ captured: true })).captured).toBe(true)
+})
+
 describe('a database made by version 0.2.0', () => {
   /** Its tables: the "later" column is there, the page a download came from is not. */
   const TABLES = `
@@ -222,6 +269,20 @@ describe('a database made by version 0.2.0', () => {
     expect(store.insertDownload(sample({ sourcePage: 'https://page.test/' })).sourcePage).toBe(
       'https://page.test/'
     )
+  })
+
+  it('reads its rows as downloads added by hand, also one it adds afterwards', () => {
+    store.close()
+    asVersion020((db) => db.prepare(ADD_ROW).run('b.zip'))
+    store = openStore(old, defaults)
+    expect(store.listDownloads().map((r) => [r.fileName, r.captured, r.mimeType])).toEqual([
+      ['a.zip', false, null],
+      ['b.zip', false, null]
+    ])
+    expect(store.insertDownload(sample({ captured: true, mimeType: 'video/mp4' }))).toMatchObject({
+      captured: true,
+      mimeType: 'video/mp4'
+    })
   })
 
   it('reads a row that version 0.2.0 adds afterwards without a source page', () => {

@@ -11,7 +11,11 @@ export type ProbeResult =
       mimeType: string | null
       validator: string | null
     }
-  | { ok: false; reason: string }
+  /**
+   * refused: the server answered, but not with the file. A server that could not be
+   * reached, or one that is in trouble itself (a status from 500 on), has refused nothing.
+   */
+  | { ok: false; reason: string; refused?: true }
 
 const ENDING_BY_TYPE: Record<string, string> = {
   'video/mp4': '.mp4',
@@ -162,7 +166,8 @@ export async function probeUrl(
       ;({ res, finalUrl } = await request(url, headers, false, controller.signal))
     }
     if (res.status !== 200 && res.status !== 206) {
-      return { ok: false, reason: `Server answered ${res.status}` }
+      const reason = `Server answered ${res.status}`
+      return res.status >= 500 ? { ok: false, reason } : { ok: false, reason, refused: true }
     }
 
     const resumable = res.status === 206
@@ -181,7 +186,7 @@ export async function probeUrl(
       validator: res.headers.get('etag') ?? res.headers.get('last-modified') ?? null
     }
   } catch (err) {
-    if (err instanceof Refused) return { ok: false, reason: err.message }
+    if (err instanceof Refused) return { ok: false, reason: err.message, refused: true }
     return { ok: false, reason: timedOut ? 'Server did not answer' : 'Could not reach server' }
   } finally {
     clearTimeout(timer)

@@ -33,6 +33,11 @@ export interface ManagerDeps {
     exists(p: string): boolean
     remove(p: string): Promise<void>
     mkdir(p: string): Promise<void>
+    /**
+     * Marks a finished file as one that came from the internet, as a browser does for
+     * every file it saves. Without it no file is marked.
+     */
+    markFromInternet?(file: string, from: { url: string; page: string | null }): Promise<void>
   }
   now: () => Date
   /** Whether the schedule's window is open right now. Without it, never. */
@@ -42,6 +47,8 @@ export interface ManagerDeps {
    * read. Without it the text is stored as it is.
    */
   secrets?: { seal(plain: string): string; open(sealed: string): string | null }
+  /** Resolves this many milliseconds later. Without it, a timer. */
+  wait?: (ms: number) => Promise<void>
 }
 
 export interface DownloadManager {
@@ -52,7 +59,9 @@ export interface DownloadManager {
   addUrl(url: string, options?: { later?: boolean }): Promise<AddResult>
   /**
    * A download from a browser. The server is asked first, as the browser asked it, and
-   * the download is taken only if the answer is the file the browser was told about.
+   * the download is taken only if the answer is the file the browser was told about. It
+   * is not taken either when it cannot be started at once although its turn has come:
+   * the browser gives its own download up for one that is taken.
    */
   addCaptured(d: CapturedDownload): Promise<CapturedResult>
   pause(ids: number[]): Promise<void>
@@ -93,6 +102,12 @@ const CHANGED_NOTE = 'File changed on server, restarted from zero'
 const ACCEPTED_SCHEMES = new Set(['http:', 'https:', 'ftp:'])
 /** What a server sends for a page or a message, and seldom for a file somebody asked for. */
 const TEXT_ANSWER = /^(text\/.*|application\/(json|xml))$/
+/**
+ * How often, and how far apart, a server that cannot be reached is asked before a
+ * download from a browser starts again. The engine is as patient with a download it runs.
+ */
+const ASK_TRIES = 5
+const ASK_WAIT_MS = 5000
 const PROGRESS_SAVE_MS = 5000
 const PROGRESS_NOTICE_MS = 500
 const STOPPED = { speedBps: 0, connections: 0 }
@@ -194,6 +209,8 @@ function isAnotherFile(answer: Answer, told: Told): boolean {
 export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   const { store, engine, probe, files, now, secrets } = deps
   const scheduleOpen = deps.scheduleOpen ?? ((): boolean => false)
+  const wait =
+    deps.wait ?? ((ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)))
   const rows = new Map<number, DownloadRow>()
   const removing = new Set<number>()
   const work = new Map<number, Promise<void>>()
@@ -205,6 +222,11 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
    * now is that job's alone, and goes with it if the job turns out to bring another file.
    */
   const fromZero = new Set<number>()
+  /**
+   * Downloads from a browser whose address answered with their file a moment ago. The
+   * start that follows at once asks nothing more; every later start asks again.
+   */
+  const justAsked = new Set<number>()
   const listeners = new Set<(rows: DownloadRow[]) => void>()
   let engineStatus: EngineStatus = engine.status()
   /** Nothing is started before start() has put the stored rows in order. */
@@ -313,12 +335,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
    * wherever it leads; one from a browser is one certain file.
    */
   function bringsAnotherFile(row: DownloadRow, bytes: number | null | undefined): boolean {
-    return (
-      row.sourcePage !== null &&
-      row.totalBytes !== null &&
-      bytes != null &&
-      bytes !== row.totalBytes
-    )
+    return row.captured && row.totalBytes !== null && bytes != null && bytes !== row.totalBytes
   }
 
   /**
@@ -351,9 +368,65 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   }
 
   /**
+   * What the server says about a download from a browser now. A server that cannot be
+   * reached, or is in trouble itself, is asked a few times: at sign-in the app is there
+   * before the network is.
+   */
+  async function askPatiently(row: DownloadRow): Promise<ProbeResult> {
+    for (let tries = 1; ; tries++) {
+      const again = await probe(row.url, headersToSend(row))
+      if (again.ok || again.refused || tries === ASK_TRIES) return again
+      await wait(ASK_WAIT_MS)
+      if (removing.has(row.id) || row.status !== 'running') return again
+    }
+  }
+
+  /**
+   * Why a download from a browser must not start with this answer, or null when it may.
+   * It is one certain file from one site. An address that leads to another site now
+   * would be sent the cookie by the engine; a page, a file of another size, or a
+   * changed file that a part on disk belongs to, is not that file.
+   */
+  function whyNot(row: DownloadRow, again: ProbeResult): string | null {
+    if (!again.ok) return again.refused ? LINK_EXPIRED : again.reason
+    const elsewhere = webAddress(again.finalUrl)?.origin !== webAddress(row.url)?.origin
+    if (row.headers.Cookie !== undefined && elsewhere) return LINK_EXPIRED
+    const sizeDiffers =
+      again.totalBytes !== null && row.totalBytes !== null && again.totalBytes !== row.totalBytes
+    const partOfAnother =
+      row.doneBytes > 0 && row.validator !== null && again.validator !== row.validator
+    const pageForFile =
+      again.mimeType !== null && TEXT_ANSWER.test(again.mimeType) && again.mimeType !== row.mimeType
+    return sizeDiffers || partOfAnother || pageForFile ? LINK_EXPIRED : null
+  }
+
+  /**
+   * Before a download from a browser starts again, the server is asked whether its
+   * address still gives that file. If not, the row stops and keeps what it has: with
+   * "Link expired" the page it came from can hand the file over again, and with any
+   * other reason it can be tried again.
+   */
+  async function askAgain(row: DownloadRow): Promise<void> {
+    const again = await askPatiently(row)
+    // Paused or removed while the server was asked: the next start asks again.
+    if (removing.has(row.id) || row.status !== 'running') return
+    const reason = whyNot(row, again)
+    if (reason === null) {
+      // With nothing on disk yet, the file the server has now is the one this download gets.
+      if (again.ok && row.doneBytes === 0 && again.validator !== row.validator) {
+        saveQuietly(row, { validator: again.validator })
+      }
+      return
+    }
+    const jobId = row.engineJobId
+    save(row, { status: 'failed', error: reason, engineJobId: null }, STOPPED)
+    pump()
+    if (jobId && engine.has(jobId)) await engine.cancel(jobId)
+  }
+
+  /**
    * A partial file is only worth continuing if the server still has the same file. A
-   * download added by hand starts over with the new one. One from a browser stops and
-   * keeps its part: the page it came from can hand the file over again.
+   * download added by hand follows its address, and starts over with the new file.
    */
   async function startOverIfChanged(row: DownloadRow): Promise<void> {
     const again = await probe(row.url, headersToSend(row))
@@ -361,15 +434,6 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     const sizeDiffers =
       again.totalBytes !== null && row.totalBytes !== null && again.totalBytes !== row.totalBytes
     if (again.validator === row.validator && !sizeDiffers) return
-    if (row.sourcePage !== null) {
-      // Paused or removed while the server was asked: the next start asks again.
-      if (removing.has(row.id) || row.status !== 'running') return
-      const jobId = row.engineJobId
-      save(row, { status: 'failed', error: LINK_EXPIRED, engineJobId: null }, STOPPED)
-      pump()
-      if (jobId && engine.has(jobId)) await engine.cancel(jobId)
-      return
-    }
     await discardPartial(row)
     save(row, {
       doneBytes: 0,
@@ -385,12 +449,16 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     const row = rows.get(id)
     if (!row || removing.has(id) || row.status !== 'running') return
     try {
+      if (row.captured && !justAsked.delete(id)) {
+        await askAgain(row)
+        if (removing.has(id) || row.status !== 'running') return
+      }
       if (row.resumable === false && row.doneBytes > 0) {
         // This server cannot carry on with a file: what is there is no use.
         await discardPartial(row)
         save(row, { doneBytes: 0 })
         if (removing.has(id) || row.status !== 'running') return
-      } else if (row.doneBytes > 0 && row.validator) {
+      } else if (!row.captured && row.doneBytes > 0 && row.validator) {
         await startOverIfChanged(row)
         if (removing.has(id) || row.status !== 'running') return
       }
@@ -431,6 +499,20 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   }
 
   // ---- engine events ----------------------------------------------------------
+
+  /**
+   * A browser marks every file it saves as one from the internet, so that Windows asks
+   * before running it. A file a browser handed over gets the same mark. It waits its
+   * turn among the row's file work, so that it is never written to a file just deleted.
+   */
+  function markFromInternet(row: DownloadRow): void {
+    const mark = files.markFromInternet
+    if (!mark) return
+    const file = fullPath(row)
+    const from = { url: row.url, page: row.sourcePage }
+    // A drive that cannot hold the mark is no reason for a download to fail.
+    enqueue(row.id, () => mark(file, from))
+  }
 
   function rowForJob(jobId: string): DownloadRow | undefined {
     for (const row of rows.values()) {
@@ -484,14 +566,15 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           },
           STOPPED
         )
+        if (row.captured) markFromInternet(row)
         break
       }
       case 'failed': {
         const row = rowForJob(e.jobId)
         if (!row) return
         fromZero.delete(row.id)
-        // Only a download from a browser has a page that can give it a new address.
-        const error = e.refused === true && row.sourcePage !== null ? LINK_EXPIRED : e.reason
+        // A download from a browser is one certain file: an address that keeps it back has expired.
+        const error = e.refused === true && row.captured ? LINK_EXPIRED : e.reason
         save(row, { status: 'failed', error, doneBytes: row.doneBytes, engineJobId: null }, STOPPED)
         break
       }
@@ -594,6 +677,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     validator: string | null
     headers: Record<string, string>
     sourcePage: string | null
+    captured: boolean
+    mimeType: string | null
     later: boolean
   }): Promise<AddResult> {
     const category = categoryFor(d.fileName, store.getSetting('categoryRules'))
@@ -625,13 +710,64 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       headers: d.headers,
       later: d.later,
       sourcePage: d.sourcePage,
+      captured: d.captured,
+      mimeType: d.mimeType,
       addedAt: now().toISOString(),
       finishedAt: null
     })
     rows.set(record.id, { ...record, ...STOPPED })
     changed = true
-    await finish([record.id])
+    // The address of a download from a browser has answered with its file a moment ago.
+    await (d.captured ? startJustAsked(record.id) : finish([record.id]))
     return { ok: true, id: record.id }
+  }
+
+  /** Starts a download from a browser whose address has just answered with its file. */
+  async function startJustAsked(id: number): Promise<void> {
+    justAsked.add(id)
+    try {
+      await finish([id])
+    } finally {
+      // Not started, because it waits its turn or for the schedule: that start asks again.
+      justAsked.delete(id)
+    }
+  }
+
+  /** Why a row that was to start at once did not, or null when nothing went wrong. */
+  function startFailure(id: number): string | null {
+    const row = rows.get(id)
+    return row !== undefined && row.status === 'failed' ? (row.error ?? 'Download failed') : null
+  }
+
+  async function removeRows(ids: number[], deleteFiles: boolean): Promise<void> {
+    const failures: string[] = []
+    for (const row of selected(ids)) {
+      const id = row.id
+      removing.add(id)
+      changed = true
+      enqueue(id, async () => {
+        try {
+          if (row.engineJobId && engine.has(row.engineJobId)) await engine.cancel(row.engineJobId)
+          if (deleteFiles) {
+            const full = fullPath(row)
+            await files.remove(full)
+            await files.remove(controlFileFor(full))
+          }
+        } catch {
+          failures.push(row.fileName)
+        } finally {
+          // The row goes even if its file could not be deleted.
+          store.deleteDownloads([id])
+          rows.delete(id)
+          removing.delete(id)
+          progressSavedAt.delete(id)
+          fromZero.delete(id)
+        }
+      })
+    }
+    await finish(ids)
+    for (const id of ids) if (!rows.has(id)) work.delete(id)
+    if (failures.length > 0) throw new Error(`Could not delete ${failures.join(', ')}`)
   }
 
   return {
@@ -670,12 +806,13 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       let totalBytes: number | null = null
       let resumable: boolean | null = null
       let validator: string | null = null
+      let mimeType: string | null = null
       if (url.protocol === 'ftp:') {
         fileName = cleanFileName(nameFromAddress(url))
       } else {
         const first = await probe(url.href, {})
         if (!first.ok) return { ok: false, message: first.reason }
-        ;({ fileName, totalBytes, resumable, validator } = first)
+        ;({ fileName, totalBytes, resumable, validator, mimeType } = first)
       }
       return addRow({
         url: url.href,
@@ -685,6 +822,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         validator,
         headers: {},
         sourcePage: null,
+        captured: false,
+        mimeType,
         later
       })
     },
@@ -734,10 +873,13 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           later,
           error: null
         })
-        await finish([waiting.id])
+        await startJustAsked(waiting.id)
+        // The row stays, with the reason: it has a part of the file, and can be tried again.
+        const failure = startFailure(waiting.id)
+        if (failure !== null) return { ok: false, message: failure }
         return { ok: true, id: waiting.id, continued: true }
       }
-      return addRow({
+      const added = await addRow({
         url: found.href,
         fileName,
         totalBytes: first.totalBytes,
@@ -745,8 +887,16 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         validator: first.validator,
         headers,
         sourcePage,
+        captured: true,
+        mimeType: first.mimeType,
         later
       })
+      if (!added.ok) return added
+      const failure = startFailure(added.id)
+      if (failure === null) return added
+      // Nothing of it was written, and the browser keeps its own download: no row is left.
+      await removeRows([added.id], false)
+      return { ok: false, message: failure }
     },
 
     async pause(ids) {
@@ -844,36 +994,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       await finish(ids)
     },
 
-    async remove(ids, deleteFiles) {
-      const failures: string[] = []
-      for (const row of selected(ids)) {
-        const id = row.id
-        removing.add(id)
-        changed = true
-        enqueue(id, async () => {
-          try {
-            if (row.engineJobId && engine.has(row.engineJobId)) await engine.cancel(row.engineJobId)
-            if (deleteFiles) {
-              const full = fullPath(row)
-              await files.remove(full)
-              await files.remove(controlFileFor(full))
-            }
-          } catch {
-            failures.push(row.fileName)
-          } finally {
-            // The row goes even if its file could not be deleted.
-            store.deleteDownloads([id])
-            rows.delete(id)
-            removing.delete(id)
-            progressSavedAt.delete(id)
-            fromZero.delete(id)
-          }
-        })
-      }
-      await finish(ids)
-      for (const id of ids) if (!rows.has(id)) work.delete(id)
-      if (failures.length > 0) throw new Error(`Could not delete ${failures.join(', ')}`)
-    },
+    remove: removeRows,
 
     clearFinished() {
       const cleared = store.deleteFinished()

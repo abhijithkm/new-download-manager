@@ -27,8 +27,18 @@ export interface DownloadRecord {
   headers: Record<string, string>
   /** Marked "Download later": the schedule starts and pauses it. */
   later: boolean
-  /** The web page a browser was on when it handed this download over. Null when added by hand. */
+  /**
+   * The web page a browser was on when it handed this download over. Null when added by
+   * hand, and when the browser knew no page.
+   */
   sourcePage: string | null
+  /**
+   * A browser handed this download over: it is one certain file, and stops with "Link
+   * expired" when its address gives another. False when added by hand.
+   */
+  captured: boolean
+  /** The type the server named in its first answer, in small letters. Null when it named none. */
+  mimeType: string | null
   queuePosition: number
   /** ISO 8601 UTC. */
   addedAt: string

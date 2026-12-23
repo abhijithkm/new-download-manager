@@ -37,6 +37,8 @@ const COLUMNS: Record<Field, string> = {
   headers: 'headers',
   later: 'later',
   sourcePage: 'source_page',
+  captured: 'captured',
+  mimeType: 'mime_type',
   queuePosition: 'queue_position',
   addedAt: 'added_at',
   finishedAt: 'finished_at'
@@ -65,7 +67,9 @@ const SCHEMA = `
     added_at text not null,
     finished_at text,
     later integer not null default 0,
-    source_page text
+    source_page text,
+    captured integer not null default 0,
+    mime_type text
   );
   create table if not exists settings (
     key text primary key,
@@ -78,15 +82,22 @@ const SCHEMA = `
  */
 const LATER_COLUMNS: Record<string, string> = {
   later: 'alter table downloads add column later integer not null default 0',
-  source_page: 'alter table downloads add column source_page text'
+  source_page: 'alter table downloads add column source_page text',
+  captured: 'alter table downloads add column captured integer not null default 0',
+  mime_type: 'alter table downloads add column mime_type text'
 }
-/** 1: version 0.1.0. 2: the "later" column. 3: the "source_page" column. */
+/**
+ * 1: version 0.1.0. 2: the "later" column. 3: what browser capture keeps about a
+ * download: the "source_page", "captured" and "mime_type" columns.
+ */
 const SCHEMA_VERSION = 3
+/** Fields kept as 0 or 1. */
+const YES_OR_NO: ReadonlySet<Field> = new Set<Field>(['later', 'captured'])
 
 function toSql(field: Field, value: unknown): SqlValue {
   if (field === 'headers') return JSON.stringify(value ?? {})
   if (field === 'resumable') return value == null ? null : value ? 1 : 0
-  if (field === 'later') return value ? 1 : 0
+  if (YES_OR_NO.has(field)) return value ? 1 : 0
   return (value ?? null) as SqlValue
 }
 
@@ -96,7 +107,7 @@ function toRecord(row: Record<string, unknown>): DownloadRecord {
     const value = row[COLUMNS[field]]
     if (field === 'headers') record[field] = JSON.parse(String(value))
     else if (field === 'resumable') record[field] = value == null ? null : Number(value) === 1
-    else if (field === 'later') record[field] = Number(value) === 1
+    else if (YES_OR_NO.has(field)) record[field] = Number(value) === 1
     else record[field] = value ?? null
   }
   return record as unknown as DownloadRecord

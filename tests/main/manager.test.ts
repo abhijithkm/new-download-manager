@@ -19,10 +19,12 @@ const base = 'C:\\dl-base'
 const REFUSAL = 'Enter a web address that starts with http, https or ftp'
 
 type ProbeMock = ReturnType<typeof vi.fn<typeof probeUrl>>
+type MarkFromInternet = NonNullable<ManagerDeps['files']['markFromInternet']>
 type FilesMock = {
   exists: (p: string) => boolean
   remove: ReturnType<typeof vi.fn<(p: string) => Promise<void>>>
   mkdir: ReturnType<typeof vi.fn<(p: string) => Promise<void>>>
+  markFromInternet: ReturnType<typeof vi.fn<MarkFromInternet>>
 }
 
 interface Rig {
@@ -32,6 +34,8 @@ interface Rig {
   files: FilesMock
   probe: ProbeMock
   onDisk: Set<string>
+  /** How long each wait between two tries to reach a server was to take. None really waits. */
+  waits: number[]
 }
 
 const dirs: string[] = []
@@ -70,8 +74,10 @@ async function setup(over: Partial<ManagerDeps> = {}): Promise<Rig> {
   const files: FilesMock = (over.files as FilesMock | undefined) ?? {
     exists: (p) => onDisk.has(p),
     remove: vi.fn(async () => {}),
-    mkdir: vi.fn(async () => {})
+    mkdir: vi.fn(async () => {}),
+    markFromInternet: vi.fn<MarkFromInternet>(async () => {})
   }
+  const waits: number[] = []
   const m = createDownloadManager({
     store,
     engine,
@@ -79,10 +85,15 @@ async function setup(over: Partial<ManagerDeps> = {}): Promise<Rig> {
     files,
     now: over.now ?? (() => new Date('2026-12-22T10:00:00.000Z')),
     scheduleOpen: over.scheduleOpen,
-    secrets: over.secrets
+    secrets: over.secrets,
+    wait:
+      over.wait ??
+      (async (ms) => {
+        waits.push(ms)
+      })
   })
   await m.start()
-  return { m, engine, store, files, probe, onDisk }
+  return { m, engine, store, files, probe, onDisk, waits }
 }
 
 let m: DownloadManager
@@ -544,6 +555,279 @@ describe('handed over by the browser', () => {
     expect(rig.store.listDownloads()[0].headers).toEqual({ ...SENT, Cookie: 'sealed:5' })
   })
 
+  it('is a download from a browser, and keeps the type the server named first', async () => {
+    const r = await answering({ mimeType: 'application/zip' })
+    await r.m.addCaptured(D)
+    expect(r.m.list()[0]).toMatchObject({ captured: true, mimeType: 'application/zip' })
+    expect(r.store.listDownloads()[0]).toMatchObject({
+      captured: true,
+      mimeType: 'application/zip'
+    })
+  })
+
+  it('is one also when the browser knew no page for it', async () => {
+    await rig.m.addCaptured({ ...D, sourcePage: null })
+    expect(rig.m.list()[0]).toMatchObject({ captured: true, sourcePage: null })
+  })
+
+  describe('when it cannot be started at once', () => {
+    const NOT_READY = 'The device is not ready'
+
+    it('is not taken, and leaves no row, when its folder cannot be made', async () => {
+      rig.files.mkdir.mockRejectedValue(new Error(NOT_READY))
+      expect(await rig.m.addCaptured(D)).toEqual({ ok: false, message: NOT_READY })
+      expect(rig.m.list()).toHaveLength(0)
+      expect(rig.store.listDownloads()).toHaveLength(0)
+      expect(rig.files.remove).not.toHaveBeenCalled()
+    })
+
+    it('is not taken when the engine refuses to start it', async () => {
+      vi.spyOn(rig.engine, 'start').mockRejectedValue(new Error('engine said no'))
+      expect(await rig.m.addCaptured(D)).toEqual({ ok: false, message: 'engine said no' })
+      expect(rig.m.list()).toHaveLength(0)
+    })
+
+    it('shows listeners a list without it in the end', async () => {
+      const seen: number[] = []
+      rig.m.onChanged((rows) => seen.push(rows.length))
+      rig.files.mkdir.mockRejectedValue(new Error(NOT_READY))
+      await rig.m.addCaptured(D)
+      expect(seen.at(-1)).toBe(0)
+    })
+
+    it('lets the next download in the queue start', async () => {
+      rig.store.setSetting('maxSimultaneous', 1)
+      rig.files.mkdir.mockRejectedValueOnce(new Error(NOT_READY))
+      await rig.m.addCaptured(D)
+      await rig.m.addUrl('https://h/next.zip')
+      expect(rig.m.list()).toMatchObject([{ fileName: 'next.zip', status: 'running' }])
+    })
+
+    it('is taken when it is marked for later, for nothing is started yet', async () => {
+      rig.files.mkdir.mockRejectedValue(new Error(NOT_READY))
+      expect(await rig.m.addCaptured({ ...D, later: true })).toMatchObject({ ok: true })
+      expect(rig.m.list()).toMatchObject([{ status: 'paused' }])
+    })
+  })
+
+  describe('before it starts again', () => {
+    const LINK_EXPIRED = 'Link expired'
+    const UNREACHABLE: ProbeResult = { ok: false, reason: 'Could not reach server' }
+
+    /** Marked for later: it waits with nothing on disk. From here on every request counts. */
+    async function waiting(r: Rig, over: Partial<CapturedDownload> = {}): Promise<DownloadRow> {
+      await r.m.addCaptured({ ...D, later: true, ...over })
+      r.probe.mockClear()
+      return r.m.list()[0]
+    }
+
+    it('asks the server again, with the cookie, though it has nothing on disk yet', async () => {
+      const row = await waiting(rig)
+      await rig.m.resume([row.id])
+      expect(rig.probe.mock.calls).toEqual([[row.url, SENT]])
+      expect(rig.m.list()[0]).toMatchObject({ status: 'running' })
+      expect(rig.engine.started).toHaveLength(1)
+    })
+
+    it('asks again when it had to wait its turn in the queue', async () => {
+      rig.store.setSetting('maxSimultaneous', 1)
+      await rig.m.addUrl('https://h/first.zip')
+      await rig.m.addCaptured(D)
+      rig.probe.mockClear()
+      rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+      await settle()
+      expect(rig.probe.mock.calls).toEqual([[D.url, SENT]])
+      expect(rig.engine.started.map((s) => s.fileName)).toEqual(['first.zip', 'a.zip'])
+    })
+
+    it('asks again after the app has been closed and opened', async () => {
+      await rig.m.addCaptured(D)
+      const again = await setup({ store: rig.store, secrets })
+      expect(again.probe.mock.calls).toEqual([[D.url, SENT]])
+      expect(again.engine.started).toHaveLength(1)
+    })
+
+    it('stops with "Link expired" when its address leads to another site now, and the engine never gets the cookie', async () => {
+      const row = await waiting(rig)
+      rig.probe.mockResolvedValue(okProbe('https://login.test/sso'))
+      await rig.m.resume([row.id])
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: LINK_EXPIRED })
+      expect(rig.engine.started).toHaveLength(0)
+    })
+
+    it('follows its address to another site when it carries no cookie', async () => {
+      const row = await waiting(rig, { cookie: '' })
+      rig.probe.mockResolvedValue(okProbe('https://mirror.test/files/a.zip'))
+      await rig.m.resume([row.id])
+      expect(rig.m.list()[0]).toMatchObject({ status: 'running' })
+      expect(rig.engine.started[0]).toMatchObject({ url: row.url })
+    })
+
+    it('stops with "Link expired" when the server keeps the file back', async () => {
+      const row = await waiting(rig)
+      rig.probe.mockResolvedValue({ ok: false, reason: 'Server answered 403', refused: true })
+      await rig.m.resume([row.id])
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: LINK_EXPIRED })
+      expect(rig.engine.started).toHaveLength(0)
+      expect(rig.waits).toEqual([])
+    })
+
+    it('tries again when the server cannot be reached, and starts once it answers', async () => {
+      const row = await waiting(rig)
+      rig.probe.mockResolvedValueOnce(UNREACHABLE).mockResolvedValueOnce(UNREACHABLE)
+      await rig.m.resume([row.id])
+      expect(rig.probe).toHaveBeenCalledTimes(3)
+      expect(rig.waits).toEqual([5000, 5000])
+      expect(rig.m.list()[0]).toMatchObject({ status: 'running', error: null })
+      expect(rig.engine.started).toHaveLength(1)
+    })
+
+    it('gives up after five tries, says why, and the engine is not started', async () => {
+      const row = await waiting(rig)
+      rig.probe.mockResolvedValue(UNREACHABLE)
+      await rig.m.resume([row.id])
+      expect(rig.probe).toHaveBeenCalledTimes(5)
+      expect(rig.waits).toEqual([5000, 5000, 5000, 5000])
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: 'Could not reach server' })
+      expect(rig.engine.started).toHaveLength(0)
+    })
+
+    it('tries again when the server is in trouble itself', async () => {
+      const row = await waiting(rig)
+      rig.probe.mockResolvedValueOnce({ ok: false, reason: 'Server answered 503' })
+      await rig.m.resume([row.id])
+      expect(rig.probe).toHaveBeenCalledTimes(2)
+      expect(rig.m.list()[0]).toMatchObject({ status: 'running' })
+    })
+
+    it('stops trying when it is paused while it waits for the server', async () => {
+      let goOn: () => void = () => {}
+      const r = await setup({
+        secrets,
+        wait: () =>
+          new Promise<void>((resolve) => {
+            goOn = resolve
+          })
+      })
+      const row = await waiting(r)
+      r.probe.mockResolvedValue(UNREACHABLE)
+      const resumed = r.m.resume([row.id])
+      await settle()
+      const paused = r.m.pause([row.id])
+      goOn()
+      await Promise.all([resumed, paused])
+      expect(r.probe).toHaveBeenCalledTimes(1)
+      expect(r.m.list()[0]).toMatchObject({ status: 'paused', error: null })
+      expect(r.engine.started).toHaveLength(0)
+    })
+
+    it('stops with "Link expired" when a page comes in place of a file whose size nobody knows', async () => {
+      const r = await answering({ totalBytes: null, validator: null, mimeType: 'application/zip' })
+      const row = await waiting(r, { expect: { ...TOLD, totalBytes: null } })
+      r.probe.mockResolvedValue(
+        okProbe(row.url, { totalBytes: null, validator: null, mimeType: 'text/html' })
+      )
+      await r.m.resume([row.id])
+      expect(r.m.list()[0]).toMatchObject({ status: 'failed', error: LINK_EXPIRED })
+      expect(r.engine.started).toHaveLength(0)
+    })
+
+    it('takes text for a file that was text from the start', async () => {
+      const r = await answering({ totalBytes: null, mimeType: 'text/csv' })
+      const row = await waiting(r, {
+        expect: { totalBytes: null, mime: 'text/csv', fileName: 'a.csv' }
+      })
+      await r.m.resume([row.id])
+      expect(r.m.list()[0]).toMatchObject({ status: 'running', mimeType: 'text/csv' })
+    })
+
+    it('stops with "Link expired" when the file has another size now, though nothing of it is on disk', async () => {
+      const row = await waiting(rig)
+      rig.probe.mockResolvedValue(okProbe(row.url, { totalBytes: 5000 }))
+      await rig.m.resume([row.id])
+      expect(rig.m.list()[0]).toMatchObject({
+        status: 'failed',
+        error: LINK_EXPIRED,
+        totalBytes: 1000
+      })
+      expect(rig.engine.started).toHaveLength(0)
+    })
+
+    it('starts a file the server has changed while nothing of it is on disk, and goes by the new validator', async () => {
+      const row = await waiting(rig)
+      rig.probe.mockResolvedValue(okProbe(row.url, { validator: '"v2"' }))
+      await rig.m.resume([row.id])
+      expect(rig.m.list()[0]).toMatchObject({ status: 'running', validator: '"v2"' })
+      expect(rig.store.listDownloads()[0].validator).toBe('"v2"')
+    })
+
+    it('leaves a download added by hand as it was: with nothing on disk its server is not asked again', async () => {
+      await rig.m.addUrl('https://h/a.zip', { later: true })
+      rig.probe.mockClear()
+      await rig.m.resume([rig.m.list()[0].id])
+      expect(rig.probe).not.toHaveBeenCalled()
+      expect(rig.engine.started).toHaveLength(1)
+    })
+  })
+
+  describe('the mark of a file from the internet', () => {
+    it('is put on the finished file, with where it came from', async () => {
+      await rig.m.addCaptured(D)
+      rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+      // It waits its turn among the row's file work.
+      await settle()
+      expect(rig.files.markFromInternet.mock.calls).toEqual([
+        [`${base}\\Archives\\a.zip`, { url: D.url, page: 'https://page.test/dl' }]
+      ])
+    })
+
+    it('names no page when the browser knew none', async () => {
+      await rig.m.addCaptured({ ...D, sourcePage: null })
+      rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+      await settle()
+      expect(rig.files.markFromInternet).toHaveBeenCalledWith(`${base}\\Archives\\a.zip`, {
+        url: D.url,
+        page: null
+      })
+    })
+
+    it('is not put on a file that turned out to be another', async () => {
+      await rig.m.addCaptured(D)
+      rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x', doneBytes: 300 })
+      await settle()
+      expect(rig.files.markFromInternet).not.toHaveBeenCalled()
+    })
+
+    it('is not put on a download added by hand', async () => {
+      await rig.m.addUrl('https://h/a.zip')
+      rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+      await settle()
+      expect(rig.files.markFromInternet).not.toHaveBeenCalled()
+    })
+
+    it('is written before the file can be deleted with its row', async () => {
+      const order: string[] = []
+      // Writing the mark takes a moment, as work on a disk does.
+      rig.files.markFromInternet.mockImplementation(async () => {
+        await settle()
+        order.push('mark')
+      })
+      rig.files.remove.mockImplementation(async () => void order.push('remove'))
+      await rig.m.addCaptured(D)
+      rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+      await rig.m.remove([rig.m.list()[0].id], true)
+      expect(order).toEqual(['mark', 'remove', 'remove'])
+    })
+
+    it('does not keep the download from finishing when it cannot be written', async () => {
+      rig.files.markFromInternet.mockRejectedValue(new Error('This drive has no such stream'))
+      await rig.m.addCaptured(D)
+      rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+      await settle()
+      expect(rig.m.list()[0]).toMatchObject({ status: 'done' })
+    })
+  })
+
   describe('when its link has expired', () => {
     const EXPIRED = 'Link expired'
 
@@ -552,6 +836,12 @@ describe('handed over by the browser', () => {
       refuse(rig)
       expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: EXPIRED })
       expect(rig.store.listDownloads()[0]).toMatchObject({ status: 'failed', error: EXPIRED })
+    })
+
+    it('says so also when the browser knew no page for it', async () => {
+      await rig.m.addCaptured({ ...D, sourcePage: null })
+      refuse(rig)
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: EXPIRED, sourcePage: null })
     })
 
     it("keeps the engine's reason for a failure that is not a refusal", async () => {
@@ -596,6 +886,15 @@ describe('handed over by the browser', () => {
         expect(rig.files.remove).not.toHaveBeenCalled()
         expect(rig.engine.started).toHaveLength(1)
         expect(rig.engine.calls).not.toContain('resume:job-1')
+      })
+
+      it('keeps what it has also when the browser knew no page for it', async () => {
+        // A link in a mail, or a page that asks for its address not to be passed on.
+        const row = await pausedAt400(rig, () => rig.m.addCaptured({ ...D, sourcePage: null }))
+        await rig.m.resume([row.id])
+        expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: EXPIRED, doneBytes: 400 })
+        expect(rig.files.remove).not.toHaveBeenCalled()
+        expect(rig.engine.started).toHaveLength(1)
       })
 
       it('lets go of the engine job it had paused', async () => {
@@ -661,6 +960,14 @@ describe('handed over by the browser', () => {
           speedBps: 0
         })
         expect(rig.store.listDownloads()[0]).toMatchObject({ status: 'failed', totalBytes: 1000 })
+      })
+
+      it('stops also when the browser knew no page for it', async () => {
+        await rig.m.addCaptured({ ...D, sourcePage: null })
+        progress(rig, 300, 5000)
+        await settle()
+        expect(rig.engine.calls).toContain('cancel:job-1')
+        expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: EXPIRED, doneBytes: 0 })
       })
 
       it('takes nothing more from that job', async () => {
@@ -816,12 +1123,28 @@ describe('handed over by the browser', () => {
           ...NO_COOKIE,
           Cookie: 'sealed<sid=22>'
         })
-        // Asked once to take the download, and once more before its partial file is continued.
-        expect(r.probe.mock.calls.slice(1)).toEqual([
-          [AGAIN.url, withNewCookie, 6000],
-          [AGAIN.url, withNewCookie]
-        ])
+        // Asked once, to take the download. That answer is the file the row waited for, so
+        // the start that follows at once asks nothing more.
+        expect(r.probe.mock.calls.slice(1)).toEqual([[AGAIN.url, withNewCookie, 6000]])
         expect(r.engine.started[1].headers).toEqual(withNewCookie)
+      })
+
+      it('is not taken when the row cannot be started; the row stays, with the reason', async () => {
+        const row = await expired(rig)
+        rig.files.mkdir.mockRejectedValue(new Error('The device is not ready'))
+        expect(await rig.m.addCaptured(AGAIN)).toEqual({
+          ok: false,
+          message: 'The device is not ready'
+        })
+        expect(rig.m.list()).toMatchObject([
+          {
+            id: row.id,
+            url: AGAIN.url,
+            status: 'failed',
+            error: 'The device is not ready',
+            doneBytes: 400
+          }
+        ])
       })
 
       it('carries on with a row whose name was given a number', async () => {

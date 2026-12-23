@@ -204,18 +204,26 @@ describe('redirects', () => {
 
   it('gives up at the eleventh', async () => {
     const s = await serve(chain(11))
-    expect(await probeUrl(s.url('/r0'), {})).toEqual({ ok: false, reason: 'Too many redirects' })
+    expect(await probeUrl(s.url('/r0'), {})).toEqual({
+      ok: false,
+      reason: 'Too many redirects',
+      refused: true
+    })
     expect(s.requests('/r11')).toHaveLength(0)
   })
 
   it.each(['ftp://x/y', 'file:///C:/x'])('does not follow one to %s', async (redirectTo) => {
     const s = await serve({ '/go': { body: Buffer.alloc(0), redirectTo } })
-    expect(await probeUrl(s.url('/go'), {})).toEqual({ ok: false, reason: UNUSABLE })
+    expect(await probeUrl(s.url('/go'), {})).toEqual({ ok: false, reason: UNUSABLE, refused: true })
   })
 
   it('reports a redirect that names no address as the answer it is', async () => {
     const s = await serve({ '/x': { body: Buffer.alloc(0), status: 302 } })
-    expect(await probeUrl(s.url('/x'), {})).toEqual({ ok: false, reason: 'Server answered 302' })
+    expect(await probeUrl(s.url('/x'), {})).toEqual({
+      ok: false,
+      reason: 'Server answered 302',
+      refused: true
+    })
   })
 })
 
@@ -230,13 +238,28 @@ it('reports the content type without its parameters, and no validator when none 
   expect(await probeUrl(s.url('/v'), {})).toMatchObject({ mimeType: 'video/mp4', validator: null })
 })
 
-it.each([
-  [404, 'Server answered 404'],
-  [403, 'Server answered 403']
-])('fails on %i', async (status, reason) => {
-  const s = await serve({ '/x': { body: Buffer.alloc(0), status } })
-  expect(await probeUrl(s.url('/x'), {})).toEqual({ ok: false, reason })
-})
+it.each([401, 403, 404, 410, 429])(
+  'fails on %i, and says that the server keeps the file back',
+  async (status) => {
+    const s = await serve({ '/x': { body: Buffer.alloc(0), status } })
+    expect(await probeUrl(s.url('/x'), {})).toEqual({
+      ok: false,
+      reason: `Server answered ${status}`,
+      refused: true
+    })
+  }
+)
+
+it.each([500, 502, 503])(
+  'fails on %i, and does not take a server in trouble for one that keeps the file back',
+  async (status) => {
+    const s = await serve({ '/x': { body: Buffer.alloc(0), status } })
+    expect(await probeUrl(s.url('/x'), {})).toEqual({
+      ok: false,
+      reason: `Server answered ${status}`
+    })
+  }
+)
 
 it('fails when the server cannot be reached', async () => {
   expect(await probeUrl('http://127.0.0.1:9/x', {}, 5000)).toEqual({
