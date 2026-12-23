@@ -251,6 +251,20 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     expect(existsSync(join(folder, 'k.bin'))).toBe(true)
   })
 
+  it('has leftovers for a paused job, and discard takes them away but not the partial file', async () => {
+    const s = await serve({ '/l.bin': { body: randomBytes(6 * MB), throttleBps: 1_000_000 } })
+    const id = await engine.start(spec(s.url('/l.bin'), 'l.bin'))
+    await events.waitFor('progress', id)
+    await engine.pause(id)
+    const file = { folder, fileName: 'l.bin' }
+    expect(engine.hasLeftovers(file)).toBe(true)
+    await engine.cancel(id)
+    await engine.discard(file)
+    expect(engine.hasLeftovers(file)).toBe(false)
+    expect(existsSync(controlFileFor(join(folder, 'l.bin')))).toBe(false)
+    expect(existsSync(join(folder, 'l.bin'))).toBe(true)
+  })
+
   it('cancel has let go of the partial file by the time it returns', async () => {
     const s = await serve({ '/d.bin': { body: randomBytes(6 * MB), throttleBps: 1_000_000 } })
     const id = await engine.start(spec(s.url('/d.bin'), 'd.bin'))

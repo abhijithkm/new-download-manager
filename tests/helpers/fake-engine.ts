@@ -1,28 +1,33 @@
+import { win32 as path } from 'node:path'
 import type { Engine, EngineEvent, EngineJobSpec } from '../../src/main/engine/engine'
-import type { EngineStatus } from '../../src/shared/types'
+import type { EngineKind, EngineStatus } from '../../src/shared/types'
 
 export type FakeEngine = Engine & {
   /** Sends an event to listeners, as a real engine would. */
   emit(e: EngineEvent): void
   /** Every spec passed to start(), in order. */
   started: EngineJobSpec[]
-  /** 'start:job-1', 'pause:job-1', 'limit:65536', 'limit:off' and so on, in order. */
+  /** 'start:job-1', 'pause:job-1', 'limit:65536', 'limit:off', 'discard:<path>' and so on, in order. */
   calls: string[]
+  /** Full paths of files an unfinished job left something on disk for. */
+  leftovers: Set<string>
 }
 
 /** An in-memory Engine. Jobs are named job-1, job-2, … and never finish by themselves. */
-export function createFakeEngine(): FakeEngine {
+export function createFakeEngine(kind: EngineKind = 'aria2'): FakeEngine {
   const listeners = new Set<(e: EngineEvent) => void>()
   const live = new Set<string>()
   const started: EngineJobSpec[] = []
   const calls: string[] = []
+  const leftovers = new Set<string>()
   let status: EngineStatus = 'ready'
   let next = 1
 
   return {
-    kind: 'aria2',
+    kind,
     started,
     calls,
+    leftovers,
     async init() {
       // Nothing to start: the fake is ready from the first moment.
     },
@@ -47,6 +52,12 @@ export function createFakeEngine(): FakeEngine {
     },
     async setSpeedLimit(bytesPerSecond) {
       calls.push(bytesPerSecond === null ? 'limit:off' : `limit:${bytesPerSecond}`)
+    },
+    hasLeftovers: (file) => leftovers.has(path.join(file.folder, file.fileName)),
+    async discard(file) {
+      const full = path.join(file.folder, file.fileName)
+      calls.push(`discard:${full}`)
+      leftovers.delete(full)
     },
     on(cb) {
       listeners.add(cb)

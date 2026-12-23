@@ -16,6 +16,12 @@ export interface EngineJobSpec {
   videoFormat: string | null
 }
 
+/** The file a job writes. */
+export interface JobFile {
+  folder: string
+  fileName: string
+}
+
 export type EngineEvent =
   | {
       type: 'progress'
@@ -26,8 +32,11 @@ export type EngineEvent =
       speedBps: number
       connections: number
     }
-  /** doneBytes: how many bytes the finished file holds, when the engine can tell. */
-  | { type: 'done'; jobId: string; filePath: string; doneBytes?: number }
+  /**
+   * doneBytes: how many bytes the finished file holds, when the engine can tell.
+   * totalBytes: the finished file's size, when it is not what was counted on the way.
+   */
+  | { type: 'done'; jobId: string; filePath: string; doneBytes?: number; totalBytes?: number }
   /** refused: the server answered, but not with the file. */
   | { type: 'failed'; jobId: string; reason: string; refused?: boolean }
   | { type: 'status'; status: EngineStatus }
@@ -56,6 +65,10 @@ export interface Engine {
    * now on, also across a restart of the engine.
    */
   setSpeedLimit(bytesPerSecond: number | null): Promise<void>
+  /** Whether an unfinished job for this file left something on disk to carry on from. */
+  hasLeftovers(file: JobFile): boolean
+  /** Removes what an unfinished job for this file keeps beside the file itself. Never the file. */
+  discard(file: JobFile): Promise<void>
   on(cb: (e: EngineEvent) => void): () => void
   dispose(): Promise<void>
 }

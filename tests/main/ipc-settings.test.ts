@@ -207,13 +207,13 @@ describe('applySettings', () => {
   let updater: { setAutomatic: ReturnType<typeof vi.fn> }
   let setStartWithWindows: ReturnType<typeof vi.fn>
 
-  function apply(): () => void {
-    engine = createFakeEngine()
+  function apply(engines: FakeEngine[] = [createFakeEngine()]): () => void {
+    engine = engines[0]
     manager = { settingsChanged: vi.fn() }
     scheduler = { check: vi.fn() }
     updater = { setAutomatic: vi.fn() }
     setStartWithWindows = vi.fn()
-    return applySettings({ settings, engine, manager, scheduler, updater, setStartWithWindows })
+    return applySettings({ settings, engines, manager, scheduler, updater, setStartWithWindows })
   }
 
   function forget(): void {
@@ -248,6 +248,15 @@ describe('applySettings', () => {
     settings.update({ speedLimitKbps: 2048 })
     settings.update({ speedLimitOn: false })
     expect(engine.calls).toEqual([`limit:${512 * 1024}`, `limit:${2048 * 1024}`, 'limit:off'])
+  })
+
+  it('gives the limit to every engine, and lifts it from every engine', () => {
+    const file = createFakeEngine()
+    const video = createFakeEngine('ytdlp')
+    settings.update({ speedLimitOn: true, speedLimitKbps: 64 })
+    apply([file, video])
+    settings.update({ speedLimitOn: false })
+    for (const e of [file, video]) expect(e.calls).toEqual(['limit:65536', 'limit:off'])
   })
 
   it('a limit that is changed while off stays off', () => {

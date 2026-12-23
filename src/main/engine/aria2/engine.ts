@@ -1,6 +1,14 @@
+import { existsSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { win32 as path } from 'node:path'
 import type { EngineStatus } from '../../../shared/types'
-import type { Engine, EngineEvent, EngineJobSpec } from '../engine'
+import {
+  controlFileFor,
+  type Engine,
+  type EngineEvent,
+  type EngineJobSpec,
+  type JobFile
+} from '../engine'
 import { isRefusal, reasonFor } from './errors'
 import { createAria2Process } from './process'
 import { connectAria2Rpc, type Aria2Rpc } from './rpc'
@@ -279,6 +287,14 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
       speedLimit = bytesPerSecond === null ? null : Math.max(1, Math.round(bytesPerSecond))
       // While aria2 is not up there is nothing to tell; connect() applies it.
       if (rpc && state === 'ready') await applySpeedLimit(rpc)
+    },
+
+    // aria2 carries on with a partial file only beside its control file.
+    hasLeftovers: (file: JobFile) =>
+      existsSync(controlFileFor(path.join(file.folder, file.fileName))),
+
+    async discard(file: JobFile) {
+      await rm(controlFileFor(path.join(file.folder, file.fileName)), { force: true })
     },
 
     on(cb) {

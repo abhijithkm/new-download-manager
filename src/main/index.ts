@@ -238,7 +238,7 @@ async function startApp(): Promise<void> {
   })
   const manager = createDownloadManager({
     store,
-    engine,
+    engines: [engine],
     probe: probeUrl,
     files: {
       exists: existsSync,
@@ -289,7 +289,7 @@ async function startApp(): Promise<void> {
   registerSettingsIpc({ ipcMain, settings, updater, shutdown, pickFolder, send: sendToWindow })
   const stopApplying = applySettings({
     settings,
-    engine,
+    engines: [engine],
     manager,
     scheduler,
     updater,

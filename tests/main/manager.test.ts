@@ -7,11 +7,10 @@ import {
   type DownloadManager,
   type ManagerDeps
 } from '../../src/main/downloads/manager'
-import { controlFileFor } from '../../src/main/engine/engine'
 import type { ProbeResult, probeUrl } from '../../src/main/net/probe'
 import { defaultSettings } from '../../src/main/settings/settings'
 import { openStore, type Store } from '../../src/main/store/store'
-import type { DownloadRow } from '../../src/shared/types'
+import type { DownloadRow, NewDownload } from '../../src/shared/types'
 import { createFakeEngine, type FakeEngine } from '../helpers/fake-engine'
 import { sample } from '../helpers/sample'
 
@@ -67,7 +66,8 @@ async function setup(over: Partial<ManagerDeps> = {}): Promise<Rig> {
     store = openStore(join(dir, 'downloads.db'), defaultSettings(base))
     stores.push(store)
   }
-  const engine = (over.engine as FakeEngine | undefined) ?? createFakeEngine()
+  const engines = (over.engines as FakeEngine[] | undefined) ?? [createFakeEngine()]
+  const engine = engines[0]
   const probe =
     (over.probe as ProbeMock | undefined) ?? vi.fn<typeof probeUrl>(async (url) => okProbe(url))
   const onDisk = new Set<string>()
@@ -80,7 +80,7 @@ async function setup(over: Partial<ManagerDeps> = {}): Promise<Rig> {
   const waits: number[] = []
   const m = createDownloadManager({
     store,
-    engine,
+    engines,
     probe,
     files,
     now: over.now ?? (() => new Date('2026-12-22T10:00:00.000Z')),
@@ -829,10 +829,11 @@ describe('handed over by the browser', () => {
         order.push('mark')
       })
       rig.files.remove.mockImplementation(async () => void order.push('remove'))
+      rig.engine.discard = async () => void order.push('discard')
       await rig.m.addCaptured(D)
       rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
       await rig.m.remove([rig.m.list()[0].id], true)
-      expect(order).toEqual(['mark', 'remove', 'remove'])
+      expect(order).toEqual(['mark', 'remove', 'discard'])
     })
 
     it('does not keep the download from finishing when it cannot be written', async () => {
@@ -947,7 +948,7 @@ describe('handed over by the browser', () => {
         await rig.m.resume([row.id])
         const full = `${row.folder}\\a.zip`
         expect(rig.files.remove).toHaveBeenCalledWith(full)
-        expect(rig.files.remove).toHaveBeenCalledWith(controlFileFor(full))
+        expect(rig.engine.calls).toContain('discard:' + full)
         expect(rig.engine.started).toHaveLength(2)
         expect(rig.m.list()[0]).toMatchObject({
           status: 'running',
@@ -966,7 +967,7 @@ describe('handed over by the browser', () => {
         await settle()
         expect(rig.engine.calls).toContain('cancel:job-1')
         expect(rig.files.remove).toHaveBeenCalledWith(full)
-        expect(rig.files.remove).toHaveBeenCalledWith(controlFileFor(full))
+        expect(rig.engine.calls).toContain('discard:' + full)
         expect(rig.m.list()[0]).toMatchObject({
           status: 'failed',
           error: EXPIRED,
@@ -1519,7 +1520,7 @@ describe('queue', () => {
       dying.emit({ type: 'status', status: 'restarting' })
       throw new Error('Download engine is not running')
     }
-    const rig = await setup({ engine: dying })
+    const rig = await setup({ engines: [dying] })
     await rig.m.addUrl('https://h/a.zip')
     expect(rig.m.list()[0]).toMatchObject({ status: 'queued', error: null })
   })
@@ -1583,7 +1584,7 @@ describe('progress and results', () => {
     refusing.start = async () => {
       throw new Error('No space left')
     }
-    const rig = await setup({ engine: refusing })
+    const rig = await setup({ engines: [refusing] })
     await rig.m.addUrl('https://h/a.zip')
     expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: 'No space left' })
   })
@@ -1632,7 +1633,7 @@ describe('resume, restart and relaunch', () => {
     expect(engine.calls).toContain('cancel:job-1')
     expect(engine.started).toHaveLength(2)
     expect(files.remove).toHaveBeenCalledWith(full)
-    expect(files.remove).toHaveBeenCalledWith(controlFileFor(full))
+    expect(engine.calls).toContain('discard:' + full)
     expect(m.list()[0]).toMatchObject({
       doneBytes: 0,
       status: 'running',
@@ -1685,7 +1686,7 @@ describe('resume, restart and relaunch', () => {
     await m.restart([row.id])
     expect(engine.calls).toContain('cancel:job-1')
     expect(files.remove).toHaveBeenCalledWith(`${row.folder}\\a.zip`)
-    expect(files.remove).toHaveBeenCalledWith(controlFileFor(`${row.folder}\\a.zip`))
+    expect(engine.calls).toContain('discard:' + `${row.folder}\\a.zip`)
     expect(m.list()[0]).toMatchObject({ doneBytes: 0, status: 'running' })
     expect(engine.started).toHaveLength(2)
   })
@@ -1701,7 +1702,7 @@ describe('removing', () => {
     expect(engine.calls).toContain('cancel:job-1')
     await m.remove([b.id], true)
     expect(files.remove).toHaveBeenCalledWith(`${b.folder}\\b.zip`)
-    expect(files.remove).toHaveBeenCalledWith(controlFileFor(`${b.folder}\\b.zip`))
+    expect(engine.calls).toContain('discard:' + `${b.folder}\\b.zip`)
     expect(m.list()).toHaveLength(0)
     expect(store.listDownloads()).toHaveLength(0)
   })
@@ -1786,7 +1787,7 @@ describe('found in review', () => {
     late.emit({ type: 'status', status: 'down' })
     const again = createDownloadManager({
       store: first.store,
-      engine: late,
+      engines: [late],
       probe: first.probe,
       files: first.files,
       now: () => new Date('2026-12-22T10:00:00.000Z')
@@ -1820,7 +1821,13 @@ describe('found in review', () => {
     progress('job-1', 400)
     await m.pause([row.id])
     await m.resume([row.id])
-    expect(engine.calls).toEqual(['start:job-1', 'pause:job-1', 'cancel:job-1', 'start:job-2'])
+    expect(engine.calls).toEqual([
+      'start:job-1',
+      'pause:job-1',
+      'cancel:job-1',
+      `discard:${row.folder}\\a.zip`,
+      'start:job-2'
+    ])
     expect(files.remove).toHaveBeenCalledWith(`${row.folder}\\a.zip`)
     expect(m.list()[0]).toMatchObject({
       status: 'running',
@@ -1882,5 +1889,161 @@ describe('found in review', () => {
     expect(m.list()[0]).toMatchObject({ status: 'running', doneBytes: 0, finishedAt: null })
     expect(engine.started).toHaveLength(2)
     expect(engine.calls.filter((c) => c.startsWith('resume:'))).toEqual([])
+  })
+})
+
+describe('one engine per kind', () => {
+  const VIDEO: Partial<NewDownload> = {
+    url: 'https://h/watch?v=1',
+    engine: 'ytdlp',
+    videoFormat: '137+140',
+    fileName: 'v.mp4',
+    category: 'video'
+  }
+  const videoFile = 'C:\\dl\\v.mp4'
+  let file: FakeEngine
+  let video: FakeEngine
+
+  beforeEach(() => {
+    file = createFakeEngine()
+    video = createFakeEngine('ytdlp')
+  })
+
+  /** A manager made after these rows were put into its store. */
+  async function withRows(
+    records: NewDownload[],
+    engines: FakeEngine[] = [file, video]
+  ): Promise<Rig> {
+    const first = await setup()
+    for (const record of records) first.store.insertDownload(record)
+    return setup({ store: first.store, engines })
+  }
+
+  function progressOf(e: FakeEngine, doneBytes: number): void {
+    e.emit({
+      type: 'progress',
+      jobId: 'job-1',
+      doneBytes,
+      totalBytes: 1000,
+      speedBps: 1,
+      connections: 1
+    })
+  }
+
+  it('starts a video row on the video engine, and a plain row on the file engine', async () => {
+    const rig = await withRows([sample(VIDEO)])
+    expect(video.started).toEqual([
+      {
+        url: 'https://h/watch?v=1',
+        folder: 'C:\\dl',
+        fileName: 'v.mp4',
+        connections: 8,
+        headers: {},
+        continuePartial: false,
+        videoFormat: '137+140'
+      }
+    ])
+    expect(file.started).toEqual([])
+    expect(rig.m.list()[0]).toMatchObject({ status: 'running', engineJobId: 'job-1' })
+    await rig.m.addUrl('https://h/a.zip')
+    expect(file.started).toHaveLength(1)
+    expect(file.started[0].videoFormat).toBeNull()
+    expect(video.started).toHaveLength(1)
+  })
+
+  it('passes over a row whose engine is not ready, and starts the rows behind it', async () => {
+    video.emit({ type: 'status', status: 'restarting' })
+    const rig = await withRows([sample(VIDEO), sample()])
+    expect(rig.m.list().map((r) => r.status)).toEqual(['queued', 'running'])
+    expect(video.started).toEqual([])
+    expect(file.started.map((s) => s.fileName)).toEqual(['a.zip'])
+    video.emit({ type: 'status', status: 'ready' })
+    await settle()
+    expect(rig.m.list().map((r) => r.status)).toEqual(['running', 'running'])
+    expect(video.started.map((s) => s.fileName)).toEqual(['v.mp4'])
+  })
+
+  it('an engine that goes down sends back only its own rows', async () => {
+    const rig = await withRows([sample(VIDEO), sample()])
+    file.emit({ type: 'status', status: 'down' })
+    expect(rig.m.list()[0]).toMatchObject({ status: 'running', engineJobId: 'job-1' })
+    expect(rig.m.list()[1]).toMatchObject({ status: 'queued', engineJobId: null })
+  })
+
+  it('an engine that restarted leaves the jobs of the other engine alone', async () => {
+    const rig = await withRows([sample(VIDEO), sample()])
+    file.emit({ type: 'restarted' })
+    await settle()
+    expect(rig.m.list()[0]).toMatchObject({ status: 'running', engineJobId: 'job-1' })
+    expect(video.calls).toEqual(['start:job-1'])
+  })
+
+  it('an event reaches only the rows of the engine it came from', async () => {
+    const rig = await withRows([sample(VIDEO), sample()])
+    expect(rig.m.list().map((r) => r.engineJobId)).toEqual(['job-1', 'job-1'])
+    progressOf(video, 500)
+    expect(rig.m.list().map((r) => r.doneBytes)).toEqual([500, 0])
+    file.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+    expect(rig.m.list().map((r) => r.status)).toEqual(['running', 'done'])
+  })
+
+  it('takes the size of the finished file when the engine names it', async () => {
+    const rig = await withRows([sample(VIDEO), sample()])
+    video.emit({ type: 'done', jobId: 'job-1', filePath: videoFile, totalBytes: 4321 })
+    file.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+    expect(rig.m.list()[0]).toMatchObject({ status: 'done', totalBytes: 4321, doneBytes: 4321 })
+    expect(rig.m.list()[1]).toMatchObject({ status: 'done', totalBytes: 1000, doneBytes: 1000 })
+    expect(rig.store.getDownload(rig.m.list()[0].id)).toMatchObject({
+      totalBytes: 4321,
+      doneBytes: 4321
+    })
+  })
+
+  it('removing a video row with its files asks the video engine to discard what it kept', async () => {
+    const rig = await withRows([sample(VIDEO), sample()])
+    await rig.m.remove([rig.m.list()[0].id], true)
+    expect(video.calls).toContain(`discard:${videoFile}`)
+    expect(rig.files.remove).toHaveBeenCalledWith(videoFile)
+    expect(file.calls.filter((c) => c.startsWith('discard:'))).toEqual([])
+  })
+
+  it('removing an unfinished row without its files still discards what its engine kept', async () => {
+    const rig = await withRows([sample(VIDEO)])
+    await rig.m.remove([rig.m.list()[0].id], false)
+    expect(video.calls).toEqual(['start:job-1', 'cancel:job-1', `discard:${videoFile}`])
+    expect(rig.files.remove).not.toHaveBeenCalled()
+  })
+
+  it('restarting a video row discards what its engine kept, then starts from zero', async () => {
+    const rig = await withRows([sample(VIDEO)])
+    await rig.m.restart([rig.m.list()[0].id])
+    expect(video.calls).toEqual([
+      'start:job-1',
+      'cancel:job-1',
+      `discard:${videoFile}`,
+      'start:job-2'
+    ])
+    expect(video.started[1]).toMatchObject({ fileName: 'v.mp4', continuePartial: false })
+  })
+
+  it('carries on where its engine has leftovers, though nothing was counted', async () => {
+    video.leftovers.add(videoFile)
+    await withRows([sample({ ...VIDEO, doneBytes: 0 })])
+    expect(video.started[0]).toMatchObject({ fileName: 'v.mp4', continuePartial: true })
+  })
+
+  it('counts a name as taken while an engine has leftovers under it', async () => {
+    engine.leftovers.add(`${base}\\Archives\\a.zip`)
+    await m.addUrl('https://h/a.zip')
+    expect(m.list()[0].fileName).toBe('a (1).zip')
+    expect(engine.started[0].fileName).toBe('a (1).zip')
+  })
+
+  it('a row whose engine is not there waits in the queue, and can be removed', async () => {
+    const rig = await withRows([sample(VIDEO), sample()], [file])
+    expect(rig.m.list().map((r) => r.status)).toEqual(['queued', 'running'])
+    await rig.m.remove([rig.m.list()[0].id], false)
+    expect(rig.m.list().map((r) => r.fileName)).toEqual(['a.zip'])
+    expect(rig.store.listDownloads()).toHaveLength(1)
   })
 })

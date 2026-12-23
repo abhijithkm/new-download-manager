@@ -1,7 +1,13 @@
 import { win32 as path } from 'node:path'
 import { CAPTURE_PROBE_MS } from '../../shared/capture'
-import type { AddResult, DownloadRecord, DownloadRow, EngineStatus } from '../../shared/types'
-import { controlFileFor, type Engine, type EngineEvent } from '../engine/engine'
+import type {
+  AddResult,
+  DownloadRecord,
+  DownloadRow,
+  EngineKind,
+  EngineStatus
+} from '../../shared/types'
+import type { Engine, EngineEvent, JobFile } from '../engine/engine'
 import { categoryFor, folderFor } from '../files/categories'
 import { cleanFileName, uniquePath } from '../files/names'
 import type { ProbeResult, probeUrl } from '../net/probe'
@@ -27,7 +33,8 @@ export type CapturedResult = AddResult & { continued?: true }
 
 export interface ManagerDeps {
   store: Store
-  engine: Engine
+  /** One engine per kind. A row runs on the engine of its own kind only. */
+  engines: Engine[]
   probe: typeof probeUrl
   files: {
     exists(p: string): boolean
@@ -123,6 +130,10 @@ function fullPath(row: DownloadRow): string {
   return path.join(row.folder, row.fileName)
 }
 
+function jobFile(row: DownloadRow): JobFile {
+  return { folder: row.folder, fileName: row.fileName }
+}
+
 function nameFromAddress(url: URL): string {
   const segment = url.pathname.split('/').pop() ?? ''
   try {
@@ -207,7 +218,8 @@ function isAnotherFile(answer: Answer, told: Told): boolean {
  * row, in the order it was asked for.
  */
 export function createDownloadManager(deps: ManagerDeps): DownloadManager {
-  const { store, engine, probe, files, now, secrets } = deps
+  const { store, probe, files, now, secrets } = deps
+  const engines = new Map<EngineKind, Engine>(deps.engines.map((e) => [e.kind, e]))
   const scheduleOpen = deps.scheduleOpen ?? ((): boolean => false)
   const wait =
     deps.wait ?? ((ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)))
@@ -228,7 +240,9 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
    */
   const justAsked = new Set<number>()
   const listeners = new Set<(rows: DownloadRow[]) => void>()
-  let engineStatus: EngineStatus = engine.status()
+  /** Each engine's own status. A kind without an engine has none. */
+  const engineStatus = new Map<EngineKind, EngineStatus>()
+  for (const [kind, engine] of engines) engineStatus.set(kind, engine.status())
   /** Nothing is started before start() has put the stored rows in order. */
   let started = false
   let changed = false
@@ -296,14 +310,30 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
 
   // ---- starting ---------------------------------------------------------------
 
+  function isReady(kind: EngineKind): boolean {
+    return engineStatus.get(kind) === 'ready'
+  }
+
+  /** Stops the row's job, if its engine still knows it. */
+  async function cancelJob(row: DownloadRow, jobId = row.engineJobId): Promise<void> {
+    const engine = engines.get(row.engine)
+    if (jobId && engine?.has(jobId)) await engine.cancel(jobId)
+  }
+
+  /** Removes what the row's engine keeps to carry on with its file. Never the file. */
+  async function discardLeftovers(row: DownloadRow, file = jobFile(row)): Promise<void> {
+    await engines.get(row.engine)?.discard(file)
+  }
+
+  /** A row whose engine is not ready waits, and the rows behind it may start. */
   function pump(): void {
-    if (!started || engineStatus !== 'ready') return
+    if (!started) return
     const max = store.getSetting('maxSimultaneous')
     const ordered = visible()
     let running = ordered.filter((row) => row.status === 'running').length
     for (const row of ordered) {
       if (running >= max) break
-      if (row.status !== 'queued') continue
+      if (row.status !== 'queued' || !isReady(row.engine)) continue
       save(row, { status: 'running' })
       running++
       const id = row.id
@@ -314,10 +344,9 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   }
 
   async function discardPartial(row: DownloadRow): Promise<void> {
-    if (row.engineJobId && engine.has(row.engineJobId)) await engine.cancel(row.engineJobId)
-    const full = fullPath(row)
-    await files.remove(full)
-    await files.remove(controlFileFor(full))
+    await cancelJob(row)
+    await files.remove(fullPath(row))
+    await discardLeftovers(row)
     saveQuietly(row, { engineJobId: null })
   }
 
@@ -346,7 +375,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   function expire(row: DownloadRow): void {
     const jobId = row.engineJobId
     const wroteItAll = fromZero.delete(row.id)
-    const full = fullPath(row)
+    const file = jobFile(row)
     // Without its job id, nothing more that job reports reaches the row.
     save(
       row,
@@ -359,11 +388,11 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       STOPPED
     )
     enqueue(row.id, async () => {
-      if (jobId && engine.has(jobId)) await engine.cancel(jobId)
+      await cancelJob(row, jobId)
       if (!wroteItAll) return
-      // The control file first: a file left without one is never taken for a part of this download.
-      await files.remove(controlFileFor(full))
-      await files.remove(full)
+      // What the engine keeps first: a file left without it is never taken for a part of this download.
+      await discardLeftovers(row, file)
+      await files.remove(path.join(file.folder, file.fileName))
     })
   }
 
@@ -424,7 +453,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     const jobId = row.engineJobId
     save(row, { status: 'failed', error: reason, engineJobId: null }, STOPPED)
     pump()
-    if (jobId && engine.has(jobId)) await engine.cancel(jobId)
+    await cancelJob(row, jobId)
   }
 
   /**
@@ -452,6 +481,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     const row = rows.get(id)
     if (!row || removing.has(id) || row.status !== 'running') return
     try {
+      const engine = engines.get(row.engine)
+      if (!engine) throw new Error('No engine for this download')
       if (row.captured && !justAsked.delete(id)) {
         await askAgain(row)
         if (removing.has(id) || row.status !== 'running') return
@@ -468,7 +499,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       if (row.engineJobId && engine.has(row.engineJobId)) {
         await engine.resume(row.engineJobId)
       } else {
-        const continuePartial = row.doneBytes > 0 || files.exists(controlFileFor(fullPath(row)))
+        const continuePartial = row.doneBytes > 0 || engine.hasLeftovers(jobFile(row))
         if (!continuePartial && files.exists(fullPath(row))) {
           // A file that is not this download's own is under its name now. It stays as it is.
           save(row, { fileName: path.basename(uniquePath(row.folder, row.fileName, isTaken)) })
@@ -489,7 +520,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       }
     } catch (err) {
       if (row.status === 'running') {
-        if (engineStatus === 'ready') {
+        if (isReady(row.engine)) {
           save(row, { status: 'failed', error: messageOf(err), engineJobId: null }, STOPPED)
           pump()
         } else {
@@ -518,17 +549,20 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     enqueue(row.id, () => mark(file, from))
   }
 
-  function rowForJob(jobId: string): DownloadRow | undefined {
+  /** Two engines may give their jobs the same id: a job is known by its id and its engine. */
+  function rowForJob(kind: EngineKind, jobId: string): DownloadRow | undefined {
     for (const row of rows.values()) {
-      if (row.engineJobId === jobId && !removing.has(row.id)) return row
+      if (row.engine === kind && row.engineJobId === jobId && !removing.has(row.id)) return row
     }
     return undefined
   }
 
-  function onEngineEvent(e: EngineEvent): void {
+  /** An event of one engine. It reaches only that engine's rows. */
+  function onEngineEvent(engine: Engine, e: EngineEvent): void {
+    const kind = engine.kind
     switch (e.type) {
       case 'progress': {
-        const row = rowForJob(e.jobId)
+        const row = rowForJob(kind, e.jobId)
         if (!row || row.status !== 'running') return
         if (bringsAnotherFile(row, e.totalBytes)) {
           expire(row)
@@ -549,7 +583,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         return
       }
       case 'done': {
-        const row = rowForJob(e.jobId)
+        const row = rowForJob(kind, e.jobId)
         if (!row) return
         // A small file is whole before the engine has told its size: the count at the end tells.
         if (bringsAnotherFile(row, e.doneBytes)) {
@@ -557,12 +591,14 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           break
         }
         fromZero.delete(row.id)
+        // The engine names the finished file's size when it is not what was counted on the way.
+        const totalBytes = e.totalBytes ?? row.totalBytes
         save(
           row,
           {
             status: 'done',
-            doneBytes: row.totalBytes ?? row.doneBytes,
-            totalBytes: row.totalBytes,
+            doneBytes: totalBytes ?? row.doneBytes,
+            totalBytes,
             finishedAt: now().toISOString(),
             error: null,
             engineJobId: null,
@@ -574,7 +610,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         break
       }
       case 'failed': {
-        const row = rowForJob(e.jobId)
+        const row = rowForJob(kind, e.jobId)
         if (!row) return
         fromZero.delete(row.id)
         // A download from a browser is one certain file: an address that keeps it back has expired.
@@ -585,17 +621,17 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       case 'restarted': {
         // The engine has forgotten its jobs. Rows being started right now have no job yet.
         for (const row of rows.values()) {
-          if (!row.engineJobId || engine.has(row.engineJobId)) continue
+          if (row.engine !== kind || !row.engineJobId || engine.has(row.engineJobId)) continue
           if (row.status === 'running') save(row, { status: 'queued', engineJobId: null }, STOPPED)
           else saveQuietly(row, { engineJobId: null })
         }
         break
       }
       case 'status': {
-        engineStatus = e.status
+        engineStatus.set(kind, e.status)
         if (e.status !== 'ready') {
           for (const row of rows.values()) {
-            if (row.status !== 'running') continue
+            if (row.engine !== kind || row.status !== 'running') continue
             if (e.status === 'down') save(row, { status: 'queued', engineJobId: null }, STOPPED)
             else if (row.speedBps !== 0 || row.connections !== 0) {
               Object.assign(row, STOPPED)
@@ -610,7 +646,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     announce()
   }
 
-  engine.on(onEngineEvent)
+  for (const engine of engines.values()) engine.on((e) => onEngineEvent(engine, e))
 
   // ---- what the window asks for -------------------------------------------------
 
@@ -634,17 +670,23 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     } else if (row.status === 'running') {
       save(row, { status: 'paused', doneBytes: row.doneBytes }, STOPPED)
       enqueue(row.id, async () => {
-        if (!row.engineJobId || !engine.has(row.engineJobId)) return
+        const engine = engines.get(row.engine)
+        if (!row.engineJobId || !engine?.has(row.engineJobId)) return
         await engine.pause(row.engineJobId)
       })
     }
   }
 
+  /** A name is taken by a file, by a row, or by what an engine keeps to carry on with a file. */
   function isTaken(candidate: string): boolean {
     if (files.exists(candidate)) return true
     const wanted = candidate.toLowerCase()
     for (const row of rows.values()) {
       if (fullPath(row).toLowerCase() === wanted) return true
+    }
+    const file = { folder: path.dirname(candidate), fileName: path.basename(candidate) }
+    for (const engine of engines.values()) {
+      if (engine.hasLeftovers(file)) return true
     }
     return false
   }
@@ -752,12 +794,10 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       changed = true
       enqueue(id, async () => {
         try {
-          if (row.engineJobId && engine.has(row.engineJobId)) await engine.cancel(row.engineJobId)
-          if (deleteFiles) {
-            const full = fullPath(row)
-            await files.remove(full)
-            await files.remove(controlFileFor(full))
-          }
+          await cancelJob(row)
+          if (deleteFiles) await files.remove(fullPath(row))
+          // What the engine keeps to carry on goes with an unfinished row, also when its file stays.
+          if (deleteFiles || row.status !== 'done') await discardLeftovers(row)
         } catch {
           failures.push(row.fileName)
         } finally {
@@ -777,7 +817,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
 
   return {
     async start() {
-      engineStatus = engine.status()
+      for (const [kind, engine] of engines) engineStatus.set(kind, engine.status())
       // Nothing is running in a freshly started engine, whatever the store says.
       const open = scheduleOpen()
       for (const row of rows.values()) {

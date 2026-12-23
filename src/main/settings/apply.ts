@@ -6,7 +6,8 @@ import type { SettingsService } from './settings'
 
 export interface ApplyDeps {
   settings: SettingsService
-  engine: Pick<Engine, 'setSpeedLimit'>
+  /** Every engine. Each gets the whole limit. */
+  engines: Pick<Engine, 'setSpeedLimit'>[]
   manager: Pick<DownloadManager, 'settingsChanged'>
   scheduler: { check(): void }
   updater: Pick<Updater, 'setAutomatic'>
@@ -24,12 +25,12 @@ const SCHEDULE: Key[] = ['scheduleOn', 'scheduleDays', 'scheduleStart', 'schedul
  * what the window does) need nothing here. Returns a function that stops it.
  */
 export function applySettings(deps: ApplyDeps): () => void {
-  const { settings, engine, manager, scheduler, updater } = deps
+  const { settings, engines, manager, scheduler, updater } = deps
 
   function speedLimit(now: Settings): void {
     const limit = now.speedLimitOn ? now.speedLimitKbps * 1024 : null
     // An engine that is down takes the limit when it starts again.
-    void engine.setSpeedLimit(limit).catch(() => {})
+    for (const engine of engines) void engine.setSpeedLimit(limit).catch(() => {})
   }
 
   const start = settings.get()
