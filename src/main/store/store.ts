@@ -92,16 +92,42 @@ function toRecord(row: Record<string, unknown>): DownloadRecord {
   return record as unknown as DownloadRecord
 }
 
+/**
+ * Makes the tables, and brings a database of an older version up to date.
+ * What is missing is read from the table itself, not from the version number:
+ * version 0.1.0 writes 1 over that number every time it opens the file, also
+ * after a newer version has added its column. All of it happens in one step,
+ * so a start that dies half-way leaves the file as it was.
+ */
+function upgrade(db: DatabaseSync): void {
+  db.exec('begin immediate')
+  try {
+    db.exec(SCHEMA)
+    const columns = db.prepare('pragma table_info(downloads)').all() as { name: string }[]
+    if (!columns.some((column) => column.name === 'later')) {
+      db.exec('alter table downloads add column later integer not null default 0')
+    }
+    const found = db.prepare('PRAGMA user_version').get() as { user_version: number }
+    if (Number(found.user_version) < SCHEMA_VERSION) {
+      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+    }
+    db.exec('commit')
+  } catch (err) {
+    db.exec('rollback')
+    throw err
+  }
+}
+
 export function openStore(dbPath: string, defaults: Settings): Store {
   const db = new DatabaseSync(dbPath)
   let open = true
   db.exec('PRAGMA journal_mode = WAL')
-  const found = db.prepare('PRAGMA user_version').get() as { user_version: number }
-  const version = Number(found.user_version)
-  db.exec(SCHEMA)
-  // A database from version 0.1.0 has its tables already, without the newer column.
-  if (version === 1) db.exec('alter table downloads add column later integer not null default 0')
-  if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+  try {
+    upgrade(db)
+  } catch (err) {
+    db.close()
+    throw err
+  }
 
   const insertColumns = INSERT_FIELDS.map((f) => COLUMNS[f]).join(', ')
   const insertMarks = INSERT_FIELDS.map(() => '?').join(', ')

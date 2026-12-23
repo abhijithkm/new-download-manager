@@ -97,6 +97,25 @@ it('keeps the "download later" mark', () => {
   expect(store.listDownloads().map((r) => r.later)).toEqual([true, true])
 })
 
+it('opens again after version 0.1.0 has put its own version number back', () => {
+  // Version 0.1.0 writes 1 over the version number every time it opens the file, also when
+  // a newer version has added its column already. A start that died between adding the
+  // column and writing the number leaves the same file behind.
+  store.insertDownload(sample({ fileName: 'kept.zip', later: true }))
+  store.close()
+  const old = new DatabaseSync(file)
+  old.exec('PRAGMA user_version = 1')
+  old.close()
+
+  store = openStore(file, defaults)
+  expect(store.listDownloads()).toMatchObject([{ fileName: 'kept.zip', later: true }])
+  store.close()
+  const now = new DatabaseSync(file)
+  expect(now.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 })
+  now.close()
+  store = openStore(file, defaults)
+})
+
 it('opens a database made by version 0.1.0 and keeps its rows', () => {
   store.close()
   const old = join(dir, 'old.db')
