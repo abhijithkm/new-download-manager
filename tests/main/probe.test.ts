@@ -179,6 +179,34 @@ describe('redirects', () => {
     expect(a.requests('/file.bin')[0].headers.cookie).toBe('sid=1')
   })
 
+  it('says so when the way to the file led through another site and back', async () => {
+    const a = await serve({ '/file.bin': { body: Buffer.alloc(9) } })
+    const b = await serve({ '/back': { body: Buffer.alloc(0), redirectTo: a.url('/file.bin') } })
+    a.setRoute('/go', { body: Buffer.alloc(0), redirectTo: b.url('/back') })
+    expect(await probeUrl(a.url('/go'), {})).toMatchObject({
+      ok: true,
+      finalUrl: a.url('/file.bin'),
+      viaOtherSite: true
+    })
+  })
+
+  it('says so when the file is at another site', async () => {
+    const b = await serve({ '/file.bin': { body: Buffer.alloc(9) } })
+    const a = await serve({ '/go': { body: Buffer.alloc(0), redirectTo: b.url('/file.bin') } })
+    expect(await probeUrl(a.url('/go'), {})).toMatchObject({ ok: true, viaOtherSite: true })
+  })
+
+  it('does not say so for a way that stayed inside the site, or for no redirect at all', async () => {
+    const s = await serve({
+      '/go': { body: Buffer.alloc(0), redirectTo: '/file.bin' },
+      '/file.bin': { body: Buffer.alloc(9) }
+    })
+    const redirected = await probeUrl(s.url('/go'), {})
+    expect(redirected).toMatchObject({ ok: true, finalUrl: s.url('/file.bin') })
+    expect(redirected).not.toHaveProperty('viaOtherSite')
+    expect(await probeUrl(s.url('/file.bin'), {})).not.toHaveProperty('viaOtherSite')
+  })
+
   it.each([301, 303, 307, 308])('follows a %i', async (redirectStatus) => {
     const s = await serve({
       '/go': { body: Buffer.alloc(0), redirectTo: '/a.zip', redirectStatus },

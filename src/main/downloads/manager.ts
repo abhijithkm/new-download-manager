@@ -389,7 +389,10 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
    */
   function whyNot(row: DownloadRow, again: ProbeResult): string | null {
     if (!again.ok) return again.refused ? LINK_EXPIRED : again.reason
-    const elsewhere = webAddress(again.finalUrl)?.origin !== webAddress(row.url)?.origin
+    // The engine sends the cookie wherever a redirect takes it, also to a site on the way.
+    const elsewhere =
+      again.viaOtherSite === true ||
+      webAddress(again.finalUrl)?.origin !== webAddress(row.url)?.origin
     if (row.headers.Cookie !== undefined && elsewhere) return LINK_EXPIRED
     const sizeDiffers =
       again.totalBytes !== null && row.totalBytes !== null && again.totalBytes !== row.totalBytes

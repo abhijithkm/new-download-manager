@@ -10,6 +10,12 @@ export type ProbeResult =
       resumable: boolean
       mimeType: string | null
       validator: string | null
+      /**
+       * A redirect on the way led to another site than the address's own, whether the
+       * file is there or the way came back. Whoever follows that way with a cookie in
+       * hand passes it to that site.
+       */
+      viaOtherSite?: true
     }
   /**
    * refused: the server answered, but not with the file. A server that could not be
@@ -110,10 +116,11 @@ async function request(
   headers: Record<string, string>,
   withRange: boolean,
   signal: AbortSignal
-): Promise<{ res: Response; finalUrl: string }> {
+): Promise<{ res: Response; finalUrl: string; viaOtherSite: boolean }> {
   const first = new URL(url)
   first.hash = ''
   let target = first
+  let viaOtherSite = false
   for (let followed = 0; ; followed++) {
     const res = await fetch(target, {
       method: 'GET',
@@ -122,10 +129,11 @@ async function request(
       signal
     })
     const location = REDIRECT_STATUS.has(res.status) ? res.headers.get('location') : null
-    if (location === null) return { res, finalUrl: target.href }
+    if (location === null) return { res, finalUrl: target.href, viaOtherSite }
     await res.body?.cancel()
     if (followed === MAX_REDIRECTS) throw new Refused(TOO_MANY_REDIRECTS)
     target = redirectTarget(location, target)
+    if (target.origin !== first.origin) viaOtherSite = true
   }
 }
 
@@ -159,11 +167,11 @@ export async function probeUrl(
   }, timeoutMs)
 
   try {
-    let { res, finalUrl } = await request(url, headers, true, controller.signal)
+    let { res, finalUrl, viaOtherSite } = await request(url, headers, true, controller.signal)
     if (res.status === 416) {
       // An empty file has no first byte to ask for.
       await res.body?.cancel()
-      ;({ res, finalUrl } = await request(url, headers, false, controller.signal))
+      ;({ res, finalUrl, viaOtherSite } = await request(url, headers, false, controller.signal))
     }
     if (res.status !== 200 && res.status !== 206) {
       const reason = `Server answered ${res.status}`
@@ -183,7 +191,8 @@ export async function probeUrl(
       totalBytes,
       resumable,
       mimeType,
-      validator: res.headers.get('etag') ?? res.headers.get('last-modified') ?? null
+      validator: res.headers.get('etag') ?? res.headers.get('last-modified') ?? null,
+      ...(viaOtherSite ? { viaOtherSite: true as const } : {})
     }
   } catch (err) {
     if (err instanceof Refused) return { ok: false, reason: err.message, refused: true }

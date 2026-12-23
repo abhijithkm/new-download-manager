@@ -655,12 +655,28 @@ describe('handed over by the browser', () => {
       expect(rig.engine.started).toHaveLength(0)
     })
 
+    it('stops with "Link expired" when its address passes through another site and comes back: the engine would hand the cookie over on the way', async () => {
+      const row = await waiting(rig)
+      rig.probe.mockResolvedValue({ ...okProbe(row.url), viaOtherSite: true })
+      await rig.m.resume([row.id])
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: LINK_EXPIRED })
+      expect(rig.engine.started).toHaveLength(0)
+    })
+
     it('follows its address to another site when it carries no cookie', async () => {
       const row = await waiting(rig, { cookie: '' })
       rig.probe.mockResolvedValue(okProbe('https://mirror.test/files/a.zip'))
       await rig.m.resume([row.id])
       expect(rig.m.list()[0]).toMatchObject({ status: 'running' })
       expect(rig.engine.started[0]).toMatchObject({ url: row.url })
+    })
+
+    it('follows its address through another site and back when it carries no cookie', async () => {
+      const row = await waiting(rig, { cookie: '' })
+      rig.probe.mockResolvedValue({ ...okProbe(row.url), viaOtherSite: true })
+      await rig.m.resume([row.id])
+      expect(rig.m.list()[0]).toMatchObject({ status: 'running' })
+      expect(rig.engine.started).toHaveLength(1)
     })
 
     it('stops with "Link expired" when the server keeps the file back', async () => {
