@@ -20,6 +20,8 @@ extraResources:
     to: THIRD-PARTY-NOTICES.md
 win:
   executableName: download-manager
+  # Drawn from build/icon.svg by "npm run icon". The build makes the .ico from it.
+  icon: build/icon.png
   target:
     - target: nsis
       arch: x64

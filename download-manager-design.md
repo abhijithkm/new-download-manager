@@ -227,6 +227,24 @@ exact ones from the file):
 - Small square pastel tiles holding an icon, one colour per meaning.
 - Dark navy text, grey supporting text, bold titles. Segoe UI.
 
+Window frame and icon. Asked for by the owner after the first version: a
+window frame that fits the look, and an app icon. How each is done is a
+call.
+
+- The window does not show the Windows title bar, which is dark on a
+  computer set to dark colours and sat badly on the light page. The page
+  reaches the top edge of the window. A strip 36 px high along the top, in
+  the page's colour, drags the window, and Windows draws only its three
+  buttons (minimise, maximise, close) over the right end of the strip, in
+  the page's colours. Snapping, the snap layouts on the maximise button and
+  double-click to maximise work as in any window. The strip stays light
+  above the dimmed backdrop of a dialog, as a title bar would. (Call.)
+- The app icon is an original mark: two chevrons running down to a line,
+  white on a blue rounded tile. One drawing, `build/icon.svg`, is the source
+  of the icon of the installer and the exe, of the window and its taskbar
+  button, of the tray and of the notifications. The header tile in the
+  window shows the same mark. (Call.)
+
 Layout:
 
 ```

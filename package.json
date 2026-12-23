@@ -14,6 +14,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "start": "electron-vite preview",
+    "icon": "electron scripts/make-icon.mjs",
     "dev": "electron-vite dev",
     "build": "npm run typecheck && electron-vite build",
     "postinstall": "install-electron && electron-builder install-app-deps",

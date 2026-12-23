@@ -249,6 +249,8 @@ function App(): React.JSX.Element {
 
   return (
     <div className="app">
+      {/* Stands in for the title bar: drags the window. Windows draws its buttons over the right end. */}
+      <div className="titlebar" aria-hidden="true" />
       <Header
         active={summary.active}
         tags={tags}

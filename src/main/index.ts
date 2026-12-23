@@ -27,6 +27,7 @@ import { createScheduler } from './schedule/schedule'
 import { createShutdownWatch } from './schedule/shutdown'
 import { applySettings } from './settings/apply'
 import { createSettings, defaultSettings } from './settings/settings'
+import { TITLE_BAR } from './shell/chrome'
 import {
   addressFrom,
   onScreenOrTaskbar,
@@ -69,8 +70,18 @@ function createWindow(show: boolean): BrowserWindow {
     minWidth: 900,
     minHeight: 600,
     title: 'Download manager',
+    icon,
     show: false,
     autoHideMenuBar: true,
+    // No Windows title bar: the page reaches the top edge, and Windows draws only
+    // its three buttons over it, in the page's colours.
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: TITLE_BAR.color,
+      symbolColor: TITLE_BAR.symbolColor,
+      height: TITLE_BAR.height
+    },
+    backgroundColor: TITLE_BAR.color,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

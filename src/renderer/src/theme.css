@@ -4,6 +4,9 @@
  */
 :root {
   --page-bg: #eef2fb;
+  /* The strip at the top that stands in for the title bar. The main process holds the same
+     numbers in src/main/shell/chrome.ts. */
+  --titlebar-height: 36px;
   --card-bg: #ffffff;
   --card-border: #e3e8f2;
   --card-radius: 14px;
@@ -120,7 +123,22 @@ select {
   grid-template-rows: auto auto minmax(0, 1fr);
   gap: 18px;
   height: 100%;
-  padding: 20px 22px 22px;
+  padding: calc(var(--titlebar-height) + 4px) 22px 22px;
+}
+
+/*
+ * The window has no Windows title bar. This strip along the top edge stands in
+ * for it: it drags the window, and Windows draws the minimise, maximise and
+ * close buttons over its right end. It stays above a dialog's dimmed backdrop,
+ * as a title bar would.
+ */
+.titlebar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 30;
+  height: var(--titlebar-height);
+  background: var(--page-bg);
+  -webkit-app-region: drag;
 }
 
 .card {
@@ -303,7 +321,8 @@ select {
   width: 42px;
   height: 42px;
   border-radius: 12px;
-  background: var(--primary);
+  /* The tile of the app icon (build/icon.svg). */
+  background: linear-gradient(135deg, #5a97fb, #1f53cc);
   color: var(--primary-text);
 }
 

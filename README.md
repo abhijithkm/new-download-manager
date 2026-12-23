@@ -147,6 +147,10 @@ than about 170 characters. Move the project to a shorter path, or map the folder
 drive letter with `subst`, run `npm run build` in the real folder, then run
 `npx electron-builder --win --publish never` from the mapped one.
 
+The icon of the app, the installer, the tray and the notifications is drawn from one file,
+`build/icon.svg`. After changing it, run `npm run icon`. That writes `build/icon.png` and
+`resources/icon.png`, which are kept in the repository, so a build does not need this step.
+
 The programs by others that the installer carries are listed in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
@@ -189,5 +193,7 @@ Nothing is overwritten: a second file with the same name is saved as `name (1).e
   (`index.ts`, `shell`).
 - `src/preload` gives the window a small, typed set of calls. The window has no access to Node.
 - `src/renderer` is the window, written in React. All colours and sizes are in
-  `src/renderer/src/theme.css`.
+  `src/renderer/src/theme.css`. The window has no Windows title bar: a strip at the top of the
+  page drags it, and Windows draws its three buttons over that strip. The main process holds the
+  strip's height and colours in `src/main/shell/chrome.ts`, and a test keeps the two in step.
 - `src/shared` holds the types both sides use.
