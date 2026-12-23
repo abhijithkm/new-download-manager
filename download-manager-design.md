@@ -377,9 +377,10 @@ turn. Order is the order added; rows can be moved up and down. (Call.)
 
 SQLite in the app's data folder. One table for downloads (address, file
 name, folder, category, size, status, engine, engine job id, added and
-finished times, error text, the request headers needed to resume) and one
-for settings. The list in the window is read from here, so it is complete
-after a restart.
+finished times, error text, the request headers needed to resume, and for a
+download from a browser: that it is one, the page it came from and the type
+of the server's first answer) and one for settings. The list in the window
+is read from here, so it is complete after a restart.
 
 ### 7.7 Browser extension
 
@@ -412,14 +413,17 @@ Capturing ordinary downloads:
 4. The browser's copy keeps downloading while the app tries. The app makes
    its own first request for the file, with those cookies, the referrer and
    the user agent. Only when the server has answered that request with the
-   file does the app reply "accepted", and only then does the extension
-   cancel and erase the browser's copy. An answer is not the file when its
+   file, and the download has started or waits its turn in the queue, does
+   the app reply "accepted", and only then does the extension cancel and
+   erase the browser's copy. An answer is not the file when its
    size is another than the browser was told, or when it is a page of text
    where the browser was told another type: a server answers "sign in" and
    "link expired" with status 200 too.
 5. If the app's request fails (an expired or single-use link, a download
    that needs a form POST), is not answered within 6 seconds or brings
-   something else than the file, the app replies "declined", the browser's
+   something else than the file, or if the download cannot be started
+   although its turn has come (its folder cannot be made, the engine
+   refuses it), the app replies "declined", the browser's
    download carries on and the app keeps no job. If no reply reaches the
    extension within 8 seconds, or the browser cannot cancel its copy any
    more, the extension tells the app that the browser keeps the download,
@@ -438,18 +442,46 @@ the app's main process before it is used (section 8).
 
 When the limit on simultaneous downloads is already reached, the app still
 makes that first request, to confirm the address works and to learn the size
-and whether ranges are supported, and then puts the job in the queue. If the
-address has expired by the time its turn comes, the row says "Link expired"
-and offers "Open source page". The same happens when the server, at that
-later start, refuses the request or sends a file of another size than the
-row knows; nothing is kept under the file's name then. A new capture of the
-same file from that page continues the existing row instead of creating a
-second one. (Call.) "The same file" means: the same source page, the same
-size, the same validator (ETag, else Last-Modified) and the same file name,
-apart from capitals and the number a taken name is given. A row whose size
-or validator is not known is never continued: the new capture gets a row of
-its own. A continued row takes the "Download later" mark of the new capture.
-(Calls.)
+and whether ranges are supported, and then puts the job in the queue.
+
+A download the app took from a browser is one certain file, whether or not
+the browser named a page for it. The row keeps what tells that file from
+another: that it came from a browser, its size, its validator (ETag, else
+Last-Modified) and the type of the first answer. Before every start that
+does not follow the first request at once (its turn in the queue, a resume,
+the schedule's start, "Retry", the app started again) the app asks the
+server again, with the row's cookies. The row says "Link expired", keeps the
+part it has, and offers "Open source page" when it knows the page, when
+
+- the server refuses the request (a status below 500 other than success, or
+  redirects that lead nowhere),
+- the size is another than the row knows,
+- a part is on disk and the validator is another,
+- the answer is a page of text where the first answer was not, which is
+  what catches a "sign in" page when no size was ever known, or
+- the row carries cookies and a redirect leads to another site, whether the
+  file is there or the way comes back. The engine is not started then, so
+  it cannot pass the cookies on.
+
+The same goes for what the engine meets while it downloads: a refusal, or a
+finished file of another size than the row knows. Nothing of that answer is
+kept under the file's name; a part the row had before stays. A server that
+cannot be reached, or that answers with a status from 500 on, is asked five
+times, five seconds apart; then the row fails with that reason and "Retry"
+asks again. (Calls: the five tries. With nothing on disk yet a changed
+validator is taken over, because a validator only says whether a part can
+be carried on with. A row without cookies may follow its address to another
+site.) Known limit: a "Download later" capture whose first answer was itself
+a page of text, with no size, cannot be told from a "sign in" page later.
+
+A new capture of the same file from that page continues the existing row
+instead of creating a second one. (Call.) "The same file" means: the same
+source page, the same size, the same validator (ETag, else Last-Modified)
+and the same file name, apart from capitals and the number a taken name is
+given. A row whose size or validator is not known is never continued: the
+new capture gets a row of its own. Neither is a row the browser named no
+page for. A continued row takes the "Download later" mark of the new
+capture. (Calls.)
 
 Finding video:
 
@@ -510,6 +542,18 @@ there is no app.
   after the browser, or started again, is found without anyone doing
   anything. When the relay itself goes away, the extension starts a new
   one, first after 5 seconds and then with longer waits, up to a minute.
+- A relay is the app's own exe, and an installer ends every process of the
+  app before it replaces the files. So that no browser brings a relay back
+  in the middle of that, the app puts a file named `updating` into the
+  `browser-link` folder before it hands over to an installer ("Restart and
+  update", or a quit with an update that installs itself). While the file
+  is there the launcher starts nothing, which the extension takes for "app
+  not running". The app takes the file away when it starts. After "Restart
+  and update" the file also goes by itself after a minute if the app still
+  runs then: the installer did not start. (Calls: the file and the minute.
+  Built from reading the installer's script and never tried against a real
+  install. An installer the owner starts by hand gets no such hold; the
+  README says to close the browsers first.)
 - Messages are framed the way native messaging frames them, on the pipe
   too: a length, then JSON. One message is at most 1 MB.
 
@@ -640,16 +684,26 @@ which is public (decided).
 - Only `http`, `https`, `ftp` and `magnet` addresses are accepted, and from
   the browser only `http` and `https`.
 - Cookies passed from the browser are used for that one download. They go
-  only to the site the browser gave them for: a request that a redirect
-  takes to another site carries none, and `aria2` is handed only the
-  address the cookies belong to. They are stored sealed with Windows data
-  protection, and only until the download is done. They are never sent to
-  the window and never logged. Known limit: if that address itself starts
-  redirecting to another site later, `aria2` passes its headers on.
+  only to the site the browser gave them for: a request of the app's own
+  that a redirect takes to another site carries none, and `aria2` is handed
+  only the address the cookies belong to. Before every later start the app
+  asks that address again, and does not start `aria2` when a redirect leads
+  to another site or through one (section 7.7). They are stored sealed with
+  Windows data protection, and only until the download is done. They are
+  never sent to the window and never logged. Known limit: `aria2` passes
+  its headers on when it is redirected, so an address that begins to
+  redirect to another site after the app has asked, or in the middle of a
+  download, gets the cookies passed along.
 - A file the app downloads is not checked by the browser's own download
-  protection, and carries no "downloaded from the internet" mark. A
-  download the browser has already flagged stays with the browser. (Known
-  limit.)
+  protection. (Known limit.) A download the browser has already flagged
+  stays with the browser.
+- A finished file that came from a browser gets the mark of a file from the
+  internet, as the browser would have given it: the `Zone.Identifier`
+  stream with zone 3, the page and the address, without a name and password
+  in either. Windows then asks before it runs the file, and Office opens it
+  protected. A drive that keeps no such streams gets none. A download added
+  by hand in the app carries no mark. (Calls: zone 3 for every address,
+  also one on the local network; no mark for downloads added by hand.)
 - A site's full cookie set is exported only for sites where the owner
   switched on "Use my login on this site", and that file is deleted when
   the job ends.
@@ -662,8 +716,12 @@ which is public (decided).
   and a Retry action. Network errors retry automatically a few times first.
 - The server does not support ranges: the file downloads on one connection
   and the row says resume is not available.
-- The file changed on the server between sessions: the download restarts
-  from zero and the row says so.
+- The file changed on the server between sessions: a download added by hand
+  restarts from zero and the row says so. A download from a browser stops
+  with "Link expired" and keeps its part (section 7.7).
+- A download from a browser cannot be started although its turn has come
+  (its folder cannot be made, the engine refuses it): the app declines it,
+  keeps no row, and the browser carries on with its own copy.
 - `aria2` or `yt-dlp` crashes: the app restarts the engine and resumes its
   jobs. A banner appears only if restarting fails.
 - `yt-dlp` cannot handle a site: the row suggests "Update video engine".
@@ -677,7 +735,12 @@ which is public (decided).
   segmented download, pause, resume after restart and the changed-file case.
 - Unit tests, without a browser and without the registry, for the
   extension's decision, its link to the app and its offers, for the relay,
-  the pipe and the registration, and for the app's answers to offers.
+  the pipe and the registration, and for the app's answers to offers. Two
+  things are done for real in these tests: `cmd.exe` runs the launcher the
+  browsers start, with a stand-in for the app's exe, and the mark of a file
+  from the internet is written to a file and read back.
+- No test and no rehearsal runs an installer. An update with a browser open
+  is on the README's list of checks by hand.
 - No test drives a real browser. The wiring was rehearsed on the built app
   with a script that is not in the repository and plays the browser's part:
   it starts the relay through the launcher, offers downloads from a local

@@ -102,9 +102,11 @@ browser's own download disappears, and the file shows up in the app's list. The 
 with several connections and with the cookies the browser has for it, so files behind a login
 work.
 
-The browser asks the app, and the app answers only after the server has given it the file. Until
-then the browser's copy keeps running, so when the app cannot take a download the browser simply
-carries on. The worst case is two copies of a file, never none.
+The browser asks the app, and the app says yes only after the server has given it the file and
+the download has started, or waits its turn in the queue. Until then the browser's copy keeps
+running, so when the app cannot take a download the browser simply carries on. The worst case of
+this handover is two copies of a file, never none. From then on the download is the app's: one
+that fails later stays in the app's list with the reason, and the browser no longer has it.
 
 ### Load the extension
 
@@ -155,17 +157,51 @@ The browser downloads these itself, as if the app were not there:
 Some downloads stay with the browser although nothing above applies. The app asks the server for
 the file itself before it takes a download, and leaves it to the browser when it does not get the
 same file: a link that works only once, a download that needs a form to be sent, a file the
-server compresses on the way, or a server that does not answer within a few seconds.
+server compresses on the way, or a server that does not answer within a few seconds. The browser
+also keeps a download the app cannot start, for example when its folder cannot be made.
 
-Two things to know about safety:
+### Link expired
+
+A download the app took from a browser is one certain file. The app asks the server again before
+every later start of it: when its turn in the queue comes, after a pause, when the schedule
+starts it, and after the app was closed. It stops with **Link expired**, and keeps the part it
+has, when the answer is not that file any more:
+
+- the server says no, or sends the request round in circles
+- the file has another size
+- a part is on disk and the server now has another version of the file
+- a web page comes in place of the file, which is what a site sends when you are signed out
+- the download has cookies and its address now leads to another site, or through one
+
+**Open source page** in the row's menu takes you back to the page the download came from, when
+the browser named one. Start the download there again: when the server names the same file (the
+same name, size and version), the app carries on with the same row. Otherwise the download gets
+a row of its own.
+
+When the server cannot be reached at all, the app asks five times, five seconds apart. After
+that the download fails with that reason, and **Retry** asks again.
+
+A download you add in the app yourself follows its address instead: when the file there has
+changed, it starts again from zero and the row says so.
+
+### Safety
 
 - A file the app downloads is not checked by the browser's own download protection (Safe
-  Browsing in Chrome and Brave, SmartScreen in Edge), and it carries no "downloaded from the
-  internet" mark, so Windows does not ask before opening it. Your antivirus still sees it like
-  any other file. A file the browser has already flagged stays with the browser.
+  Browsing in Chrome and Brave, SmartScreen in Edge). Your antivirus still sees it like any
+  other file. A file the browser has already flagged stays with the browser.
+- A file the app took from a browser carries the same "downloaded from the internet" mark the
+  browser would have given it. Windows asks before it runs such a program, and Office opens such
+  a document protected. **Unblock** in the file's Properties takes the mark off. A drive that
+  cannot hold the mark, such as most memory sticks, gets none, as with a browser. A download you
+  add in the app yourself carries no mark.
 - The extension reads the cookies the browser has for the address of a download and hands them
-  to the app. The app sends them to that site only, keeps them encrypted while the download is
-  unfinished, drops them when it is done, and never shows them in its window.
+  to the app. The app keeps them encrypted while the download is unfinished, drops them when it
+  is done, and never shows them in its window. Its own requests send them to the site they were
+  given for and to no other, and before every later start it checks that the address still
+  leads to that site and nowhere else. One limit remains: the engine that does the downloading
+  passes its headers on when a server redirects it. If a site begins to redirect a download to
+  another site after the app has checked, or while that download is running, the other site gets
+  the cookies too.
 
 ### Remove it
 
@@ -207,6 +243,12 @@ this list once in each browser:
    marked "Download later".
 9. Press Ctrl+S on a page ("Save page as"). The browser saves the page.
 10. In the app, **Settings** > **Browser link** says **Connected** for this browser.
+11. Right-click a zip file or a program the app took from the browser and open **Properties**.
+    The General tab says the file came from another computer, and offers **Unblock**.
+
+Once, in any one browser: leave the browser open while the app installs an update (**Restart and
+update**). The update goes through, and the extension's button says it is connected again within
+a minute of the app coming back. No check here has run a real installer, so this one counts.
 
 The design's list also names three video checks: a direct video, an HLS stream and a protected
 video. They wait for video capture.
@@ -224,6 +266,13 @@ The installed app updates itself from this repository's releases.
   **Restart and update**.
 - An update that is ready is not installed on the quit that follows "Shut down when done". It
   is installed the next time you quit the app.
+- While an update is being installed, the browsers cannot reach the app: each open browser runs
+  a small helper from the app's own files, and the app holds those helpers back until it has
+  started again. The extension finds the app again within a minute after that, or with the next
+  download.
+- Before you run an installer yourself (the Setup file from the releases page, to reinstall or
+  to go back a version), close Chrome, Edge and Brave. Otherwise those helpers can make the
+  installer say that the app is still running.
 
 The installer is not signed. An update is accepted only when its SHA-512 matches the one in the
 release's `latest.yml`, so the safety of an update rests on who can publish releases in this
@@ -294,14 +343,14 @@ signing in.
 
 ## Where things live
 
-| What                                 | Where                                                                                                                        |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| Finished files                       | Your `Downloads` folder, in `Video`, `Music`, `Documents`, `Programs`, `Archives` or `Other`, unless Settings says otherwise |
-| A download in progress               | The same folder, with an `.aria2` file beside it until it is done                                                            |
-| The list of downloads, settings      | `%APPDATA%\download-manager\downloads.db` (SQLite)                                                                           |
-| A downloaded update, until installed | `%LOCALAPPDATA%\download-manager-updater`                                                                                    |
-| The browser extension                | `%APPDATA%\download-manager\extension`, copied there from the app each time it starts                                        |
-| The browser link                     | `%APPDATA%\download-manager\browser-link`: the launcher the browsers start, its manifest, and `link.json` while the app runs |
+| What                                 | Where                                                                                                                                                                              |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Finished files                       | Your `Downloads` folder, in `Video`, `Music`, `Documents`, `Programs`, `Archives` or `Other`, unless Settings says otherwise                                                       |
+| A download in progress               | The same folder, with an `.aria2` file beside it until it is done                                                                                                                  |
+| The list of downloads, settings      | `%APPDATA%\download-manager\downloads.db` (SQLite)                                                                                                                                 |
+| A downloaded update, until installed | `%LOCALAPPDATA%\download-manager-updater`                                                                                                                                          |
+| The browser extension                | `%APPDATA%\download-manager\extension`, copied there from the app each time it starts                                                                                              |
+| The browser link                     | `%APPDATA%\download-manager\browser-link`: the launcher the browsers start, its manifest, `link.json` while the app runs, and a file named `updating` while an update is installed |
 
 Nothing is overwritten: a second file with the same name is saved as `name (1).ext`.
 
@@ -328,4 +377,5 @@ Nothing is overwritten: a second file with the same name is saved as `name (1).e
 - `src/main/capture` is the app's side of it. The browser starts a small relay
   (`src/main/native-host.ts`, `relay.ts`) through a launcher the app writes and registers
   (`register.ts`). The relay passes messages over a pipe on this computer (`link.ts`), every
-  message is checked (`messages.ts`), and `service.ts` answers the offers.
+  message is checked (`messages.ts`), and `service.ts` answers the offers. A finished file from
+  a browser gets its "downloaded from the internet" mark in `src/main/files/internet-mark.ts`.
