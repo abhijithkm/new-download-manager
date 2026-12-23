@@ -14,7 +14,7 @@ import {
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
@@ -26,10 +26,15 @@ import { createSecrets } from './capture/secrets'
 import { createCapture } from './capture/service'
 import { createDownloadManager } from './downloads/manager'
 import { createAria2Engine } from './engine/aria2/engine'
+import { VERSION_ARGS } from './engine/ytdlp/args'
+import { createYtdlpEngine } from './engine/ytdlp/engine'
+import { versionFrom } from './engine/ytdlp/output'
+import { collect, endTree, imageOf, startTool } from './engine/ytdlp/process'
 import { markFromInternet } from './files/internet-mark'
 import { registerIpc } from './ipc'
 import { registerLinkIpc } from './ipc-link'
 import { registerSettingsIpc } from './ipc-settings'
+import { registerVideoIpc } from './ipc-video'
 import { probeUrl } from './net/probe'
 import { createScheduler } from './schedule/schedule'
 import { createShutdownWatch, shutDownNow } from './schedule/shutdown'
@@ -46,6 +51,8 @@ import {
 } from './shell/outside'
 import { openStore } from './store/store'
 import { createUpdater, type UpdateBackend } from './updates/updater'
+import { createVideoService } from './video/service'
+import { createVideoTool, workingExe } from './video/tool'
 
 /** The same id the installer gives the Start menu shortcut. Windows shows notifications only when they match. */
 const APP_ID = 'com.abhijithkm.download-manager'
@@ -55,6 +62,13 @@ const LOGIN_ARGS = ['--hidden']
 const REG_MS = 5000
 /** An installer that started ends the app within seconds. An app that still runs after this long was not replaced. */
 const INSTALL_HOLD_MS = 60_000
+/** How long yt-dlp --version may take, and how much it may write. */
+const VERSION_TIMEOUT_MS = 30_000
+const VERSION_MAX_BYTES = 1_048_576
+/** The weekly check of the video engine is first looked at this long after the start... */
+const FIRST_VIDEO_CHECK_MS = 60_000
+/** ...and then this often. */
+const VIDEO_CHECK_EVERY_MS = 6 * 60 * 60 * 1000
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -229,6 +243,44 @@ async function startApp(): Promise<void> {
   const settings = createSettings(store)
   const engine = createAria2Engine(toolPath('aria2c.exe'))
 
+  // The video engine runs its own copy of yt-dlp, kept in its folder with its notes.
+  // The bundled exe is only the spare that copy is made from.
+  const videoFolder = join(app.getPath('userData'), 'video-engine')
+  const videoTemp = join(videoFolder, 'temp')
+  const ytdlp = createYtdlpEngine({
+    exe: workingExe(videoFolder),
+    tools: {
+      ffmpegFolder: dirname(toolPath('ffmpeg.exe')),
+      deno: toolPath('deno.exe'),
+      cacheFolder: join(videoFolder, 'cache')
+    },
+    dataFolder: videoFolder,
+    start: startTool,
+    endTree,
+    imageOf
+  })
+  const videoTool = createVideoTool({
+    bundledExe: toolPath('yt-dlp.exe'),
+    dataFolder: videoFolder,
+    engine: ytdlp,
+    versionOf: async (exe) => {
+      // Like every run of yt-dlp, it unpacks itself into the engine's own temp folder.
+      await mkdir(videoTemp, { recursive: true })
+      const env = { ...process.env, TEMP: videoTemp, TMP: videoTemp }
+      const result = await collect(startTool(exe, VERSION_ARGS, env), {
+        timeoutMs: VERSION_TIMEOUT_MS,
+        maxBytes: VERSION_MAX_BYTES
+      })
+      return result.code === 0 ? versionFrom(result.out) : null
+    },
+    now: () => new Date()
+  })
+  const videoService = createVideoService({
+    ask: (url) => ytdlp.ask(url),
+    quality: () => settings.get().videoQuality,
+    now: () => new Date()
+  })
+
   // "Download later" items start when the schedule's window opens and pause when it closes.
   const scheduler = createScheduler({
     settings: () => settings.get(),
@@ -238,7 +290,7 @@ async function startApp(): Promise<void> {
   })
   const manager = createDownloadManager({
     store,
-    engines: [engine],
+    engines: [engine, ytdlp],
     probe: probeUrl,
     files: {
       exists: existsSync,
@@ -257,7 +309,9 @@ async function startApp(): Promise<void> {
       available: () => safeStorage.isEncryptionAvailable(),
       encrypt: (plain) => safeStorage.encryptString(plain),
       decrypt: (sealed) => safeStorage.decryptString(sealed)
-    })
+    }),
+    // A web page or a list of streams is asked about first: it may hold a video.
+    offerFor: (url, first) => videoService.offerFor(url, first)
   })
 
   // Only the installed app can update itself.
@@ -285,18 +339,12 @@ async function startApp(): Promise<void> {
   })
   manager.onChanged((rows) => shutdown.rowsChanged(rows))
 
-  // Nothing offers a video yet, so no offer can still be there to choose from.
-  const video = {
-    resolve: (): { ok: false; message: string } => ({
-      ok: false,
-      message: 'That list is out of date. Add the address again.'
-    })
-  }
-  registerIpc({ ipcMain, manager, engine, video, shell, send: sendToWindow })
+  registerIpc({ ipcMain, manager, engine, video: videoService, shell, send: sendToWindow })
   registerSettingsIpc({ ipcMain, settings, updater, shutdown, pickFolder, send: sendToWindow })
+  registerVideoIpc({ ipcMain, tool: videoTool, send: sendToWindow })
   const stopApplying = applySettings({
     settings,
-    engines: [engine],
+    engines: [engine, ytdlp],
     manager,
     scheduler,
     updater,
@@ -314,11 +362,10 @@ async function startApp(): Promise<void> {
   }
   addFromOutside = createOutsideAdd({
     addUrl: (address) => manager.addUrl(address),
-    // Nothing offers a video yet, so addUrl never asks for this. Task 12 wires the real one.
-    addVideo: async () => ({
-      ok: false,
-      message: 'That list is out of date. Add the address again.'
-    }),
+    addVideo: async (offerId, format) => {
+      const found = videoService.resolve(offerId, format)
+      return found.ok ? manager.addVideo(found.video) : { ok: false, message: found.message }
+    },
     stopCountdown: () => shutdown.cancel(),
     ...outside
   })
@@ -376,7 +423,14 @@ async function startApp(): Promise<void> {
     send: sendToWindow
   })
 
-  // Quitting waits for the engine to stop, so partial files are left in a state it can
+  // The video engine's weekly check, looked at on timers that do not keep the app alive.
+  // They are set once the app is up.
+  const videoChecks: {
+    first?: ReturnType<typeof setTimeout>
+    every?: ReturnType<typeof setInterval>
+  } = {}
+
+  // Quitting waits for the engines to stop, so partial files are left in a state they can
   // continue from, and for the browsers to hear that the app is gone.
   let closing = false
   app.on('before-quit', (event) => {
@@ -390,7 +444,9 @@ async function startApp(): Promise<void> {
     if (updater.installsOnQuit()) relays.hold()
     updater.stop()
     capture.stop()
-    void Promise.allSettled([link.stop(), engine.dispose()]).then(() => {
+    clearTimeout(videoChecks.first)
+    clearInterval(videoChecks.every)
+    void Promise.allSettled([link.stop(), engine.dispose(), ytdlp.dispose()]).then(() => {
       store.close()
       app.quit()
     })
@@ -401,6 +457,11 @@ async function startApp(): Promise<void> {
   // Rows go back into the queue at once. Waiting for them to start would hold the
   // window back for as long as a server takes to answer.
   void manager.start().catch(() => {})
+  // The video engine comes up beside the rest: putting its copy in place may take a few
+  // seconds, and video rows wait for it while it does. This is its only start.
+  void videoTool.start()
+  videoChecks.first = setTimeout(() => void videoTool.checkIfDue(), FIRST_VIDEO_CHECK_MS).unref()
+  videoChecks.every = setInterval(() => void videoTool.checkIfDue(), VIDEO_CHECK_EVERY_MS).unref()
 
   // The browser link comes up beside everything else: nothing in it may keep the app
   // from starting. The browser needs a real folder to load the extension from, and the
