@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Download Manager capture</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <p class="status"><span class="dot" aria-hidden="true"></span><span id="status"></span></p>
+    <p id="note" class="note" hidden></p>
+    <label id="site" class="site" hidden>
+      <input id="switch" type="checkbox" disabled />
+      <span id="switch-label"></span>
+    </label>
+    <script type="module" src="./popup.ts"></script>
+  </body>
+</html>

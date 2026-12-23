@@ -18,6 +18,8 @@ declare namespace chrome {
     interface MessageSender {
       /** The extension that sent the message. */
       id?: string
+      /** The address of the page or frame that sent it. The browser sets it, not the page. */
+      url?: string
     }
 
     /** This extension's own ID. */

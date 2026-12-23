@@ -1,0 +1,104 @@
+/*
+ * The popup of the extension's button. Colours and font are the app's
+ * (src/renderer/src/theme.css), so that the two read as one thing.
+ */
+:root {
+  --card-bg: #ffffff;
+  --control-border: #cfd6e4;
+  --primary: #2f6fed;
+  --focus-ring: #7ea6f6;
+  --text: #1b2333;
+  --text-muted: #5f6b7e;
+  --green-fg: #1a8a4b;
+  --orange-fg: #c2610c;
+  --slate-fg: #5b6577;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* The rows below set their own display, which would bring a hidden one back. */
+[hidden] {
+  display: none !important;
+}
+
+body {
+  width: 300px;
+  margin: 0;
+  padding: 14px 16px;
+  background: var(--card-bg);
+  color: var(--text);
+  font:
+    13px/1.45 'Segoe UI',
+    'Segoe UI Variable',
+    system-ui,
+    sans-serif;
+}
+
+p {
+  margin: 0;
+}
+
+.status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  /* One line is kept free while the worker is asked, so that the popup does not jump. */
+  min-height: 19px;
+  font-weight: 600;
+}
+
+/* Where the link stands, as a colour next to the words that say it. */
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--slate-fg);
+}
+
+body[data-status='connected'] .dot {
+  background: var(--green-fg);
+}
+
+body[data-status='not-linked'] .dot {
+  background: var(--orange-fg);
+}
+
+.note {
+  margin-top: 6px;
+  padding-left: 16px;
+  color: var(--text-muted);
+}
+
+.site {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--control-border);
+  /* A site name is one long word. */
+  overflow-wrap: anywhere;
+}
+
+.site input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: var(--primary);
+}
+
+.site input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.site input:disabled + span {
+  color: var(--text-muted);
+}
