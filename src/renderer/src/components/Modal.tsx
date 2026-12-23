@@ -27,8 +27,9 @@ export function Modal({ title, onCancel, children }: Props): React.JSX.Element {
       return
     }
     if (e.key !== 'Tab') return
+    // A group of radio buttons is one stop: the checked one is the only one Tab reaches.
     const stops = ref.current?.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), input:not(:disabled)'
+      'button:not(:disabled), input:not(:disabled):not([type="radio"]), input[type="radio"]:checked:not(:disabled)'
     )
     if (!stops || stops.length === 0) return
     const first = stops[0]

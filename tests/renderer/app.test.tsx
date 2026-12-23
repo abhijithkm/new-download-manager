@@ -528,9 +528,13 @@ describe('choosing a video quality', () => {
   }
 
   /** Opens the dialog, types an address and asks; addUrl answers with the offer. */
-  async function askForQualities(): Promise<FakeApi> {
+  async function askForQualities(preferred = 0): Promise<FakeApi> {
     const { api } = renderApp([])
-    api.addUrl.mockResolvedValue({ ok: false, message: 'Choose a quality', video: offer })
+    api.addUrl.mockResolvedValue({
+      ok: false,
+      message: 'Choose a quality',
+      video: { ...offer, preferred }
+    })
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
     await user.type(screen.getByRole('textbox'), 'https://v/watch?v=1')
     await user.click(screen.getByRole('button', { name: 'Add' }))
@@ -550,6 +554,20 @@ describe('choosing a video quality', () => {
     expect(radios[0]).toHaveFocus()
     expect(radios[1]).not.toBeChecked()
     expect(screen.getByRole('button', { name: 'Download' })).toHaveClass('strong')
+  })
+
+  it('keeps Shift+Tab inside the dialog when the checked quality is not the first row', async () => {
+    await askForQualities(1)
+    expect(screen.getByRole('radio', { name: /360p/ })).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(screen.getByRole('button', { name: 'Download' })).toHaveFocus()
+  })
+
+  it('takes Tab from Download to the checked quality, not to the first row', async () => {
+    await askForQualities(1)
+    screen.getByRole('button', { name: 'Download' }).focus()
+    await user.tab()
+    expect(screen.getByRole('radio', { name: /360p/ })).toHaveFocus()
   })
 
   it('adds the chosen quality and closes the dialog', async () => {
