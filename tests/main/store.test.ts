@@ -111,7 +111,7 @@ it('opens again after version 0.1.0 has put its own version number back', () => 
   expect(store.listDownloads()).toMatchObject([{ fileName: 'kept.zip', later: true }])
   store.close()
   const now = new DatabaseSync(file)
-  expect(now.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 })
+  expect(now.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 })
   now.close()
   store = openStore(file, defaults)
 })
@@ -269,7 +269,7 @@ describe('a database made by version 0.2.0', () => {
     ])
     store.close()
     asVersion020((db) => {
-      expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 })
+      expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 })
     })
     // Opening it a second time must not try to add the column again.
     store = openStore(old, defaults)
@@ -301,4 +301,48 @@ describe('a database made by version 0.2.0', () => {
       ['b.zip', null]
     ])
   })
+})
+
+it('keeps the video format of a video download, and null for one without', () => {
+  const video = store.insertDownload(sample({ engine: 'ytdlp', videoFormat: '137+140' }))
+  const plain = store.insertDownload(sample())
+  expect([video.videoFormat, plain.videoFormat]).toEqual(['137+140', null])
+  store.close()
+  store = openStore(file, defaults)
+  expect(store.listDownloads().map((r) => [r.engine, r.videoFormat])).toEqual([
+    ['ytdlp', '137+140'],
+    ['aria2', null]
+  ])
+})
+
+it('opens a database made by the build before video, keeps its row and says version 4', () => {
+  store.close()
+  const old = join(dir, 'before-video.db')
+  const db = new DatabaseSync(old)
+  db.exec(`
+    create table downloads (
+      id integer primary key autoincrement, url text not null, file_name text not null,
+      folder text not null, category text not null, total_bytes integer,
+      done_bytes integer not null, status text not null, engine text not null,
+      engine_job_id text, resumable integer, validator text, note text, error text,
+      headers text not null, queue_position integer not null, added_at text not null,
+      finished_at text, later integer not null default 0, source_page text,
+      captured integer not null default 0, mime_type text
+    );
+    create table settings (key text primary key, value text not null);
+    insert into downloads (url, file_name, folder, category, total_bytes, done_bytes, status,
+      engine, headers, queue_position, added_at)
+      values ('https://h/a.zip', 'a.zip', 'C:\\dl', 'archives', 1000, 400, 'paused', 'aria2',
+      '{}', 1, '2026-12-22T00:00:00.000Z');
+    PRAGMA user_version = 3;
+  `)
+  db.close()
+
+  store = openStore(old, defaults)
+  expect(store.listDownloads()).toMatchObject([{ fileName: 'a.zip', videoFormat: null }])
+  store.close()
+  const now = new DatabaseSync(old)
+  expect(now.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 })
+  now.close()
+  store = openStore(old, defaults)
 })

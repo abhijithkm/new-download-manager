@@ -39,6 +39,7 @@ const COLUMNS: Record<Field, string> = {
   sourcePage: 'source_page',
   captured: 'captured',
   mimeType: 'mime_type',
+  videoFormat: 'video_format',
   queuePosition: 'queue_position',
   addedAt: 'added_at',
   finishedAt: 'finished_at'
@@ -69,7 +70,8 @@ const SCHEMA = `
     later integer not null default 0,
     source_page text,
     captured integer not null default 0,
-    mime_type text
+    mime_type text,
+    video_format text
   );
   create table if not exists settings (
     key text primary key,
@@ -84,13 +86,15 @@ const LATER_COLUMNS: Record<string, string> = {
   later: 'alter table downloads add column later integer not null default 0',
   source_page: 'alter table downloads add column source_page text',
   captured: 'alter table downloads add column captured integer not null default 0',
-  mime_type: 'alter table downloads add column mime_type text'
+  mime_type: 'alter table downloads add column mime_type text',
+  video_format: 'alter table downloads add column video_format text'
 }
 /**
  * 1: version 0.1.0. 2: the "later" column. 3: what browser capture keeps about a
- * download: the "source_page", "captured" and "mime_type" columns.
+ * download: the "source_page", "captured" and "mime_type" columns. 4: the "video_format"
+ * column, the quality a video download was asked for.
  */
-const SCHEMA_VERSION = 3
+const SCHEMA_VERSION = 4
 /** Fields kept as 0 or 1. */
 const YES_OR_NO: ReadonlySet<Field> = new Set<Field>(['later', 'captured'])
 

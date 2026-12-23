@@ -22,6 +22,7 @@ export function row(over: Partial<DownloadRow> = {}): DownloadRow {
     sourcePage: null,
     captured: false,
     mimeType: null,
+    videoFormat: null,
     queuePosition: 0,
     addedAt: '',
     finishedAt: null,

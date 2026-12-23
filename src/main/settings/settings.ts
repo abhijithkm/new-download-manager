@@ -5,7 +5,8 @@ import {
   type Category,
   type CategoryRules,
   type Settings,
-  type StartBehaviour
+  type StartBehaviour,
+  VIDEO_QUALITIES
 } from '../../shared/types'
 import { siteName, type CaptureRules } from '../../shared/capture'
 import { DEFAULT_CATEGORY_RULES } from '../files/categories'
@@ -46,6 +47,7 @@ const ENDINGS = 'File endings are letters and digits only, for example pdf'
 const TOO_MANY = `Too many file endings (${MAX_ENDINGS} at most)`
 const MIN_SIZE = 'Smallest size must be a whole number of KB from 1 to 1000000'
 const SITES = 'Site names look like example.com, without http:// or a path'
+const QUALITY = 'Choose a quality from the list'
 const TOO_MANY_SITES = `Too many sites (${MAX_SITES} at most)`
 
 export function defaultSettings(downloadsFolder: string): Settings {
@@ -77,7 +79,8 @@ export function defaultSettings(downloadsFolder: string): Settings {
     captureOn: true,
     captureMinSizeOn: false,
     captureMinSizeKb: 1024,
-    captureOffSites: []
+    captureOffSites: [],
+    videoQuality: '1080p'
   }
 }
 
@@ -242,6 +245,9 @@ export function checkSettings(patch: unknown, current: Settings): Partial<Settin
         break
       case 'captureOffSites':
         out.captureOffSites = sites(value)
+        break
+      case 'videoQuality':
+        out.videoQuality = VIDEO_QUALITIES.find((q) => q === value) ?? fail(QUALITY)
         break
       case 'blockedTypes':
         out.blockedTypes = endings(value)

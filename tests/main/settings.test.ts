@@ -49,7 +49,8 @@ it('starts with the defaults', () => {
     captureOn: true,
     captureMinSizeOn: false,
     captureMinSizeKb: 1024,
-    captureOffSites: []
+    captureOffSites: [],
+    videoQuality: '1080p'
   })
   expect(now.categoryRules.video).toContain('mp4')
   expect(now.categoryFolders).toEqual({
@@ -82,7 +83,8 @@ it('gives a database from before capture the capture defaults, and keeps what it
     captureOn: true,
     captureMinSizeOn: false,
     captureMinSizeKb: 1024,
-    captureOffSites: []
+    captureOffSites: [],
+    videoQuality: '1080p'
   })
 })
 
@@ -114,6 +116,7 @@ const TIME = 'Enter the time as HH:MM, for example 07:30'
 const DAYS = 'Pick days from Sunday to Saturday, each once'
 const ENDING = 'File endings are letters and digits only, for example pdf'
 const MIN_SIZE = 'Smallest size must be a whole number of KB from 1 to 1000000'
+const QUALITY = 'Choose a quality from the list'
 const SITES = 'Site names look like example.com, without http:// or a path'
 
 describe('refuses, and saves nothing', () => {
@@ -189,6 +192,9 @@ describe('refuses, and saves nothing', () => {
       { captureOffSites: Array.from({ length: 201 }, (_, i) => `s${i}.example`) },
       'Too many sites (200 at most)'
     ],
+    ['a quality that is not offered', { videoQuality: '4k' }, QUALITY],
+    ['a quality as a number', { videoQuality: 1080 }, QUALITY],
+    ['no quality', { videoQuality: null }, QUALITY],
     ['capture that is not on or off', { captureOn: 'yes' }, 'Choose on or off'],
     ['a smallest-size switch that is not on or off', { captureMinSizeOn: 1 }, 'Choose on or off']
   ])('%s', (_name, patch, message) => {
@@ -248,6 +254,16 @@ describe('tidies what it is given', () => {
     expect(now.captureOffSites).toEqual(['example.com', 'docs.example.com'])
   })
 })
+
+it.each(['best', '2160p', '1440p', '1080p', '720p', '480p', '360p'] as const)(
+  'saves the preferred video quality %s',
+  (quality) => {
+    expect(settings.update({ videoQuality: quality }).videoQuality).toBe(quality)
+    store.close()
+    store = openStore(file, defaultSettings(DOWNLOADS))
+    expect(createSettings(store).get().videoQuality).toBe(quality)
+  }
+)
 
 describe('capture', () => {
   it.each([1, 1000000])('saves a smallest size of %d KB', (kb) => {

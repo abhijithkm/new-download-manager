@@ -6,18 +6,16 @@ const RESERVED_DEVICE_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
 const FORBIDDEN_CHARACTERS = /[\u0000-\u001f\u007f<>:"|?*]/g
 const MAX_LENGTH = 180
 const MAX_NUMBERED_TRIES = 100000
+const VIDEO_NAME_LENGTH = 120
 
-/**
- * Turns a file name from a server or a page into one that is safe on Windows.
- * The result never contains a path separator and is never empty.
- */
-export function cleanFileName(raw: string): string {
+/** The safe form of a name, or null when nothing usable is left of it. */
+function cleanedOrNull(raw: string): string | null {
   let name = raw.split(/[\\/]/).pop() ?? ''
   name = name
     .replace(FORBIDDEN_CHARACTERS, '')
     .replace(/[. ]+$/, '')
     .trimStart()
-  if (name === '') return 'download'
+  if (name === '') return null
 
   // Windows treats CON, CON.txt and CON.tar.gz all as the device.
   const beforeFirstDot = name.split('.')[0].trim()
@@ -29,6 +27,28 @@ export function cleanFileName(raw: string): string {
     name = name.slice(0, MAX_LENGTH - keptEnding.length) + keptEnding
   }
   return name
+}
+
+/**
+ * Turns a file name from a server or a page into one that is safe on Windows.
+ * The result never contains a path separator and is never empty.
+ */
+export function cleanFileName(raw: string): string {
+  return cleanedOrNull(raw) ?? 'download'
+}
+
+/**
+ * The file name of a video saved from its title: safe on Windows, at most 120 characters
+ * before the ending, and always ending in .mp4. A title with nothing usable in it gives "video".
+ */
+export function videoFileName(title: string): string {
+  const spaced = title
+    .replace(/[\\/]/g, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/\.mp4$/i, '')
+  const cleaned = cleanedOrNull(spaced) ?? 'video'
+  const cut = cleaned.slice(0, VIDEO_NAME_LENGTH).replace(/[. ]+$/, '')
+  return `${cut === '' ? 'video' : cut}.mp4`
 }
 
 /**

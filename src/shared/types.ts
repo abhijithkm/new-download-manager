@@ -39,6 +39,8 @@ export interface DownloadRecord {
   captured: boolean
   /** The type the server named in its first answer, in small letters. Null when it named none. */
   mimeType: string | null
+  /** The video engine's own words for the quality asked for. Null for a download that is not a video. */
+  videoFormat: string | null
   queuePosition: number
   /** ISO 8601 UTC. */
   addedAt: string
@@ -53,8 +55,55 @@ export interface DownloadRow extends DownloadRecord {
 
 export type NewDownload = Omit<DownloadRecord, 'id' | 'queuePosition'>
 
+/** The qualities a video can be asked for, best first. */
+export type VideoQuality = 'best' | '2160p' | '1440p' | '1080p' | '720p' | '480p' | '360p'
+export const VIDEO_QUALITIES: VideoQuality[] = [
+  'best',
+  '2160p',
+  '1440p',
+  '1080p',
+  '720p',
+  '480p',
+  '360p'
+]
+
+/** One quality a video can be had in. */
+export interface VideoChoice {
+  /** The video engine's own words for it. Sent back unchanged to ask for it. */
+  format: string
+  /** "1080p", "720p60", or "Original" when the height is not known. */
+  label: string
+  height: number | null
+  /** null when the site does not say. */
+  totalBytes: number | null
+  /** true when totalBytes is the site's estimate. */
+  approximate: boolean
+}
+
+/** What an address offers, as the Add dialog shows it. */
+export interface VideoOffer {
+  id: number
+  title: string
+  choices: VideoChoice[]
+  /** Index of the choice chosen first. */
+  preferred: number
+}
+
 /** What adding a download answers: the new row's id, or a message to show. */
-export type AddResult = { ok: true; id: number } | { ok: false; message: string }
+export type AddResult =
+  { ok: true; id: number } | { ok: false; message: string; video?: VideoOffer }
+
+export interface VideoEngineStatus {
+  state: 'ready' | 'updating' | 'down'
+  version: string | null
+  /** ISO time of the last finished check. */
+  checkedAt: string | null
+}
+
+export interface VideoUpdateResult {
+  updated: boolean
+  version: string
+}
 
 /** What the window does when a download starts from outside it. */
 export type StartBehaviour = 'show' | 'minimized' | 'tray'
@@ -90,6 +139,8 @@ export interface Settings {
   captureMinSizeKb: number
   /** Sites whose downloads stay with the browser. Host names in lower case. */
   captureOffSites: string[]
+  /** The quality chosen first when an address offers several. */
+  videoQuality: VideoQuality
 }
 
 /**

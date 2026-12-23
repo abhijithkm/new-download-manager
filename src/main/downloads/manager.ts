@@ -715,6 +715,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       sourcePage: d.sourcePage,
       captured: d.captured,
       mimeType: d.mimeType,
+      videoFormat: null,
       addedAt: now().toISOString(),
       finishedAt: null
     })
