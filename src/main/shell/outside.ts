@@ -15,6 +15,30 @@ export function addressFrom(argv: string[]): string | null {
   return null
 }
 
+/** The few things asked of the app window here. Electron's BrowserWindow has them. */
+export interface AppWindow {
+  isVisible(): boolean
+  isMinimized(): boolean
+  minimize(): void
+}
+
+/**
+ * Is the window on screen or on the taskbar? On Windows a minimised window
+ * says that it is not visible, so both questions are asked.
+ */
+export function onScreenOrTaskbar(win: Pick<AppWindow, 'isVisible' | 'isMinimized'>): boolean {
+  return win.isVisible() || win.isMinimized()
+}
+
+/**
+ * Makes sure there is a taskbar button, without putting the window on screen.
+ * minimize() does that for a hidden window too. The window is never shown
+ * first: it would flash onto the screen before it went down to the taskbar.
+ */
+export function sendToTaskbar(win: Pick<AppWindow, 'isMinimized' | 'minimize'>): void {
+  if (!win.isMinimized()) win.minimize()
+}
+
 /** Started by Windows at sign-in: straight to the tray, no window. */
 export function startsHidden(argv: string[]): boolean {
   return argv.includes('--hidden')

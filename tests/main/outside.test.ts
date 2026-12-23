@@ -1,4 +1,48 @@
-import { addressFrom, startsHidden, windowAction } from '../../src/main/shell/outside'
+import {
+  addressFrom,
+  onScreenOrTaskbar,
+  sendToTaskbar,
+  startsHidden,
+  windowAction
+} from '../../src/main/shell/outside'
+
+type WindowStart = 'hidden' | 'on screen' | 'minimised'
+
+interface FakeWindow {
+  /** How many times the window was put on screen. */
+  timesPutOnScreen: number
+  hasTaskbarButton(): boolean
+  isVisible(): boolean
+  isMinimized(): boolean
+  minimize(): void
+  showInactive(): void
+}
+
+/**
+ * A window that behaves as Electron's does on Windows, as measured in the running app:
+ * minimize() gives a hidden window its taskbar button, a minimised window says that it is not
+ * visible, and showInactive() puts a minimised window back on screen.
+ */
+function fakeWindow(start: WindowStart): FakeWindow {
+  let shown = start !== 'hidden'
+  let minimised = start === 'minimised'
+  const win: FakeWindow = {
+    timesPutOnScreen: 0,
+    hasTaskbarButton: () => shown,
+    isVisible: () => shown && !minimised,
+    isMinimized: () => minimised,
+    minimize(): void {
+      shown = true
+      minimised = true
+    },
+    showInactive(): void {
+      shown = true
+      minimised = false
+      win.timesPutOnScreen++
+    }
+  }
+  return win
+}
 
 describe('addressFrom', () => {
   it('finds the web address among the arguments', () => {
@@ -60,5 +104,32 @@ describe('windowAction', () => {
     ['tray', true, 'none']
   ] as const)('%s with the window on screen %j: %s', (behaviour, windowVisible, action) => {
     expect(windowAction(behaviour, windowVisible)).toBe(action)
+  })
+})
+
+describe('sendToTaskbar', () => {
+  it('gives a hidden window its taskbar button without ever putting it on screen', () => {
+    const win = fakeWindow('hidden')
+    sendToTaskbar(win)
+    expect(win.hasTaskbarButton()).toBe(true)
+    expect(win.isMinimized()).toBe(true)
+    expect(win.timesPutOnScreen).toBe(0)
+  })
+
+  it('leaves a window alone that is on the taskbar already', () => {
+    const win = fakeWindow('minimised')
+    sendToTaskbar(win)
+    expect(win.isMinimized()).toBe(true)
+    expect(win.timesPutOnScreen).toBe(0)
+  })
+})
+
+describe('onScreenOrTaskbar', () => {
+  it.each([
+    ['hidden', false],
+    ['on screen', true],
+    ['minimised', true]
+  ] as const)('a window that is %s: %j', (start, expected) => {
+    expect(onScreenOrTaskbar(fakeWindow(start))).toBe(expected)
   })
 })

@@ -27,7 +27,13 @@ import { createScheduler } from './schedule/schedule'
 import { createShutdownWatch } from './schedule/shutdown'
 import { applySettings } from './settings/apply'
 import { createSettings, defaultSettings } from './settings/settings'
-import { addressFrom, startsHidden, windowAction } from './shell/outside'
+import {
+  addressFrom,
+  onScreenOrTaskbar,
+  sendToTaskbar,
+  startsHidden,
+  windowAction
+} from './shell/outside'
 import { openStore } from './store/store'
 import { createUpdater, type UpdateBackend } from './updates/updater'
 
@@ -116,16 +122,12 @@ function showWindow(): void {
 /** Makes sure there is a taskbar button, without putting the window on screen. */
 function minimizeWindow(): void {
   if (!started) return
-  const win = theWindow()
-  win.minimize()
-  if (!win.isVisible()) {
-    win.showInactive()
-    win.minimize()
-  }
+  sendToTaskbar(theWindow())
 }
 
+/** On screen or on the taskbar. */
 function windowIsVisible(): boolean {
-  return !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()
+  return !!mainWindow && !mainWindow.isDestroyed() && onScreenOrTaskbar(mainWindow)
 }
 
 function sendToWindow(channel: string, payload: unknown): void {
