@@ -106,9 +106,10 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
     return check
   }
 
+  /** Never rejects: a note that cannot be written does not change an answer. */
   async function saveCheck(change: Partial<CheckNote>): Promise<void> {
     check = { ...loadCheck(), ...change }
-    await writeFile(checkNotePath, JSON.stringify(check))
+    await writeFile(checkNotePath, JSON.stringify(check)).catch(() => {})
   }
 
   function status(): VideoEngineStatus {
@@ -172,30 +173,46 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
     } catch {
       throw new Error(BUSY)
     }
-    let result: Collected | null = null
+    let result: Collected | null
+    let newRuns: boolean
+    // Held until the copy in place is known to run, so no job starts on an unchecked copy.
     try {
-      result = await deps.engine.selfUpdate()
-    } catch {
-      // Said below as an update that did not finish.
+      // A rejection is said below as an update that did not finish.
+      result = await deps.engine.selfUpdate().catch(() => null)
+      newRuns = await runsOrPutBack()
     } finally {
       release()
     }
-    await deps.engine.init()
     const now = deps.now().toISOString()
     if (result === null || result.code !== 0) {
       await saveCheck({ triedAt: now })
       throw new Error(`${COULD_NOT_UPDATE}: ${failureOf(result)}`)
     }
     const version = deps.engine.version()
-    if (deps.engine.status() !== 'ready' || version === null) {
-      // When the previous copy cannot be put back, the status says what runs now.
-      await copyFile(previous, working).catch(() => {})
-      await deps.engine.init()
+    if (!newRuns || version === null) {
       await saveCheck({ triedAt: now })
       throw new Error(`${COULD_NOT_UPDATE}: ${DOES_NOT_RUN}`)
     }
     await saveCheck({ checkedAt: now, triedAt: now })
     return { updated: version !== before, version }
+  }
+
+  /**
+   * Runs init on the copy in place; when it does not run, puts the previous copy back and runs init again.
+   * Answers whether the copy in place ran. While held the status says 'restarting', so a version tells.
+   */
+  async function runsOrPutBack(): Promise<boolean> {
+    await initEngine()
+    if (deps.engine.version() !== null) return true
+    // When the previous copy cannot be put back, the status says what runs now.
+    await copyFile(previous, working).catch(() => {})
+    await initEngine()
+    return false
+  }
+
+  /** The engine's init, which never rejects; a throw only leaves its status as it is. */
+  async function initEngine(): Promise<void> {
+    await deps.engine.init().catch(() => {})
   }
 
   /** A second call while one runs gets the same answer. */

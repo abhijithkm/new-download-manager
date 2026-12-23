@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { win32 as path } from 'node:path'
 import type { EngineEvent } from '../../src/main/engine/engine'
@@ -49,11 +49,14 @@ function fakeEngine(dataFolder: string): {
   selfUpdate: ReturnType<typeof vi.fn<() => Promise<Collected>>>
   setBusy(value: boolean): void
   isHeld(): boolean
+  /** The calls in order; an init names the version it found. */
+  calls: string[]
 } {
   let state: EngineStatus = 'down'
   let version: string | null = null
   let busy = false
   let held = false
+  const calls: string[] = []
   const listeners = new Set<(e: EngineEvent) => void>()
   const emit = (): void => {
     for (const cb of listeners) cb({ type: 'status', status: held ? 'restarting' : state })
@@ -61,14 +64,17 @@ function fakeEngine(dataFolder: string): {
   const init = vi.fn<() => Promise<void>>(async () => {
     version = await versionIn(workingExe(dataFolder))
     state = version !== null ? 'ready' : 'down'
+    calls.push(`init ${version}`)
     emit()
   })
   const release = vi.fn<() => void>(() => {
+    calls.push('release')
     held = false
     emit()
   })
   const hold = vi.fn<() => () => void>(() => {
     if (busy) throw new Error('busy')
+    calls.push('hold')
     held = true
     emit()
     return release
@@ -81,7 +87,10 @@ function fakeEngine(dataFolder: string): {
       version: () => version,
       busy: () => busy,
       hold,
-      selfUpdate,
+      selfUpdate: (): Promise<Collected> => {
+        calls.push('selfUpdate')
+        return selfUpdate()
+      },
       on(cb): () => void {
         listeners.add(cb)
         return () => void listeners.delete(cb)
@@ -94,7 +103,8 @@ function fakeEngine(dataFolder: string): {
     setBusy: (value) => {
       busy = value
     },
-    isHeld: () => held
+    isHeld: () => held,
+    calls
   }
 }
 
@@ -292,6 +302,7 @@ async function readySetup(): Promise<Setup> {
   await writeFile(s.working, OLD)
   await s.tool.start()
   s.statuses.length = 0
+  s.fake.calls.length = 0
   return s
 }
 
@@ -307,6 +318,7 @@ describe('update', () => {
     })
     expect(await s.tool.update()).toEqual({ updated: true, version: '2026.12.20' })
     expect(heldDuring).toEqual([true])
+    expect(s.fake.calls).toEqual(['hold', 'selfUpdate', 'init 2026.12.20', 'release'])
     expect(s.fake.release).toHaveBeenCalledTimes(1)
     expect(s.fake.isHeld()).toBe(false)
     expect(s.fake.init).toHaveBeenCalledTimes(2)
@@ -442,6 +454,45 @@ describe('update', () => {
     expect(s.statuses[s.statuses.length - 1]).toEqual(s.tool.status())
   })
 
+  it('puts the previous copy back after a failed update that broke it, with the reason', async () => {
+    const s = await readySetup()
+    s.fake.selfUpdate.mockImplementation(async () => {
+      await writeFile(s.working, BROKEN)
+      return collected({
+        code: 1,
+        err: 'ERROR: Unable to obtain version info (<urlopen error [Errno 11001] getaddrinfo failed>)\n'
+      })
+    })
+    await expect(s.tool.update()).rejects.toThrow(
+      /^Could not update the video engine: Could not reach the site$/
+    )
+    expect(working(s)).toBe(OLD)
+    expect(s.fake.calls).toEqual(['hold', 'selfUpdate', 'init null', 'init 2026.12.12', 'release'])
+    expect(readCheck(s)).toEqual({ checkedAt: null, triedAt: NOW.toISOString() })
+    expect(s.tool.status()).toEqual({ state: 'ready', version: '2026.12.12', checkedAt: null })
+  })
+
+  it('answers a good update when the note cannot be written', async () => {
+    const s = await readySetup()
+    await mkdir(path.join(s.dataFolder, 'update-check.json'))
+    s.fake.selfUpdate.mockImplementation(async () => {
+      await writeFile(s.working, NEW)
+      return collected()
+    })
+    expect(await s.tool.update()).toEqual({ updated: true, version: '2026.12.20' })
+    expect(s.fake.isHeld()).toBe(false)
+  })
+
+  it('rejects a failed update with its plain reason when the note cannot be written', async () => {
+    const s = await readySetup()
+    await mkdir(path.join(s.dataFolder, 'update-check.json'))
+    s.fake.selfUpdate.mockResolvedValue(collected({ code: null, timedOut: true }))
+    await expect(s.tool.update()).rejects.toThrow(
+      /^Could not update the video engine: the update server did not answer$/
+    )
+    expect(s.fake.isHeld()).toBe(false)
+  })
+
   it('puts the previous copy back when the new version does not run', async () => {
     const s = await readySetup()
     s.fake.selfUpdate.mockImplementation(async () => {
@@ -453,6 +504,8 @@ describe('update', () => {
     )
     expect(working(s)).toBe(OLD)
     expect(s.fake.init).toHaveBeenCalledTimes(3)
+    // Still held while the copy is checked and the old bytes are put back.
+    expect(s.fake.calls).toEqual(['hold', 'selfUpdate', 'init null', 'init 2026.12.12', 'release'])
     expect(readCheck(s)).toEqual({ checkedAt: null, triedAt: NOW.toISOString() })
     expect(s.tool.status()).toEqual({ state: 'ready', version: '2026.12.12', checkedAt: null })
     expect(s.statuses[s.statuses.length - 1]).toEqual(s.tool.status())

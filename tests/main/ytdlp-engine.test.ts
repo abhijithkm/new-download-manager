@@ -705,6 +705,17 @@ describe('hold', () => {
     await startJob(s)
   })
 
+  it('does not launch a job whose start began just before the hold', async () => {
+    const s = await setup()
+    await ready(s)
+    const started = s.engine.start(spec(s.downloads))
+    const release = s.engine.hold()
+    await expect(started).rejects.toThrow('Video engine is not ready')
+    expect(s.fake.runs).toHaveLength(1)
+    expect(s.engine.busy()).toBe(false)
+    release()
+  })
+
   it('does not resume a paused job while held', async () => {
     const s = await setup()
     await ready(s)

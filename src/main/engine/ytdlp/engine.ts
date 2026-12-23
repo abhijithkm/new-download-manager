@@ -433,7 +433,8 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       if (!spec.continuePartial) await deleteFilesIn(workFolder)
       await mkdir(workFolder, { recursive: true })
       await mkdir(tempFolder, { recursive: true })
-      if (disposed) throw new Error(NOT_READY)
+      // A hold may have been taken while the folders were made: the job is not yet busy then.
+      if (disposed || held) throw new Error(NOT_READY)
       const job: Job = {
         id: `v${nextId++}`,
         spec,
