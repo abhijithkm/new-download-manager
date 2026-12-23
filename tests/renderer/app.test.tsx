@@ -60,6 +60,11 @@ function renderApp(
     downloadUpdate: vi.fn<Api['downloadUpdate']>(async () => {}),
     installUpdate: vi.fn<Api['installUpdate']>(async () => {}),
     cancelShutdown: vi.fn<Api['cancelShutdown']>(async () => {}),
+    // The answer never comes: the Browser link group stays as it is first drawn.
+    browserLinkStatus: vi.fn<Api['browserLinkStatus']>(() => new Promise(() => {})),
+    repairBrowserLink: vi.fn<Api['repairBrowserLink']>(() => new Promise(() => {})),
+    showExtensionFolder: vi.fn<Api['showExtensionFolder']>(async () => {}),
+    onBrowserLinkStatus: vi.fn<Api['onBrowserLinkStatus']>(() => () => {}),
     onSettingsChanged: vi.fn<Api['onSettingsChanged']>((cb) => {
       settingsChanged = cb
       return () => {

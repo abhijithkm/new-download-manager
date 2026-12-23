@@ -1,21 +1,25 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   ArrowLeft,
   CalendarClock,
   Download,
-  FileX,
   FolderTree,
   Gauge,
+  Globe,
+  Puzzle,
   RefreshCw,
   type LucideIcon
 } from 'lucide-react'
+import { BROWSER_LABELS, LINKED_BROWSERS } from '../../../shared/capture'
 import {
   CATEGORY_LABELS,
+  type BrowserLinkStatus,
   type Category,
   type Settings,
   type StartBehaviour,
   type UpdateStatus
 } from '../../../shared/types'
+import { reasonOf } from '../lib/reason'
 import { Modal } from './Modal'
 
 interface Props {
@@ -47,10 +51,6 @@ const START_CHOICES: { value: StartBehaviour; label: string }[] = [
   { value: 'tray', label: 'Minimize to system tray' }
 ]
 
-function reasonOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
-}
-
 /** What was typed, as a number. Nothing typed is no number: the main process refuses it with the reason. */
 function numberFrom(text: string): number {
   return text.trim() === '' ? Number.NaN : Number(text)
@@ -63,6 +63,11 @@ function endingsFrom(text: string): string[] {
     .map((part) => part.replace(/^\.+/, '').toLowerCase())
     .filter((ending) => ending !== '')
   return [...new Set(endings)]
+}
+
+/** "a.test, b.test" as ['a.test', 'b.test']. Whether each is a site name, the main process decides. */
+function sitesFrom(text: string): string[] {
+  return [...new Set(text.split(/[\s,;]+/).filter((site) => site !== ''))]
 }
 
 function usualFolder(baseFolder: string, category: Category): string {
@@ -454,6 +459,118 @@ function Updates({ update, automatic, active, onAutomatic }: UpdatesProps): Reac
   )
 }
 
+/** The word for where one browser's link stands, and the class that colours it. */
+function linkWord(browser: { registered: boolean; connected: boolean }): {
+  word: string
+  tone: string
+} {
+  if (browser.connected) return { word: 'Connected', tone: 'connected' }
+  return browser.registered
+    ? { word: 'Not connected', tone: 'waiting' }
+    : { word: 'Not linked', tone: 'missing' }
+}
+
+/** Asks where the link stands when the screen opens, and listens while it is open. */
+function BrowserLink(): React.JSX.Element {
+  /** null until the main process has said where the link stands. */
+  const [status, setStatus] = useState<BrowserLinkStatus | null>(null)
+  const [repairing, setRepairing] = useState(false)
+  const [repaired, setRepaired] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  useEffect(() => {
+    const api = window.api
+    let live = true
+    // What the main process says by itself is newer than its answer to the first question.
+    let pushed = false
+    const off = api.onBrowserLinkStatus((next) => {
+      pushed = true
+      setStatus(next)
+    })
+    api
+      .browserLinkStatus()
+      .then((first) => {
+        if (live && !pushed) setStatus(first)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+      off()
+    }
+  }, [])
+
+  function repair(): void {
+    setRepairing(true)
+    setRepaired(false)
+    setProblem(null)
+    window.api
+      .repairBrowserLink()
+      .then(
+        (now) => {
+          setStatus(now)
+          setRepaired(true)
+        },
+        (err: unknown) => {
+          setProblem(reasonOf(err))
+          // A repair that failed for one browser may have worked for the others.
+          window.api.browserLinkStatus().then(setStatus, () => {})
+        }
+      )
+      .finally(() => setRepairing(false))
+  }
+
+  function showFolder(): void {
+    setProblem(null)
+    window.api.showExtensionFolder().catch((err: unknown) => setProblem(reasonOf(err)))
+  }
+
+  return (
+    <Group
+      title="Browser link"
+      lead="The browser extension hands downloads to this app. Load it once in each browser: open the browser's Extensions page, switch on Developer mode, choose Load unpacked and pick the extension folder."
+      icon={Puzzle}
+      tone="tone-blue"
+    >
+      {status && (
+        <>
+          <ul className="link-lines" aria-label="Browsers">
+            {LINKED_BROWSERS.map((browser) => {
+              const { word, tone } = linkWord(status.browsers[browser])
+              return (
+                <li className="link-line" key={browser}>
+                  <span className="link-browser">{BROWSER_LABELS[browser]}</span>{' '}
+                  <span className={`pill link-word ${tone}`}>{word}</span>
+                </li>
+              )
+            })}
+          </ul>
+          <p className="link-folder">
+            Extension folder: <span>{status.extensionFolder}</span>
+          </p>
+        </>
+      )}
+      <div className="group-actions">
+        <button type="button" className="button" disabled={repairing} onClick={repair}>
+          Repair browser link
+        </button>
+        <button type="button" className="button" onClick={showFolder}>
+          Show extension folder
+        </button>
+      </div>
+      {repaired && (
+        <p className="link-note" role="status">
+          Browser link repaired. Restart the browser if it still says Not connected.
+        </p>
+      )}
+      {problem && (
+        <p role="alert" className="field-error link-problem">
+          {problem}
+        </p>
+      )}
+    </Group>
+  )
+}
+
 // ---- The screen -------------------------------------------------------------
 
 export function SettingsScreen({
@@ -574,15 +691,45 @@ export function SettingsScreen({
           />
         </Group>
 
-        <Group title="File types" icon={FileX} tone="tone-rose">
+        <Group title="Capture" icon={Globe} tone="tone-rose">
+          <Tick
+            label="Capture downloads from the browser"
+            hint="When this is off, the browser downloads everything itself."
+            checked={settings.captureOn}
+            onSave={(on) => onChange({ captureOn: on })}
+          />
           <Field
             label="Blocked file types"
-            hint="File endings separated by commas, for example pdf, txt. Browser capture leaves these files to the browser. Capture comes with the browser extension, so the list has no effect yet."
+            hint="File endings separated by commas, for example pdf, txt. The browser keeps these files."
             placeholder="pdf, txt"
             value={settings.blockedTypes.join(', ')}
             onSave={(text) => onChange({ blockedTypes: endingsFrom(text) })}
           />
+          <Tick
+            label="Leave small files to the browser"
+            checked={settings.captureMinSizeOn}
+            onSave={(on) => onChange({ captureMinSizeOn: on })}
+          />
+          <Field
+            label="Smaller than (KB)"
+            hint="1024 KB is 1 MB. A file whose size the browser does not know is captured."
+            type="number"
+            size="short"
+            min={1}
+            max={1000000}
+            value={String(settings.captureMinSizeKb)}
+            onSave={(text) => onChange({ captureMinSizeKb: numberFrom(text) })}
+          />
+          <Field
+            label="Sites where capture is off"
+            hint="Site names separated by commas. The extension's button in the browser adds the site you are on."
+            placeholder="example.com"
+            value={settings.captureOffSites.join(', ')}
+            onSave={(text) => onChange({ captureOffSites: sitesFrom(text) })}
+          />
         </Group>
+
+        <BrowserLink />
 
         <Group
           title="Folders by type"

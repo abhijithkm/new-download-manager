@@ -1,4 +1,11 @@
-import type { AddResult, DownloadRow, EngineStatus, Settings, UpdateStatus } from './types'
+import type {
+  AddResult,
+  BrowserLinkStatus,
+  DownloadRow,
+  EngineStatus,
+  Settings,
+  UpdateStatus
+} from './types'
 
 /** Everything the window can ask the main process for. Exposed as window.api. */
 export interface Api {
@@ -34,6 +41,13 @@ export interface Api {
   /** Stops the "shut down when done" countdown. */
   cancelShutdown(): Promise<void>
 
+  /** Where the link to each browser stands, and where the extension's files lie. */
+  browserLinkStatus(): Promise<BrowserLinkStatus>
+  /** Writes the browser link again and answers where it stands then. Rejects with the reason when it could not. */
+  repairBrowserLink(): Promise<BrowserLinkStatus>
+  /** Opens the extension folder in Explorer. */
+  showExtensionFolder(): Promise<void>
+
   /** Each returns a function that stops the updates. */
   onDownloadsChanged(cb: (rows: DownloadRow[]) => void): () => void
   onEngineStatus(cb: (s: EngineStatus) => void): () => void
@@ -41,6 +55,8 @@ export interface Api {
   onUpdateStatus(cb: (status: UpdateStatus) => void): () => void
   /** Seconds until Windows shuts down, or null when no countdown runs. */
   onShutdownCountdown(cb: (secondsLeft: number | null) => void): () => void
+  /** A browser came, went, or said which one it is. */
+  onBrowserLinkStatus(cb: (status: BrowserLinkStatus) => void): () => void
 }
 
 export const CHANNELS = {
@@ -65,6 +81,9 @@ export const CHANNELS = {
   downloadUpdate: 'update:download',
   installUpdate: 'update:install',
   cancelShutdown: 'shutdown:cancel',
+  linkStatus: 'link:status',
+  repairLink: 'link:repair',
+  showExtensionFolder: 'link:showFolder',
   /** Main to window: the whole list after a change. */
   changed: 'downloads:changed',
   /** Main to window: the engine's new status. */
@@ -74,5 +93,7 @@ export const CHANNELS = {
   /** Main to window: the updater's new status. */
   updateChanged: 'update:changed',
   /** Main to window: seconds left before shut-down, or null. */
-  shutdownCountdown: 'shutdown:countdown'
+  shutdownCountdown: 'shutdown:countdown',
+  /** Main to window: where the browser link stands after a change. */
+  linkChanged: 'link:changed'
 } as const

@@ -1,3 +1,5 @@
+import type { LinkedBrowser } from './capture'
+
 export type DownloadStatus = 'queued' | 'running' | 'paused' | 'done' | 'failed'
 export type Category =
   'video' | 'music' | 'documents' | 'programs' | 'archives' | 'torrents' | 'other'
@@ -98,6 +100,17 @@ export interface UpdateStatus {
   message: string | null
   /** When a check last found nothing newer. ISO 8601 UTC. */
   checkedAt: string | null
+}
+
+/** Where the link to the browsers stands, for the Settings screen. */
+export interface BrowserLinkStatus {
+  /**
+   * registered: the browser's registry key leads to this copy of the app.
+   * connected: a browser of that name is linked right now.
+   */
+  browsers: Record<LinkedBrowser, { registered: boolean; connected: boolean }>
+  /** Where the extension's files lie: the folder to pick with "Load unpacked". */
+  extensionFolder: string
 }
 
 export type CategoryRules = Record<Exclude<Category, 'other'>, string[]>

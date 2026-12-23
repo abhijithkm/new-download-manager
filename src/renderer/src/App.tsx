@@ -18,19 +18,11 @@ import { SettingsScreen } from './components/SettingsScreen'
 import { ShutdownDialog } from './components/ShutdownDialog'
 import { SummaryTiles } from './components/SummaryTiles'
 import { Toolbar } from './components/Toolbar'
+import { reasonOf } from './lib/reason'
 import { countByCategory, summarize } from './lib/summary'
 
 const NO_ROWS: RowData[] = []
 const NO_SELECTION: ReadonlySet<number> = new Set()
-
-/** The plain reason inside an error that came back from the main process. */
-function reasonOf(err: unknown): string {
-  const text = err instanceof Error ? err.message : String(err)
-  return (
-    text.replace(/^Error invoking remote method '[^']*': /, '').replace(/^Error: /, '') ||
-    'Something went wrong'
-  )
-}
 
 function App(): React.JSX.Element {
   /** null until the first list has arrived. */

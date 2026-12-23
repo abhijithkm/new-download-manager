@@ -1,10 +1,20 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { defaultSettings } from '../../src/main/settings/settings'
 import { SettingsScreen } from '../../src/renderer/src/components/SettingsScreen'
-import type { Settings, UpdateStatus } from '../../src/shared/types'
+import type { BrowserLinkStatus, Settings, UpdateStatus } from '../../src/shared/types'
 
 const SAVED = defaultSettings('C:\\Users\\me\\Downloads')
+const EXTENSION_FOLDER = 'C:\\Users\\me\\AppData\\Roaming\\download-manager\\extension'
+/** One browser in each of the three cases. */
+const LINK: BrowserLinkStatus = {
+  browsers: {
+    chrome: { registered: true, connected: true },
+    edge: { registered: true, connected: false },
+    brave: { registered: false, connected: false }
+  },
+  extensionFolder: EXTENSION_FOLDER
+}
 const UPDATE: UpdateStatus = {
   state: 'idle',
   currentVersion: '0.2.0',
@@ -22,21 +32,51 @@ interface Shown {
     checkForUpdates: ReturnType<typeof vi.fn>
     downloadUpdate: ReturnType<typeof vi.fn>
     installUpdate: ReturnType<typeof vi.fn>
+    browserLinkStatus: ReturnType<typeof vi.fn>
+    repairBrowserLink: ReturnType<typeof vi.fn>
+    showExtensionFolder: ReturnType<typeof vi.fn>
+    onBrowserLinkStatus: ReturnType<typeof vi.fn>
+    /** What the screen calls to stop hearing about the link. */
+    stopLinkStatus: ReturnType<typeof vi.fn>
   }
   /** Shows the screen again with other saved settings, as after a save. */
   saved(settings: Partial<Settings>): void
+  /** The main process says where the browser link stands now. */
+  pushLink(status: BrowserLinkStatus): void
+  /** The screen goes away. */
+  close(): void
 }
 
 function show(
-  over: { settings?: Partial<Settings>; update?: Partial<UpdateStatus>; active?: number } = {}
+  over: {
+    settings?: Partial<Settings>
+    update?: Partial<UpdateStatus>
+    active?: number
+    /** Where the browser link stands. Without it the answer never comes, and the screen stays as first drawn. */
+    link?: BrowserLinkStatus
+  } = {}
 ): Shown {
   const onChange = vi.fn(async () => {})
   const onBack = vi.fn()
+  let linkChanged: ((status: BrowserLinkStatus) => void) | null = null
+  const stopLinkStatus = vi.fn(() => {
+    linkChanged = null
+  })
   const api = {
     pickFolder: vi.fn(async () => 'D:\\Films'),
     checkForUpdates: vi.fn(async () => {}),
     downloadUpdate: vi.fn(async () => {}),
-    installUpdate: vi.fn(async () => {})
+    installUpdate: vi.fn(async () => {}),
+    browserLinkStatus: vi.fn(() =>
+      over.link ? Promise.resolve(over.link) : new Promise<BrowserLinkStatus>(() => {})
+    ),
+    repairBrowserLink: vi.fn(async () => over.link ?? LINK),
+    showExtensionFolder: vi.fn(async () => {}),
+    onBrowserLinkStatus: vi.fn((cb: (status: BrowserLinkStatus) => void) => {
+      linkChanged = cb
+      return stopLinkStatus
+    }),
+    stopLinkStatus
   }
   window.api = api as never
   const update = { ...UPDATE, ...over.update }
@@ -54,7 +94,9 @@ function show(
     onChange,
     onBack,
     api,
-    saved: (settings) => view.rerender(element({ ...SAVED, ...over.settings, ...settings }))
+    saved: (settings) => view.rerender(element({ ...SAVED, ...over.settings, ...settings })),
+    pushLink: (status) => act(() => linkChanged?.(status)),
+    close: () => view.unmount()
   }
 }
 
@@ -72,7 +114,8 @@ describe('the screen', () => {
       'Downloads',
       'Speed limit',
       'Schedule',
-      'File types',
+      'Capture',
+      'Browser link',
       'Folders by type',
       'Updates'
     ])
@@ -305,7 +348,42 @@ describe('folders', () => {
   })
 })
 
-describe('file types', () => {
+describe('capture', () => {
+  it('has its four controls, showing what is saved and what each is for', () => {
+    show({
+      settings: { blockedTypes: ['pdf', 'exe'], captureMinSizeKb: 300, captureOffSites: ['a.test'] }
+    })
+    const capture = screen.getByLabelText('Capture downloads from the browser')
+    expect(capture).toBeChecked()
+    expect(capture).toHaveAccessibleDescription(
+      'When this is off, the browser downloads everything itself.'
+    )
+    const blocked = screen.getByLabelText('Blocked file types')
+    expect(blocked).toHaveValue('pdf, exe')
+    expect(blocked).toHaveAccessibleDescription(
+      'File endings separated by commas, for example pdf, txt. The browser keeps these files.'
+    )
+    expect(screen.getByLabelText('Leave small files to the browser')).not.toBeChecked()
+    expect(screen.getByLabelText('Smaller than (KB)')).toHaveValue(300)
+    const sites = screen.getByLabelText('Sites where capture is off')
+    expect(sites).toHaveValue('a.test')
+    expect(sites).toHaveAttribute('placeholder', 'example.com')
+    expect(sites).toHaveAccessibleDescription(
+      "Site names separated by commas. The extension's button in the browser adds the site you are on."
+    )
+  })
+
+  it('no longer says that the list of file types has no effect', () => {
+    show()
+    expect(screen.queryByText(/so the list has no effect yet/)).toBeNull()
+  })
+
+  it('switches capture off at once', async () => {
+    const { onChange } = show()
+    await user.click(screen.getByLabelText('Capture downloads from the browser'))
+    expect(onChange).toHaveBeenCalledWith({ captureOn: false })
+  })
+
   it('sends the endings typed as "PDF, zip" as a tidy list', async () => {
     const { onChange } = show()
     await user.type(screen.getByLabelText('Blocked file types'), 'PDF, zip')
@@ -313,12 +391,187 @@ describe('file types', () => {
     expect(onChange).toHaveBeenCalledWith({ blockedTypes: ['pdf', 'zip'] })
   })
 
-  it('shows the saved list and says what uses it', () => {
-    show({ settings: { blockedTypes: ['pdf', 'exe'] } })
-    expect(screen.getByLabelText('Blocked file types')).toHaveValue('pdf, exe')
-    expect(screen.getByLabelText('Blocked file types')).toHaveAccessibleDescription(
-      /browser capture/i
+  it('switches "Leave small files to the browser" on at once', async () => {
+    const { onChange } = show()
+    await user.click(screen.getByLabelText('Leave small files to the browser'))
+    expect(onChange).toHaveBeenCalledWith({ captureMinSizeOn: true })
+  })
+
+  it('saves the smallest size in KB', async () => {
+    const { onChange } = show()
+    const field = screen.getByLabelText('Smaller than (KB)')
+    await user.clear(field)
+    await user.type(field, '500')
+    await user.tab()
+    expect(onChange).toHaveBeenCalledWith({ captureMinSizeKb: 500 })
+  })
+
+  it('saves the sites as a list', async () => {
+    const { onChange } = show()
+    await user.type(
+      screen.getByLabelText('Sites where capture is off'),
+      'example.com, docs.example.com'
     )
+    await user.tab()
+    expect(onChange).toHaveBeenCalledWith({ captureOffSites: ['example.com', 'docs.example.com'] })
+  })
+
+  it('takes sites with spaces or semicolons between them, each once', async () => {
+    const { onChange } = show()
+    await user.type(screen.getByLabelText('Sites where capture is off'), ' a.test  b.test;a.test, ')
+    await user.tab()
+    expect(onChange).toHaveBeenCalledWith({ captureOffSites: ['a.test', 'b.test'] })
+  })
+
+  it('empties the list of sites when the field is emptied', async () => {
+    const { onChange } = show({ settings: { captureOffSites: ['a.test'] } })
+    await user.clear(screen.getByLabelText('Sites where capture is off'))
+    await user.tab()
+    expect(onChange).toHaveBeenCalledWith({ captureOffSites: [] })
+  })
+
+  it('shows why a site was refused next to its field, and puts the saved list back', async () => {
+    const { onChange } = show({ settings: { captureOffSites: ['a.test'] } })
+    onChange.mockRejectedValue(
+      new Error('Site names look like example.com, without http:// or a path')
+    )
+    const field = screen.getByLabelText('Sites where capture is off')
+    await user.type(field, ', b.test/files')
+    await user.tab()
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Site names look like example.com, without http:// or a path'
+    )
+    expect(field).toHaveValue('a.test')
+    expect(field).toHaveAccessibleDescription(/Site names look like example\.com/)
+  })
+})
+
+describe('browser link', () => {
+  /** The lines of the three browsers, as they read. */
+  function lines(): string[] {
+    return within(screen.getByRole('list', { name: 'Browsers' }))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent ?? '')
+  }
+
+  it('says how the extension gets into a browser', () => {
+    show()
+    expect(
+      screen.getByText(
+        "The browser extension hands downloads to this app. Load it once in each browser: open the browser's Extensions page, switch on Developer mode, choose Load unpacked and pick the extension folder."
+      )
+    ).toBeVisible()
+  })
+
+  it('has a line for each browser, with the three words for the three cases', async () => {
+    show({ link: LINK })
+    await screen.findByRole('list', { name: 'Browsers' })
+    expect(lines()).toEqual(['Chrome Connected', 'Edge Not connected', 'Brave Not linked'])
+  })
+
+  it('shows where the extension folder is', async () => {
+    show({ link: LINK })
+    expect(await screen.findByText(EXTENSION_FOLDER)).toBeVisible()
+  })
+
+  it('has no lines to show before it knows where the link stands', () => {
+    show()
+    expect(screen.queryByRole('list', { name: 'Browsers' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Repair browser link' })).toBeEnabled()
+  })
+
+  it('changes a line when the main process says the link has changed', async () => {
+    const { pushLink } = show({ link: LINK })
+    await screen.findByRole('list', { name: 'Browsers' })
+    pushLink({
+      ...LINK,
+      browsers: { ...LINK.browsers, edge: { registered: true, connected: true } }
+    })
+    expect(lines()).toEqual(['Chrome Connected', 'Edge Connected', 'Brave Not linked'])
+  })
+
+  it('shows what the main process says also when it was never asked successfully', () => {
+    const { pushLink } = show()
+    pushLink(LINK)
+    expect(lines()).toEqual(['Chrome Connected', 'Edge Not connected', 'Brave Not linked'])
+  })
+
+  it('repairs the link, shows where it stands now and says what to do next', async () => {
+    const { api } = show({ link: LINK })
+    await screen.findByRole('list', { name: 'Browsers' })
+    api.repairBrowserLink.mockResolvedValue({
+      ...LINK,
+      browsers: { ...LINK.browsers, brave: { registered: true, connected: false } }
+    })
+    await user.click(screen.getByRole('button', { name: 'Repair browser link' }))
+    expect(api.repairBrowserLink).toHaveBeenCalledTimes(1)
+    expect(
+      await screen.findByText(
+        'Browser link repaired. Restart the browser if it still says Not connected.'
+      )
+    ).toBeVisible()
+    expect(lines()).toEqual(['Chrome Connected', 'Edge Not connected', 'Brave Not connected'])
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows in plain words why a repair failed, and where the link stands after it', async () => {
+    const { api } = show({ link: LINK })
+    await screen.findByRole('list', { name: 'Browsers' })
+    // The way a refusal from the main process arrives in the window.
+    api.repairBrowserLink.mockRejectedValue(
+      new Error(
+        "Error invoking remote method 'link:repair': Error: Could not write the browser link for Edge"
+      )
+    )
+    api.browserLinkStatus.mockResolvedValue({
+      ...LINK,
+      browsers: { ...LINK.browsers, brave: { registered: true, connected: false } }
+    })
+    await user.click(screen.getByRole('button', { name: 'Repair browser link' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /^Could not write the browser link for Edge$/
+    )
+    expect(screen.queryByText(/Browser link repaired/)).toBeNull()
+    await waitFor(() => expect(lines()[2]).toBe('Brave Not connected'))
+  })
+
+  it('takes the "repaired" line away when the next repair fails', async () => {
+    const { api } = show({ link: LINK })
+    await screen.findByRole('list', { name: 'Browsers' })
+    await user.click(screen.getByRole('button', { name: 'Repair browser link' }))
+    await screen.findByText(/Browser link repaired/)
+    api.repairBrowserLink.mockRejectedValue(new Error('Could not write the browser link for Edge'))
+    await user.click(screen.getByRole('button', { name: 'Repair browser link' }))
+    await screen.findByRole('alert')
+    expect(screen.queryByText(/Browser link repaired/)).toBeNull()
+  })
+
+  it('opens the extension folder', async () => {
+    const { api } = show()
+    await user.click(screen.getByRole('button', { name: 'Show extension folder' }))
+    expect(api.showExtensionFolder).toHaveBeenCalledTimes(1)
+  })
+
+  it('says why the extension folder could not be opened', async () => {
+    const { api } = show()
+    api.showExtensionFolder.mockRejectedValue(new Error('The folder is not there yet'))
+    await user.click(screen.getByRole('button', { name: 'Show extension folder' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The folder is not there yet')
+  })
+
+  it('has outlined buttons only: the one solid button of the screen is not here', () => {
+    show()
+    for (const name of ['Repair browser link', 'Show extension folder']) {
+      expect(screen.getByRole('button', { name })).not.toHaveClass('strong')
+    }
+  })
+
+  it('stops listening when the screen goes away', () => {
+    const { api, close } = show()
+    expect(api.onBrowserLinkStatus).toHaveBeenCalledTimes(1)
+    expect(api.stopLinkStatus).not.toHaveBeenCalled()
+    close()
+    expect(api.stopLinkStatus).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -960,6 +960,73 @@ select {
   padding: 12px 0 14px;
 }
 
+/* Browser link: one line per browser, with where its link stands. */
+.link-lines {
+  padding: 8px 0;
+  border-top: 1px solid var(--card-border);
+  list-style: none;
+}
+
+.link-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+/* As wide as the names under Folders by type, so the words stand in one column. */
+.link-browser {
+  width: 96px;
+  font-weight: 600;
+}
+
+/* The three words stand in pills of one width. */
+.link-word {
+  min-width: 108px;
+}
+
+.link-word.connected {
+  background: var(--green-bg);
+  color: var(--green-text);
+}
+
+/* Linked, but the browser is closed or has not loaded the extension. */
+.link-word.waiting {
+  background: var(--neutral-bg);
+  color: var(--text-muted);
+}
+
+/* Nothing leads from this browser to the app: "Repair browser link" writes it. */
+.link-word.missing {
+  background: var(--orange-bg);
+  color: var(--orange-text);
+}
+
+.link-folder {
+  padding-top: 12px;
+  border-top: 1px solid var(--card-border);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+/* A long path breaks where it must, so it can be read and copied whole. */
+.link-folder span {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.link-note,
+.link-problem {
+  margin: 0;
+  padding-bottom: 14px;
+}
+
+.link-note {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--green-text);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .progress-fill {
     transition: none;
