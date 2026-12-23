@@ -523,6 +523,40 @@ describe('setSpeedLimit', () => {
     const third = await startJob(s, { fileName: 'Three.mp4' })
     expect(limitIn(third.run.args)).toBeNull()
   })
+
+  it('gives a resumed job the limit that holds now', async () => {
+    const s = await setup()
+    await ready(s)
+    const { id } = await startJob(s)
+    await s.engine.pause(id)
+    await s.engine.setSpeedLimit(65536)
+    await s.engine.resume(id)
+    const again = await s.fake.next()
+    expect(again.args).toEqual(jobArgs(spec(s.downloads), { tools: TOOLS, limitBps: 65536 }))
+  })
+
+  it('gives a resumed job no limit once the limit is off', async () => {
+    const s = await setup()
+    await ready(s)
+    await s.engine.setSpeedLimit(65536)
+    const { id } = await startJob(s)
+    await s.engine.pause(id)
+    await s.engine.setSpeedLimit(null)
+    await s.engine.resume(id)
+    const again = await s.fake.next()
+    expect(again.args).toEqual(jobArgs(spec(s.downloads), { tools: TOOLS, limitBps: null }))
+  })
+
+  it('starts a job again with its first arguments', async () => {
+    const s = await setup()
+    await ready(s)
+    const { run } = await startJob(s)
+    await s.engine.setSpeedLimit(65536)
+    run.end(1)
+    const again = await s.fake.next()
+    expect(s.wait).toHaveBeenCalledWith(2000)
+    expect(again.args).toEqual(run.args)
+  })
 })
 
 describe('leftovers', () => {
