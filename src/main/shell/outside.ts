@@ -68,13 +68,35 @@ export function createOutsideAdd(deps: OutsideAddDeps): (address: string) => voi
       .addUrl(address)
       .then((result) => {
         if (!result.ok) return deps.notify('Download not added', result.message)
-        const action = windowAction(deps.behaviour(), deps.windowOnScreenOrTaskbar())
-        if (action === 'show') return deps.showWindow()
-        if (action === 'minimize') deps.windowToTaskbar()
-        deps.notify('Download started', deps.fileNameOf(result.id) ?? address)
+        announceOutside(deps, result.id, address, 'Download started')
       })
       .catch(() => deps.notify('Download not added', address))
   }
+}
+
+/**
+ * A download was added from outside the window: the window does what Settings says,
+ * and unless it comes forward a notification names the file under this title.
+ * fallbackName is what the notification names when the row is no longer in the list.
+ */
+export function announceOutside(
+  deps: Pick<
+    OutsideAddDeps,
+    | 'behaviour'
+    | 'windowOnScreenOrTaskbar'
+    | 'showWindow'
+    | 'windowToTaskbar'
+    | 'fileNameOf'
+    | 'notify'
+  >,
+  id: number,
+  fallbackName: string,
+  title: string
+): void {
+  const action = windowAction(deps.behaviour(), deps.windowOnScreenOrTaskbar())
+  if (action === 'show') return deps.showWindow()
+  if (action === 'minimize') deps.windowToTaskbar()
+  deps.notify(title, deps.fileNameOf(id) ?? fallbackName)
 }
 
 /** Started by Windows at sign-in: straight to the tray, no window. */

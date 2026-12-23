@@ -1,6 +1,7 @@
 import type { AddResult, StartBehaviour } from '../../src/shared/types'
 import {
   addressFrom,
+  announceOutside,
   createOutsideAdd,
   onScreenOrTaskbar,
   sendToTaskbar,
@@ -201,6 +202,49 @@ describe('adding from outside the window', () => {
     r.add('https://h/a.zip')
     await r.answer()
     expect(r.seen).toEqual(['Download not added: https://h/a.zip'])
+  })
+})
+
+describe('announceOutside', () => {
+  function announce(
+    behaviour: StartBehaviour,
+    over: { windowThere?: boolean; id?: number } = {}
+  ): string[] {
+    const seen: string[] = []
+    announceOutside(
+      {
+        behaviour: () => behaviour,
+        windowOnScreenOrTaskbar: () => over.windowThere ?? false,
+        showWindow: () => seen.push('show window'),
+        windowToTaskbar: () => seen.push('window to taskbar'),
+        fileNameOf: (id) => (id === 7 ? 'a.zip' : undefined),
+        notify: (title, body) => seen.push(`${title}: ${body}`)
+      },
+      over.id ?? 7,
+      'https://h/get',
+      'Saved for later'
+    )
+    return seen
+  }
+
+  it('"Minimize to system tray" notifies under the given title with the file name of the row', () => {
+    expect(announce('tray')).toEqual(['Saved for later: a.zip'])
+  })
+
+  it('"Show window" brings the window forward and sends no notification', () => {
+    expect(announce('show')).toEqual(['show window'])
+  })
+
+  it('"Minimized" puts a hidden window on the taskbar and notifies', () => {
+    expect(announce('minimized')).toEqual(['window to taskbar', 'Saved for later: a.zip'])
+  })
+
+  it('"Minimized" leaves a window alone that is on screen or on the taskbar', () => {
+    expect(announce('minimized', { windowThere: true })).toEqual(['Saved for later: a.zip'])
+  })
+
+  it('names what it was given when the row is not in the list', () => {
+    expect(announce('tray', { id: 8 })).toEqual(['Saved for later: https://h/get'])
   })
 })
 
