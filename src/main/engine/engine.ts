@@ -12,6 +12,8 @@ export interface EngineJobSpec {
    * file that is already there.
    */
   continuePartial: boolean
+  /** The chosen quality of a video, in the engine's own words; null for a plain file. */
+  videoFormat: string | null
 }
 
 export type EngineEvent =

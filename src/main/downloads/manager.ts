@@ -480,7 +480,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           fileName: row.fileName,
           connections: store.getSetting('connectionsPerDownload'),
           headers: headersToSend(row),
-          continuePartial
+          continuePartial,
+          videoFormat: row.videoFormat
         })
         if (continuePartial) fromZero.delete(id)
         else fromZero.add(id)

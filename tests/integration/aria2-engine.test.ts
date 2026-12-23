@@ -73,7 +73,15 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
   }
 
   function spec(url: string, name: string): EngineJobSpec {
-    return { url, folder, fileName: name, connections: 4, headers: {}, continuePartial: false }
+    return {
+      url,
+      folder,
+      fileName: name,
+      connections: 4,
+      headers: {},
+      continuePartial: false,
+      videoFormat: null
+    }
   }
 
   beforeEach(async () => {
