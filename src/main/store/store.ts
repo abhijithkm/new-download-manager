@@ -129,6 +129,10 @@ function upgrade(db: DatabaseSync): void {
     for (const [name, add] of Object.entries(LATER_COLUMNS)) {
       if (!present.has(name)) db.exec(add)
     }
+    // Before the "captured" column was there, a download was from a browser if it had a page.
+    if (!present.has('captured')) {
+      db.exec('update downloads set captured = 1 where source_page is not null')
+    }
     const found = db.prepare('PRAGMA user_version').get() as { user_version: number }
     if (Number(found.user_version) < SCHEMA_VERSION) {
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)

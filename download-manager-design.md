@@ -380,7 +380,9 @@ name, folder, category, size, status, engine, engine job id, added and
 finished times, error text, the request headers needed to resume, and for a
 download from a browser: that it is one, the page it came from and the type
 of the server's first answer) and one for settings. The list in the window
-is read from here, so it is complete after a restart.
+is read from here, so it is complete after a restart. A database written by
+an older version is brought up to date when it is opened: what is missing is
+added, and a download in it that has a source page is one from a browser.
 
 ### 7.7 Browser extension
 

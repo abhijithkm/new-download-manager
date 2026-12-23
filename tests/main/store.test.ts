@@ -180,7 +180,8 @@ it('keeps whether a download came from a browser, and the type of its first answ
 })
 
 it('adds what it keeps about a download from a browser to a database that has only its page', () => {
-  // A database of this same version, from before those two columns were there.
+  // A database of this same version, from before those two columns were there. Until
+  // then a download was from a browser if it had a page, so that is how its rows are read.
   store.close()
   const old = join(dir, 'old.db')
   const db = new DatabaseSync(old)
@@ -197,18 +198,24 @@ it('adds what it keeps about a download from a browser to a database that has on
     insert into downloads (url, file_name, folder, category, total_bytes, done_bytes, status,
       engine, headers, queue_position, added_at, source_page)
       values ('https://h/a.zip', 'a.zip', 'C:\\dl', 'archives', 1000, 400, 'paused', 'aria2',
-      '{}', 1, '2026-12-22T00:00:00.000Z', 'https://page.test/dl');
+      '{}', 1, '2026-12-22T00:00:00.000Z', 'https://page.test/dl'),
+      ('https://h/b.zip', 'b.zip', 'C:\\dl', 'archives', 1000, 400, 'paused', 'aria2',
+      '{}', 2, '2026-12-22T00:00:00.000Z', null);
     PRAGMA user_version = 3;
   `)
   db.close()
 
   store = openStore(old, defaults)
   expect(store.listDownloads()).toMatchObject([
-    { fileName: 'a.zip', sourcePage: 'https://page.test/dl', captured: false, mimeType: null }
+    { fileName: 'a.zip', sourcePage: 'https://page.test/dl', captured: true, mimeType: null },
+    { fileName: 'b.zip', sourcePage: null, captured: false, mimeType: null }
   ])
-  // Opening it a second time must not try to add the columns again.
+  // Opening it a second time must not try to add the columns again, and reads no row anew:
+  // one that is marked as added by hand by then stays so, whatever page it has.
+  store.updateDownload(store.listDownloads()[0].id, { captured: false })
   store.close()
   store = openStore(old, defaults)
+  expect(store.listDownloads()[0]).toMatchObject({ fileName: 'a.zip', captured: false })
   expect(store.insertDownload(sample({ captured: true })).captured).toBe(true)
 })
 
