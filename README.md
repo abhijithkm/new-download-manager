@@ -95,15 +95,17 @@ Notes on the schedule group:
 
 ## Updates
 
-The installed app looks at this repository's releases 10 seconds after it starts and every
-6 hours after that.
+The installed app updates itself from this repository's releases.
 
-- With **Update automatically** on (the default), a newer version is downloaded in the
-  background and installed when you quit the app. The app never restarts by itself. **Restart
-  and update** in Settings installs it right away; running downloads pause and continue after
-  the restart.
-- With it off, the app only tells you that a newer version exists. Nothing is downloaded or
-  installed until you click **Download** and then **Restart and update**.
+- With **Update automatically** on (the default), it looks 10 seconds after it starts and every
+  6 hours after that. A newer version is downloaded in the background and installed when you
+  quit the app. The app never restarts by itself. **Restart and update** in Settings installs it
+  right away; running downloads pause and continue after the restart.
+- With it off, the app does not look by itself. **Check now** in Settings says whether a newer
+  version exists. Nothing is downloaded or installed until you click **Download** and then
+  **Restart and update**.
+- An update that is ready is not installed on the quit that follows "Shut down when done". It
+  is installed the next time you quit the app.
 
 The installer is not signed. An update is accepted only when its SHA-512 matches the one in the
 release's `latest.yml`, so the safety of an update rests on who can publish releases in this
