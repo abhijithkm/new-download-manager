@@ -443,7 +443,8 @@ offers "Repair browser link" in Settings.
   after it fires. (Call.)
 - Details of the above (calls):
   - Resuming a "Download later" item by hand starts it now and takes the
-    mark off. Pausing one by hand makes it wait for the next start time.
+    mark off. Retrying a failed one does the same. Pausing one by hand
+    makes it wait for the next start time.
   - Switching the schedule off pauses nothing that is running.
   - A stop time earlier than the start time means the window runs past
     midnight and belongs to the day it starts on.
@@ -451,7 +452,9 @@ offers "Repair browser link" in Settings.
     schedule is on. The countdown starts only after work has finished while
     the option was on, never when it is switched on with nothing to do.
     Cancel stops the countdown and leaves the option on. New work arriving
-    during the countdown also stops it.
+    during the countdown also stops it. An address handed over from outside
+    the window stops it as soon as it arrives, before the server has been
+    asked about the file.
 
 ### 7.10 Folders by type
 
@@ -508,6 +511,10 @@ which is public (decided).
   now" says whether a newer version exists and offers "Download". (Call.)
 - Restarting to update pauses running downloads; they continue after the
   restart, like after any restart.
+- An update that is ready is not installed on the quit that follows "Shut
+  down when done": its installer would be replacing the app's files while
+  Windows closes the session. It is installed the next time the app quits.
+  (Call.)
 - A copy of the app that was not installed (a development run) has no
   updates, and Settings says so.
 - The installer is not code-signed. The updater therefore trusts the
