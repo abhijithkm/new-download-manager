@@ -1,0 +1,275 @@
+import {
+  createTally,
+  hasError,
+  isNewer,
+  parseFileLine,
+  parseProgress,
+  reasonFor,
+  versionFrom,
+  type ProgressLine
+} from '../../src/main/engine/ytdlp/output'
+
+function line(over: Partial<ProgressLine>): ProgressLine {
+  return {
+    status: 'downloading',
+    formatId: '137',
+    doneBytes: null,
+    totalBytes: null,
+    estimateBytes: null,
+    speedBps: null,
+    fragmentIndex: null,
+    fragmentCount: null,
+    ...over
+  }
+}
+
+describe('parseProgress', () => {
+  it('reads a line with a total and a speed', () => {
+    expect(parseProgress('dm-progress|downloading|1048576|10485760|NA|524288.5|NA|NA|137')).toEqual(
+      {
+        status: 'downloading',
+        formatId: '137',
+        doneBytes: 1048576,
+        totalBytes: 10485760,
+        estimateBytes: null,
+        speedBps: 524289,
+        fragmentIndex: null,
+        fragmentCount: null
+      }
+    )
+  })
+
+  it('reads an estimate and fragments', () => {
+    expect(parseProgress('dm-progress|downloading|2097152|NA|31457280.0|NA|3|12|hls-1080')).toEqual(
+      {
+        status: 'downloading',
+        formatId: 'hls-1080',
+        doneBytes: 2097152,
+        totalBytes: null,
+        estimateBytes: 31457280,
+        speedBps: null,
+        fragmentIndex: 3,
+        fragmentCount: 12
+      }
+    )
+  })
+
+  it('reads a finished line', () => {
+    expect(parseProgress('dm-progress|finished|NA|5242880|NA|NA|NA|NA|140')).toMatchObject({
+      status: 'finished',
+      doneBytes: null,
+      totalBytes: 5242880,
+      formatId: '140'
+    })
+  })
+
+  it('keeps a bar inside the format id', () => {
+    expect(parseProgress('dm-progress|downloading|NA|NA|NA|NA|NA|NA|a|b')?.formatId).toBe('a|b')
+  })
+
+  it.each(['-5', 'None', 'abc'])('takes %s in a number field as unknown', (text) => {
+    expect(
+      parseProgress(`dm-progress|downloading|${text}|NA|NA|NA|NA|NA|137`)?.doneBytes
+    ).toBeNull()
+  })
+
+  it.each(['[download] Destination: x', '', 'dm-progress|downloading|1'])(
+    'is null for %j',
+    (text) => {
+      expect(parseProgress(text)).toBeNull()
+    }
+  )
+})
+
+describe('parseFileLine', () => {
+  it('returns the path', () => {
+    expect(parseFileLine('dm-file|C:\\dl\\Video\\My clip.mp4')).toBe('C:\\dl\\Video\\My clip.mp4')
+  })
+
+  it.each(['dm-file|', 'x'])('is null for %j', (text) => {
+    expect(parseFileLine(text)).toBeNull()
+  })
+})
+
+describe('createTally', () => {
+  it('adds up two parts, picture and sound', () => {
+    const tally = createTally(2)
+    expect(tally.add(line({ doneBytes: 100, totalBytes: 1000 }))).toEqual({
+      doneBytes: 100,
+      totalBytes: null
+    })
+    expect(tally.add(line({ status: 'finished', totalBytes: 1000 }))).toEqual({
+      doneBytes: 1000,
+      totalBytes: null
+    })
+    expect(tally.add(line({ formatId: '140', doneBytes: 50, totalBytes: 200 }))).toEqual({
+      doneBytes: 1050,
+      totalBytes: 1200
+    })
+    expect(tally.add(line({ formatId: '140', status: 'finished', totalBytes: 200 }))).toEqual({
+      doneBytes: 1200,
+      totalBytes: 1200
+    })
+  })
+
+  it('uses the estimate and never lets the total fall below the count', () => {
+    const tally = createTally(1)
+    expect(tally.add(line({ doneBytes: 300, estimateBytes: 900 }))).toEqual({
+      doneBytes: 300,
+      totalBytes: 900
+    })
+    expect(tally.add(line({ doneBytes: 950, estimateBytes: 900 }))).toEqual({
+      doneBytes: 950,
+      totalBytes: 950
+    })
+  })
+
+  it('never lets a count go down', () => {
+    const tally = createTally(1)
+    tally.add(line({ doneBytes: 500 }))
+    expect(tally.add(line({ doneBytes: 400 })).doneBytes).toBe(500)
+  })
+
+  it('knows nothing when nothing is known', () => {
+    expect(createTally(1).add(line({}))).toEqual({ doneBytes: 0, totalBytes: null })
+  })
+
+  it('starts a new part after a finished line when every id is NA', () => {
+    const tally = createTally(2)
+    tally.add(line({ formatId: 'NA', status: 'finished', totalBytes: 1000 }))
+    expect(tally.add(line({ formatId: 'NA', doneBytes: 10, totalBytes: 200 }))).toEqual({
+      doneBytes: 1010,
+      totalBytes: 1200
+    })
+  })
+})
+
+describe('reasonFor', () => {
+  it.each([
+    [
+      'ERROR: [DRM] The requested site is known to use DRM protection. It will NOT be supported.',
+      "Protected video, can't download"
+    ],
+    ['ERROR: [generic] Unsupported URL: https://example.com/', 'No video found on this page'],
+    ['ERROR: [x] 1: No video formats found!', 'No video found on this page'],
+    ['ERROR: [x] 1: No media found', 'No video found on this page'],
+    [
+      'ERROR: [youtube] abc: Requested format is not available. Use --list-formats for a list of available formats',
+      'That quality is no longer offered. Remove the download and add it again.'
+    ],
+    [
+      'ERROR: [youtube] abc: The uploader has not made this video available in your country, geo restricted',
+      'This video is not available in your country'
+    ],
+    [
+      'ERROR: [youtube] abc: Video unavailable. This video is not available in your country',
+      'This video is not available in your country'
+    ],
+    [
+      'ERROR: [youtube] abc: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication.',
+      'This video needs a login'
+    ],
+    ['ERROR: [youtube] abc: Private video. Sign in if you have access', 'This video needs a login'],
+    ['ERROR: [x] 1: This video is members-only content', 'This video needs a login'],
+    ['ERROR: [x] 1: Please log in to continue', 'This video needs a login'],
+    [
+      'ERROR: [youtube] abc: This live event will begin in 2 hours',
+      'Live streams are not supported'
+    ],
+    ['ERROR: [youtube] abc: Premieres in 3 days', 'Live streams are not supported'],
+    ['ERROR: [youtube] abc: This video is live', 'Live streams are not supported'],
+    ['ERROR: unable to download video data: HTTP Error 404: Not Found', 'Video not found'],
+    [
+      'ERROR: unable to download video data: HTTP Error 403: Forbidden',
+      'The site refused the download'
+    ],
+    [
+      'ERROR: unable to download video data: HTTP Error 429: Too Many Requests',
+      'The site is limiting requests. Try again later.'
+    ],
+    ['ERROR: [youtube] abc: Video unavailable', 'This video is not available'],
+    ['ERROR: [x] 1: This video has been removed by the uploader', 'This video is not available'],
+    ['ERROR: [x] 1: The video is no longer available', 'This video is not available'],
+    [
+      'ERROR: [generic] Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>',
+      'Could not reach the site'
+    ],
+    ['ERROR: [x] 1: The read operation timed out', 'Could not reach the site'],
+    ['ERROR: [x] 1: Connection refused', 'Could not reach the site'],
+    ['ERROR: [x] 1: Network is unreachable', 'Could not reach the site'],
+    ['ERROR: unable to write data: [Errno 28] No space left on device', 'The disk is full'],
+    ['ERROR: Postprocessing: ffmpeg not found. Please install', 'Video tools are missing'],
+    ['ERROR: ffprobe is not installed', 'Video tools are missing'],
+    ['ERROR: Postprocessing: Conversion failed!', 'Could not turn the video into an MP4 file'],
+    [
+      'ERROR: [x] 1: Unable to extract video data; please report this issue on https://github.com/yt-dlp/yt-dlp/issues',
+      'The site\'s video could not be read. Try "Update video engine" in Settings.'
+    ],
+    [
+      'ERROR: [youtube] abc: nsig extraction failed: Some formats may be missing',
+      'The site\'s video could not be read. Try "Update video engine" in Settings.'
+    ],
+    ['error: [x] 1: unsupported url: y', 'Video download failed']
+  ])('%s', (text, reason) => {
+    const failure = reasonFor(text)
+    expect(failure.reason).toBe(reason)
+    expect(failure.protected).toBe(reason.startsWith('Protected') ? true : undefined)
+  })
+
+  it('lets the last error line decide and ignores warnings', () => {
+    expect(
+      reasonFor(
+        'ERROR: [x] 1: HTTP Error 404\nWARNING: odd\nERROR: unable to download: HTTP Error 403\nWARNING: later'
+      ).reason
+    ).toBe('The site refused the download')
+  })
+
+  it('says the download failed when there is no error line', () => {
+    expect(reasonFor('')).toEqual({ reason: 'Video download failed' })
+    expect(reasonFor('WARNING: x').reason).toBe('Video download failed')
+  })
+
+  it('gives an unknown error as it is', () => {
+    expect(reasonFor('ERROR: [x] 1: Something new happened').reason).toBe('Something new happened')
+  })
+
+  it('cuts a long line to 200 characters', () => {
+    expect(reasonFor(`ERROR: ${'a'.repeat(500)}`).reason).toBe('a'.repeat(200))
+  })
+
+  it('reads lines that end in CR LF', () => {
+    expect(reasonFor('ERROR: [x] 1: HTTP Error 404\r\n').reason).toBe('Video not found')
+  })
+})
+
+describe('hasError', () => {
+  it('is true when an ERROR line is there', () => {
+    expect(hasError('WARNING: x\nERROR: y')).toBe(true)
+  })
+
+  it('is false for warnings only', () => {
+    expect(hasError('WARNING: x')).toBe(false)
+  })
+})
+
+describe('versionFrom', () => {
+  it('reads a version', () => {
+    expect(versionFrom('2026.12.12\r\n')).toBe('2026.12.12')
+    expect(versionFrom('2026.12.12.232901')).toBe('2026.12.12.232901')
+  })
+
+  it.each(['yt-dlp: error', ''])('is null for %j', (text) => {
+    expect(versionFrom(text)).toBeNull()
+  })
+})
+
+describe('isNewer', () => {
+  it.each([
+    ['2026.12.20', '2026.12.12', true],
+    ['2026.12.12', '2026.12.12', false],
+    ['2026.12.12.1', '2026.12.12', true],
+    ['2026.2.1', '2026.12.1', false]
+  ])('isNewer(%s, %s) is %s', (a, b, expected) => {
+    expect(isNewer(a, b)).toBe(expected)
+  })
+})
