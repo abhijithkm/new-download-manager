@@ -11,6 +11,7 @@ import { controlFileFor } from '../../src/main/engine/engine'
 import type { ProbeResult, probeUrl } from '../../src/main/net/probe'
 import { defaultSettings } from '../../src/main/settings/settings'
 import { openStore, type Store } from '../../src/main/store/store'
+import type { DownloadRow } from '../../src/shared/types'
 import { createFakeEngine, type FakeEngine } from '../helpers/fake-engine'
 import { sample } from '../helpers/sample'
 
@@ -513,6 +514,407 @@ describe('handed over by the browser', () => {
     expect(rig.probe).toHaveBeenCalledWith(D.url, SENT, 6000)
     expect(rig.m.list().map((r) => r.status)).toEqual(['running', 'queued'])
     expect(rig.engine.started).toHaveLength(1)
+  })
+
+  /** What the engine says about a job once a second. */
+  function progress(r: Rig, doneBytes: number, totalBytes: number | null, jobId = 'job-1'): void {
+    r.engine.emit({ type: 'progress', jobId, doneBytes, totalBytes, speedBps: 1, connections: 1 })
+  }
+
+  /** The server answered, but not with the file. */
+  function refuse(r: Rig, jobId = 'job-1'): void {
+    r.engine.emit({
+      type: 'failed',
+      jobId,
+      reason: 'Server gave an unexpected answer',
+      refused: true
+    })
+  }
+
+  it('forgets the cookie once the file is there', async () => {
+    await rig.m.addCaptured(D)
+    rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+    expect(rig.m.list()[0]).toMatchObject({ status: 'done', headers: NO_COOKIE })
+    expect(rig.store.listDownloads()[0].headers).toEqual(NO_COOKIE)
+  })
+
+  it('keeps the cookie while the download can still be tried again', async () => {
+    await rig.m.addCaptured(D)
+    rig.engine.emit({ type: 'failed', jobId: 'job-1', reason: 'Network problem' })
+    expect(rig.store.listDownloads()[0].headers).toEqual({ ...SENT, Cookie: 'sealed:5' })
+  })
+
+  describe('when its link has expired', () => {
+    const EXPIRED = 'Link expired'
+
+    it('says so when the server refuses the file', async () => {
+      await rig.m.addCaptured(D)
+      refuse(rig)
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: EXPIRED })
+      expect(rig.store.listDownloads()[0]).toMatchObject({ status: 'failed', error: EXPIRED })
+    })
+
+    it("keeps the engine's reason for a failure that is not a refusal", async () => {
+      await rig.m.addCaptured(D)
+      rig.engine.emit({ type: 'failed', jobId: 'job-1', reason: 'Network problem' })
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: 'Network problem' })
+    })
+
+    it("keeps the engine's reason for a download added by hand", async () => {
+      await rig.m.addUrl('https://h/a.zip')
+      refuse(rig)
+      expect(rig.m.list()[0]).toMatchObject({
+        status: 'failed',
+        error: 'Server gave an unexpected answer'
+      })
+    })
+
+    describe('and the server has another file at a new start', () => {
+      const OTHER = { totalBytes: 5000, validator: null }
+
+      /** 400 of 1000 bytes on disk and paused. From now on the server answers with another file. */
+      async function pausedAt400(r: Rig, add: () => Promise<unknown>): Promise<DownloadRow> {
+        await add()
+        const row = r.m.list()[0]
+        progress(r, 400, 1000)
+        await r.m.pause([row.id])
+        r.probe.mockResolvedValue(okProbe(row.url, OTHER))
+        return row
+      }
+
+      it('fails with "Link expired" and keeps what it has', async () => {
+        const row = await pausedAt400(rig, () => rig.m.addCaptured(D))
+        await rig.m.resume([row.id])
+        expect(rig.m.list()[0]).toMatchObject({
+          status: 'failed',
+          error: EXPIRED,
+          doneBytes: 400,
+          totalBytes: 1000,
+          validator: '"v1"',
+          engineJobId: null
+        })
+        expect(rig.files.remove).not.toHaveBeenCalled()
+        expect(rig.engine.started).toHaveLength(1)
+        expect(rig.engine.calls).not.toContain('resume:job-1')
+      })
+
+      it('lets go of the engine job it had paused', async () => {
+        const row = await pausedAt400(rig, () => rig.m.addCaptured(D))
+        await rig.m.resume([row.id])
+        expect(rig.engine.has('job-1')).toBe(false)
+      })
+
+      it('lets the next download in the queue start', async () => {
+        rig.store.setSetting('maxSimultaneous', 1)
+        const row = await pausedAt400(rig, () => rig.m.addCaptured(D))
+        // The first request of the new start is held until another download waits behind it.
+        let answer: (result: ProbeResult) => void = () => {}
+        rig.probe.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              answer = resolve
+            })
+        )
+        rig.probe.mockImplementationOnce(async (url) => okProbe(url))
+        const resumed = rig.m.resume([row.id])
+        await settle()
+        await rig.m.addUrl('https://h/next.zip')
+        expect(rig.m.list().map((r) => r.status)).toEqual(['running', 'queued'])
+        answer(okProbe(row.url, OTHER))
+        await resumed
+        await settle()
+        expect(rig.m.list().map((r) => r.status)).toEqual(['failed', 'running'])
+        expect(rig.engine.started.map((s) => s.fileName)).toEqual(['a.zip', 'next.zip'])
+      })
+
+      it('starts a download added by hand over from zero, as it always did', async () => {
+        const row = await pausedAt400(rig, () => rig.m.addUrl('https://h/a.zip'))
+        await rig.m.resume([row.id])
+        const full = `${row.folder}\\a.zip`
+        expect(rig.files.remove).toHaveBeenCalledWith(full)
+        expect(rig.files.remove).toHaveBeenCalledWith(controlFileFor(full))
+        expect(rig.engine.started).toHaveLength(2)
+        expect(rig.m.list()[0]).toMatchObject({
+          status: 'running',
+          doneBytes: 0,
+          totalBytes: 5000,
+          note: 'File changed on server, restarted from zero'
+        })
+      })
+    })
+
+    describe('and the engine gets another file while it runs', () => {
+      it('stops, removes what that job wrote and says "Link expired"', async () => {
+        await rig.m.addCaptured(D)
+        const full = `${base}\\Archives\\a.zip`
+        progress(rig, 300, 5000)
+        await settle()
+        expect(rig.engine.calls).toContain('cancel:job-1')
+        expect(rig.files.remove).toHaveBeenCalledWith(full)
+        expect(rig.files.remove).toHaveBeenCalledWith(controlFileFor(full))
+        expect(rig.m.list()[0]).toMatchObject({
+          status: 'failed',
+          error: EXPIRED,
+          totalBytes: 1000,
+          doneBytes: 0,
+          engineJobId: null,
+          speedBps: 0
+        })
+        expect(rig.store.listDownloads()[0]).toMatchObject({ status: 'failed', totalBytes: 1000 })
+      })
+
+      it('takes nothing more from that job', async () => {
+        await rig.m.addCaptured(D)
+        progress(rig, 300, 5000)
+        progress(rig, 5000, 5000)
+        rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x', doneBytes: 5000 })
+        await settle()
+        expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: EXPIRED, doneBytes: 0 })
+      })
+
+      it('lets the next download in the queue start', async () => {
+        rig.store.setSetting('maxSimultaneous', 1)
+        await rig.m.addCaptured(D)
+        await rig.m.addUrl('https://h/next.zip')
+        progress(rig, 300, 5000)
+        await settle()
+        expect(rig.m.list().map((r) => r.status)).toEqual(['failed', 'running'])
+      })
+
+      it('keeps a partial file that was there before that job', async () => {
+        const r = await answering({ validator: null })
+        await r.m.addCaptured(D)
+        progress(r, 400, 1000)
+        await r.m.pause([r.m.list()[0].id])
+        // The app is closed and opened: a new engine job carries on with the file.
+        const again = await setup({ store: r.store, secrets })
+        await again.m.resume([again.m.list()[0].id])
+        expect(again.engine.started[0]).toMatchObject({ continuePartial: true })
+        progress(again, 450, 5000)
+        await settle()
+        expect(again.engine.calls).toContain('cancel:job-1')
+        expect(again.files.remove).not.toHaveBeenCalled()
+        expect(again.m.list()[0]).toMatchObject({
+          status: 'failed',
+          error: EXPIRED,
+          doneBytes: 400,
+          totalBytes: 1000
+        })
+      })
+
+      it('takes the new size over for a download added by hand, as it always did', async () => {
+        await rig.m.addUrl('https://h/a.zip')
+        progress(rig, 300, 5000)
+        expect(rig.m.list()[0]).toMatchObject({
+          status: 'running',
+          totalBytes: 5000,
+          doneBytes: 300
+        })
+        expect(rig.engine.calls).not.toContain('cancel:job-1')
+      })
+    })
+
+    describe('and the engine finishes with a file of another size', () => {
+      it('removes the file and says "Link expired"', async () => {
+        await rig.m.addCaptured(D)
+        const full = `${base}\\Archives\\a.zip`
+        // Done within a second: the engine never saw a size, only how much arrived.
+        progress(rig, 300, null)
+        rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: full, doneBytes: 300 })
+        await settle()
+        expect(rig.files.remove).toHaveBeenCalledWith(full)
+        expect(rig.m.list()[0]).toMatchObject({
+          status: 'failed',
+          error: EXPIRED,
+          totalBytes: 1000,
+          doneBytes: 0,
+          finishedAt: null
+        })
+      })
+
+      it('takes a file of its own size', async () => {
+        await rig.m.addCaptured(D)
+        rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x', doneBytes: 1000 })
+        expect(rig.m.list()[0]).toMatchObject({ status: 'done', doneBytes: 1000 })
+        expect(rig.files.remove).not.toHaveBeenCalled()
+      })
+
+      it('takes the file when the engine does not say how big it is', async () => {
+        await rig.m.addCaptured(D)
+        rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+        expect(rig.m.list()[0]).toMatchObject({ status: 'done', doneBytes: 1000 })
+      })
+
+      it('takes a file of any size when no size was ever known', async () => {
+        const r = await answering({ totalBytes: null })
+        await r.m.addCaptured({ ...D, expect: { ...TOLD, totalBytes: null } })
+        progress(r, 777, null)
+        r.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x', doneBytes: 777 })
+        expect(r.m.list()[0]).toMatchObject({ status: 'done', totalBytes: null, doneBytes: 777 })
+      })
+
+      it('takes a file of any size for a download added by hand', async () => {
+        await rig.m.addUrl('https://h/a.zip')
+        rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x', doneBytes: 300 })
+        expect(rig.m.list()[0]).toMatchObject({ status: 'done' })
+        expect(rig.files.remove).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('and the browser hands the same file over again from the same page', () => {
+      const AGAIN: CapturedDownload = {
+        ...D,
+        url: 'https://cdn.test/files/a.zip?token=2',
+        cookie: 'sid=22'
+      }
+      /** Seals so that it can be opened again, to see which cookie a request is sent. */
+      const kept: NonNullable<ManagerDeps['secrets']> = {
+        seal: (plain) => `sealed<${plain}>`,
+        open: (sealed) => /^sealed<(.*)>$/.exec(sealed)?.[1] ?? null
+      }
+
+      /** A row that shows "Link expired" with 400 of 1000 bytes on disk. */
+      async function expired(r: Rig, first: CapturedDownload = D): Promise<DownloadRow> {
+        await r.m.addCaptured(first)
+        progress(r, 400, 1000)
+        refuse(r)
+        const row = r.m.list()[0]
+        expect(row).toMatchObject({ status: 'failed', error: EXPIRED, doneBytes: 400 })
+        return row
+      }
+
+      it('carries on with the row it has, at the new address', async () => {
+        const row = await expired(rig)
+        expect(await rig.m.addCaptured(AGAIN)).toEqual({ ok: true, id: row.id, continued: true })
+        expect(rig.m.list()).toHaveLength(1)
+        expect(rig.m.list()[0]).toMatchObject({
+          id: row.id,
+          url: AGAIN.url,
+          fileName: 'a.zip',
+          status: 'running',
+          error: null,
+          later: false,
+          doneBytes: 400
+        })
+        expect(rig.store.listDownloads()[0]).toMatchObject({ url: AGAIN.url, error: null })
+        expect(rig.store.listDownloads()[0].headers).toEqual({ ...NO_COOKIE, Cookie: 'sealed:6' })
+        expect(rig.files.remove).not.toHaveBeenCalled()
+        expect(rig.engine.started).toHaveLength(2)
+        expect(rig.engine.started[1]).toMatchObject({
+          url: AGAIN.url,
+          fileName: 'a.zip',
+          continuePartial: true
+        })
+      })
+
+      it('sends the new cookie from then on, not the old one', async () => {
+        const r = await setup({ secrets: kept })
+        await expired(r)
+        await r.m.addCaptured(AGAIN)
+        const withNewCookie = { ...NO_COOKIE, Cookie: 'sid=22' }
+        expect(r.store.listDownloads()[0].headers).toEqual({
+          ...NO_COOKIE,
+          Cookie: 'sealed<sid=22>'
+        })
+        // Asked once to take the download, and once more before its partial file is continued.
+        expect(r.probe.mock.calls.slice(1)).toEqual([
+          [AGAIN.url, withNewCookie, 6000],
+          [AGAIN.url, withNewCookie]
+        ])
+        expect(r.engine.started[1].headers).toEqual(withNewCookie)
+      })
+
+      it('carries on with a row whose name was given a number', async () => {
+        rig.onDisk.add(`${base}\\Archives\\a.zip`)
+        const row = await expired(rig)
+        expect(row.fileName).toBe('a (1).zip')
+        expect(await rig.m.addCaptured(AGAIN)).toMatchObject({ id: row.id, continued: true })
+        expect(rig.m.list()).toMatchObject([{ fileName: 'a (1).zip', status: 'running' }])
+        expect(rig.engine.started[1]).toMatchObject({ fileName: 'a (1).zip' })
+      })
+
+      it('starts from zero when the new address cannot carry on with a file', async () => {
+        const row = await expired(rig)
+        rig.probe.mockResolvedValue(okProbe(AGAIN.url, { resumable: false }))
+        expect(await rig.m.addCaptured(AGAIN)).toMatchObject({ id: row.id, continued: true })
+        expect(rig.m.list()).toMatchObject([
+          {
+            id: row.id,
+            status: 'running',
+            doneBytes: 0,
+            resumable: false,
+            note: 'Resume not available for this server'
+          }
+        ])
+        expect(rig.engine.started[1]).toMatchObject({ url: AGAIN.url, continuePartial: false })
+      })
+
+      it('takes the "Download later" mark off', async () => {
+        const r = await setup({ secrets, scheduleOpen: () => true })
+        const row = await expired(r, { ...D, later: true })
+        expect(row.later).toBe(true)
+        await r.m.addCaptured(AGAIN)
+        expect(r.m.list()).toMatchObject([{ id: row.id, status: 'running', later: false }])
+      })
+
+      it('waits for the schedule when the new one is marked for later', async () => {
+        const row = await expired(rig)
+        expect(await rig.m.addCaptured({ ...AGAIN, later: true })).toEqual({
+          ok: true,
+          id: row.id,
+          continued: true
+        })
+        expect(rig.m.list()).toMatchObject([
+          { id: row.id, status: 'paused', later: true, error: null }
+        ])
+        expect(rig.engine.started).toHaveLength(1)
+      })
+
+      it.each<[string, Partial<Extract<ProbeResult, { ok: true }>>, Partial<CapturedDownload>]>([
+        ['is another size', { totalBytes: 2000 }, { expect: { ...TOLD, totalBytes: 2000 } }],
+        ['has another validator', { validator: '"v2"' }, {}],
+        ['has no validator', { validator: null }, {}],
+        ['has another name', { fileName: 'b.zip' }, { expect: { ...TOLD, fileName: 'b.zip' } }],
+        ['comes from another page', {}, { sourcePage: 'https://page.test/other' }],
+        ['comes from no page', {}, { sourcePage: null }]
+      ])('adds a second row when the new one %s', async (_name, answer, over) => {
+        const row = await expired(rig)
+        rig.probe.mockResolvedValue(okProbe(AGAIN.url, answer))
+        const result = await rig.m.addCaptured({ ...AGAIN, ...over })
+        expect(result).toMatchObject({ ok: true })
+        expect(result).not.toHaveProperty('continued')
+        expect(rig.m.list()).toHaveLength(2)
+        expect(rig.m.list()[0]).toMatchObject({ id: row.id, status: 'failed', error: EXPIRED })
+      })
+
+      it.each<[string, Partial<Extract<ProbeResult, { ok: true }>>]>([
+        ['validator', { validator: null }],
+        ['size', { totalBytes: null }]
+      ])('adds a second row when neither has a %s', async (_name, answer) => {
+        const r = await answering(answer)
+        const told = { ...TOLD, totalBytes: null }
+        await r.m.addCaptured({ ...D, expect: told })
+        refuse(r)
+        expect(r.m.list()[0]).toMatchObject({ status: 'failed', error: EXPIRED })
+        expect(await r.m.addCaptured({ ...AGAIN, expect: told })).not.toHaveProperty('continued')
+        expect(r.m.list()).toHaveLength(2)
+      })
+
+      it('adds a second row when the first failed for another reason', async () => {
+        await rig.m.addCaptured(D)
+        rig.engine.emit({ type: 'failed', jobId: 'job-1', reason: 'Network problem' })
+        expect(await rig.m.addCaptured(AGAIN)).not.toHaveProperty('continued')
+        expect(rig.m.list()).toHaveLength(2)
+      })
+
+      it('adds a second row when the first is being removed', async () => {
+        const row = await expired(rig)
+        const removed = rig.m.remove([row.id], false)
+        expect(await rig.m.addCaptured(AGAIN)).not.toHaveProperty('continued')
+        await removed
+        expect(rig.m.list()).toMatchObject([{ url: AGAIN.url }])
+      })
+    })
   })
 })
 

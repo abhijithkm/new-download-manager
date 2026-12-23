@@ -78,6 +78,12 @@ export interface DownloadManager {
   onChanged(cb: (rows: DownloadRow[]) => void): () => void
 }
 
+/**
+ * What a download from a browser shows when its address no longer gives the file. The
+ * page it came from can hand it over again.
+ */
+export const LINK_EXPIRED = 'Link expired'
+
 const REFUSED = 'Enter a web address that starts with http, https or ftp'
 const UNUSABLE = 'The browser sent an address this app cannot use'
 const DIFFERENT_FILE = 'Server answered with a different file'
@@ -148,10 +154,25 @@ function refererFor(page: URL | null, target: URL): string | null {
   return whole.href
 }
 
+/** A finished download asks its server nothing more: the cookie it carried is not kept. */
+function withoutCookie(headers: Record<string, string>): Record<string, string> {
+  const rest = { ...headers }
+  delete rest.Cookie
+  return rest
+}
+
+/** A file name without the number a taken name is given, as in "a (2).zip". Small letters. */
+function withoutCounter(fileName: string): string {
+  const ending = path.extname(fileName)
+  const stem = fileName.slice(0, fileName.length - ending.length)
+  return (stem.replace(/( \(\d+\))+$/, '') + ending).toLowerCase()
+}
+
+type Answer = Extract<ProbeResult, { ok: true }>
 type Told = NonNullable<CapturedDownload['expect']>
 
 /** Whether the server's answer is something else than the file the browser was told about. */
-function isAnotherFile(answer: Extract<ProbeResult, { ok: true }>, told: Told): boolean {
+function isAnotherFile(answer: Answer, told: Told): boolean {
   if (
     told.totalBytes !== null &&
     answer.totalBytes !== null &&
@@ -179,6 +200,11 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   const progressSavedAt = new Map<number, number>()
   /** Rows with a launch waiting its turn. A row never has two. */
   const launching = new Set<number>()
+  /**
+   * Rows whose engine job began with nothing on disk under their name. What is there
+   * now is that job's alone, and goes with it if the job turns out to bring another file.
+   */
+  const fromZero = new Set<number>()
   const listeners = new Set<(rows: DownloadRow[]) => void>()
   let engineStatus: EngineStatus = engine.status()
   /** Nothing is started before start() has put the stored rows in order. */
@@ -281,13 +307,69 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     return cookie === null ? rest : { ...rest, Cookie: cookie }
   }
 
-  /** A partial file is only worth continuing if the server still has the same file. */
+  /**
+   * Whether a size the engine reports shows that the address of a download from a
+   * browser gives another file now. A download added by hand follows its address
+   * wherever it leads; one from a browser is one certain file.
+   */
+  function bringsAnotherFile(row: DownloadRow, bytes: number | null | undefined): boolean {
+    return (
+      row.sourcePage !== null &&
+      row.totalBytes !== null &&
+      bytes != null &&
+      bytes !== row.totalBytes
+    )
+  }
+
+  /**
+   * The engine job of a download from a browser brings another file than the row's.
+   * The row stops and says "Link expired". What the job wrote goes, unless the row had
+   * a part of its file before that job began: that part stays.
+   */
+  function expire(row: DownloadRow): void {
+    const jobId = row.engineJobId
+    const wroteItAll = fromZero.delete(row.id)
+    const full = fullPath(row)
+    // Without its job id, nothing more that job reports reaches the row.
+    save(
+      row,
+      {
+        status: 'failed',
+        error: LINK_EXPIRED,
+        doneBytes: wroteItAll ? 0 : row.doneBytes,
+        engineJobId: null
+      },
+      STOPPED
+    )
+    enqueue(row.id, async () => {
+      if (jobId && engine.has(jobId)) await engine.cancel(jobId)
+      if (!wroteItAll) return
+      // The control file first: a file left without one is never taken for a part of this download.
+      await files.remove(controlFileFor(full))
+      await files.remove(full)
+    })
+  }
+
+  /**
+   * A partial file is only worth continuing if the server still has the same file. A
+   * download added by hand starts over with the new one. One from a browser stops and
+   * keeps its part: the page it came from can hand the file over again.
+   */
   async function startOverIfChanged(row: DownloadRow): Promise<void> {
     const again = await probe(row.url, headersToSend(row))
     if (!again.ok) return
     const sizeDiffers =
       again.totalBytes !== null && row.totalBytes !== null && again.totalBytes !== row.totalBytes
     if (again.validator === row.validator && !sizeDiffers) return
+    if (row.sourcePage !== null) {
+      // Paused or removed while the server was asked: the next start asks again.
+      if (removing.has(row.id) || row.status !== 'running') return
+      const jobId = row.engineJobId
+      save(row, { status: 'failed', error: LINK_EXPIRED, engineJobId: null }, STOPPED)
+      pump()
+      if (jobId && engine.has(jobId)) await engine.cancel(jobId)
+      return
+    }
     await discardPartial(row)
     save(row, {
       doneBytes: 0,
@@ -329,6 +411,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           headers: headersToSend(row),
           continuePartial
         })
+        if (continuePartial) fromZero.delete(id)
+        else fromZero.add(id)
         saveQuietly(row, { engineJobId: jobId })
       }
     } catch (err) {
@@ -360,6 +444,10 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       case 'progress': {
         const row = rowForJob(e.jobId)
         if (!row || row.status !== 'running') return
+        if (bringsAnotherFile(row, e.totalBytes)) {
+          expire(row)
+          break
+        }
         Object.assign(row, {
           doneBytes: e.doneBytes,
           totalBytes: e.totalBytes ?? row.totalBytes,
@@ -377,6 +465,12 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       case 'done': {
         const row = rowForJob(e.jobId)
         if (!row) return
+        // A small file is whole before the engine has told its size: the count at the end tells.
+        if (bringsAnotherFile(row, e.doneBytes)) {
+          expire(row)
+          break
+        }
+        fromZero.delete(row.id)
         save(
           row,
           {
@@ -385,7 +479,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
             totalBytes: row.totalBytes,
             finishedAt: now().toISOString(),
             error: null,
-            engineJobId: null
+            engineJobId: null,
+            headers: withoutCookie(row.headers)
           },
           STOPPED
         )
@@ -394,11 +489,10 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       case 'failed': {
         const row = rowForJob(e.jobId)
         if (!row) return
-        save(
-          row,
-          { status: 'failed', error: e.reason, doneBytes: row.doneBytes, engineJobId: null },
-          STOPPED
-        )
+        fromZero.delete(row.id)
+        // Only a download from a browser has a page that can give it a new address.
+        const error = e.refused === true && row.sourcePage !== null ? LINK_EXPIRED : e.reason
+        save(row, { status: 'failed', error, doneBytes: row.doneBytes, engineJobId: null }, STOPPED)
         break
       }
       case 'restarted': {
@@ -466,6 +560,29 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       if (fullPath(row).toLowerCase() === wanted) return true
     }
     return false
+  }
+
+  /**
+   * The row that waits for this very file: it shows "Link expired", came from the same
+   * page, and has the size, the validator and the name the server gives now. A size or
+   * a validator that is not known proves nothing, so then there is no such row.
+   */
+  function expiredRowFor(
+    page: string | null,
+    answer: Answer,
+    fileName: string
+  ): DownloadRow | undefined {
+    if (page === null || answer.totalBytes === null || answer.validator === null) return undefined
+    const name = withoutCounter(fileName)
+    return visible().find(
+      (row) =>
+        row.status === 'failed' &&
+        row.error === LINK_EXPIRED &&
+        row.sourcePage === page &&
+        row.totalBytes === answer.totalBytes &&
+        row.validator === answer.validator &&
+        withoutCounter(row.fileName) === name
+    )
   }
 
   /** Files a new download in its folder under a free name, and puts it in the list. */
@@ -602,6 +719,24 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       }
       const headers = headersFor(found, d.cookie)
       if (headers.Cookie !== undefined && secrets) headers.Cookie = secrets.seal(headers.Cookie)
+      const sourcePage = page?.href ?? null
+      const later = d.later === true
+
+      const waiting = expiredRowFor(sourcePage, first, fileName)
+      if (waiting) {
+        // The same file from the same page: the row that waited for it carries on with what it has.
+        save(waiting, {
+          url: found.href,
+          headers,
+          resumable: first.resumable,
+          note: first.resumable === false ? NO_RESUME_NOTE : null,
+          status: later && !scheduleOpen() ? 'paused' : 'queued',
+          later,
+          error: null
+        })
+        await finish([waiting.id])
+        return { ok: true, id: waiting.id, continued: true }
+      }
       return addRow({
         url: found.href,
         fileName,
@@ -609,8 +744,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         resumable: first.resumable,
         validator: first.validator,
         headers,
-        sourcePage: page?.href ?? null,
-        later: d.later === true
+        sourcePage,
+        later
       })
     },
 
@@ -731,6 +866,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
             rows.delete(id)
             removing.delete(id)
             progressSavedAt.delete(id)
+            fromZero.delete(id)
           }
         })
       }

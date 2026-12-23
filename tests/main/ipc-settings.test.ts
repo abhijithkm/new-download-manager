@@ -94,7 +94,7 @@ describe('settings and update channels', () => {
       ipcMain,
       manager: manager as never,
       engine,
-      shell: { openPath: async () => '', showItemInFolder: () => {} },
+      shell: { openPath: async () => '', showItemInFolder: () => {}, openExternal: async () => {} },
       send
     })
     const {

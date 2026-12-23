@@ -24,6 +24,7 @@ const api: Api = {
   clearFinished: () => ipcRenderer.invoke(CHANNELS.clearFinished),
   openFile: (id) => ipcRenderer.invoke(CHANNELS.openFile, id),
   showInFolder: (id) => ipcRenderer.invoke(CHANNELS.showInFolder, id),
+  openSourcePage: (id) => ipcRenderer.invoke(CHANNELS.openSourcePage, id),
   engineStatus: () => ipcRenderer.invoke(CHANNELS.engineStatus),
   getSettings: () => ipcRenderer.invoke(CHANNELS.getSettings),
   updateSettings: (patch) => ipcRenderer.invoke(CHANNELS.updateSettings, patch),

@@ -16,3 +16,16 @@ const REASONS: Record<string, string> = {
 export function reasonFor(errorCode: string, errorMessage: string): string {
   return REASONS[errorCode] ?? (errorMessage.trim() || 'Download failed')
 }
+
+/** A status that says the server itself is in trouble, not that it keeps the file back. */
+const SERVER_TROUBLE = /status=5\d\d(?!\d)/
+
+/**
+ * Whether the server answered, but not with the file: not found (3), redirects that
+ * lead nowhere (23), a login wanted (24), or a status such as 403 or 410 (22). aria2
+ * files a 500 under 22 as well, so its message is read for the status.
+ */
+export function isRefusal(errorCode: string, errorMessage: string): boolean {
+  if (errorCode === '3' || errorCode === '23' || errorCode === '24') return true
+  return errorCode === '22' && !SERVER_TROUBLE.test(errorMessage)
+}

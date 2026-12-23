@@ -1,4 +1,29 @@
-import { reasonFor } from '../../src/main/engine/aria2/errors'
+import { isRefusal, reasonFor } from '../../src/main/engine/aria2/errors'
+
+const STATUS = 'The response status is not successful. status='
+
+it.each([
+  ['3', ''],
+  ['23', ''],
+  ['24', ''],
+  ['22', `${STATUS}403`],
+  ['22', `${STATUS}410`],
+  ['22', '']
+])('isRefusal(%s, %j): the server answered, but not with the file', (code, message) =>
+  expect(isRefusal(code, message)).toBe(true)
+)
+
+it.each([
+  ['22', `${STATUS}500`],
+  ['22', `${STATUS}503`],
+  ['22', `${STATUS}599`],
+  ['2', ''],
+  ['9', ''],
+  ['29', ''],
+  ['', '']
+])('isRefusal(%s, %j): not a refusal', (code, message) =>
+  expect(isRefusal(code, message)).toBe(false)
+)
 
 it.each([
   ['3', '', 'File not found on server'],

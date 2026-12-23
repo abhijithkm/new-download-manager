@@ -24,8 +24,10 @@ export type EngineEvent =
       speedBps: number
       connections: number
     }
-  | { type: 'done'; jobId: string; filePath: string }
-  | { type: 'failed'; jobId: string; reason: string }
+  /** doneBytes: how many bytes the finished file holds, when the engine can tell. */
+  | { type: 'done'; jobId: string; filePath: string; doneBytes?: number }
+  /** refused: the server answered, but not with the file. */
+  | { type: 'failed'; jobId: string; reason: string; refused?: boolean }
   | { type: 'status'; status: EngineStatus }
   /** The engine came back after a crash. Every earlier jobId is now dead. */
   | { type: 'restarted' }

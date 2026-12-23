@@ -18,6 +18,7 @@ function fakeManager(): FakeManager {
     start: vi.fn<DownloadManager['start']>(async () => {}),
     list: vi.fn<DownloadManager['list']>(() => []),
     addUrl: vi.fn<DownloadManager['addUrl']>(async () => ({ ok: true, id: 1 })),
+    addCaptured: vi.fn<DownloadManager['addCaptured']>(async () => ({ ok: true, id: 1 })),
     pause: vi.fn<DownloadManager['pause']>(async () => {}),
     resume: vi.fn<DownloadManager['resume']>(async () => {}),
     setLater: vi.fn<DownloadManager['setLater']>(async () => {}),
@@ -46,6 +47,7 @@ let engine: FakeEngine
 let shell: {
   openPath: ReturnType<typeof vi.fn<(path: string) => Promise<string>>>
   showItemInFolder: ReturnType<typeof vi.fn<(path: string) => void>>
+  openExternal: ReturnType<typeof vi.fn<(url: string) => Promise<void>>>
 }
 let send: ReturnType<typeof vi.fn<(channel: string, payload: unknown) => void>>
 
@@ -62,7 +64,8 @@ beforeEach(() => {
   engine = createFakeEngine()
   shell = {
     openPath: vi.fn(async () => ''),
-    showItemInFolder: vi.fn()
+    showItemInFolder: vi.fn(),
+    openExternal: vi.fn(async () => {})
   }
   send = vi.fn()
   registerIpc({
@@ -147,14 +150,59 @@ it.each([
   [CHANNELS.remove, [[1]]],
   [CHANNELS.openFile, ['1']],
   [CHANNELS.openFile, [1.5]],
-  [CHANNELS.showInFolder, [[1]]]
+  [CHANNELS.showInFolder, [[1]]],
+  [CHANNELS.openSourcePage, ['1']],
+  [CHANNELS.openSourcePage, [null]]
 ])('rejects bad input on %s', async (ch, args) => {
+  manager.list.mockReturnValue([row({ id: 1, sourcePage: 'https://page.test/' })])
   await expect(invoke(ch, ...args)).rejects.toThrow('Invalid request')
   expect(manager.addUrl).not.toHaveBeenCalled()
   expect(manager.pause).not.toHaveBeenCalled()
   expect(manager.remove).not.toHaveBeenCalled()
   expect(manager.setLater).not.toHaveBeenCalled()
   expect(shell.openPath).not.toHaveBeenCalled()
+  expect(shell.openExternal).not.toHaveBeenCalled()
+})
+
+it('gives the window rows without their request headers, and with their source page', async () => {
+  const captured = row({
+    id: 5,
+    sourcePage: 'https://page.test/dl',
+    headers: { Referer: 'https://page.test/', 'User-Agent': 'UA/1', Cookie: 'sealed' }
+  })
+  manager.list.mockReturnValue([captured])
+  expect(await invoke(CHANNELS.list)).toEqual([{ ...captured, headers: {} }])
+  manager.emitChanged([captured])
+  expect(send).toHaveBeenCalledWith(CHANNELS.changed, [{ ...captured, headers: {} }])
+  // The row the manager holds keeps what it needs to ask the server again.
+  expect(captured.headers).toHaveProperty('Cookie', 'sealed')
+})
+
+describe('the page a download came from', () => {
+  it('is opened in the browser', async () => {
+    manager.list.mockReturnValue([row({ id: 2, sourcePage: 'https://page.test/dl?x=1' })])
+    await invoke(CHANNELS.openSourcePage, 2)
+    expect(shell.openExternal).toHaveBeenCalledTimes(1)
+    expect(shell.openExternal).toHaveBeenCalledWith('https://page.test/dl?x=1')
+  })
+
+  it.each<[string, DownloadRow[], number]>([
+    ['an unknown id', [row({ id: 2, sourcePage: 'https://page.test/' })], 9],
+    ['a row without a page', [row({ id: 2 })], 2],
+    ['a page that is a file on this computer', [row({ id: 2, sourcePage: 'file:///C:/x' })], 2],
+    ['a page that is a script', [row({ id: 2, sourcePage: 'javascript:alert(1)' })], 2],
+    ['a page that is not an address', [row({ id: 2, sourcePage: 'page' })], 2]
+  ])('is not opened for %s', async (_name, rows, id) => {
+    manager.list.mockReturnValue(rows)
+    await invoke(CHANNELS.openSourcePage, id)
+    expect(shell.openExternal).not.toHaveBeenCalled()
+  })
+
+  it('says so when it cannot be opened', async () => {
+    manager.list.mockReturnValue([row({ id: 2, sourcePage: 'https://page.test/' })])
+    shell.openExternal.mockRejectedValue(new Error('No application is associated'))
+    await expect(invoke(CHANNELS.openSourcePage, 2)).rejects.toThrow('Could not open the page')
+  })
 })
 
 it('opens a finished file and ignores unfinished rows', async () => {

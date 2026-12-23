@@ -84,6 +84,7 @@ function renderApp(
     clearFinished: vi.fn<Api['clearFinished']>(async () => 0),
     openFile: vi.fn<Api['openFile']>(async () => {}),
     showInFolder: vi.fn<Api['showInFolder']>(async () => {}),
+    openSourcePage: vi.fn<Api['openSourcePage']>(async () => {}),
     engineStatus: vi.fn<Api['engineStatus']>(async () => over.engineStatus ?? 'ready'),
     onDownloadsChanged: vi.fn<Api['onDownloadsChanged']>((cb) => {
       rowsChanged = cb
@@ -606,6 +607,48 @@ describe('the row menu', () => {
     await user.click(screen.getByRole('button', { name: 'More' }))
     await user.click(screen.getByRole('menuitem', { name: 'Copy address' }))
     expect(await navigator.clipboard.readText()).toBe('https://h/a.zip')
+  })
+
+  it('offers "Open source page" for a download that a browser handed over', async () => {
+    const { api } = renderApp([
+      row({
+        id: 4,
+        fileName: 'a.zip',
+        status: 'failed',
+        error: 'Link expired',
+        sourcePage: 'https://page.test/dl'
+      })
+    ])
+    expect(await screen.findByText('Link expired')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Retry',
+      'Download later',
+      'Show in folder',
+      'Open source page',
+      'Copy address',
+      'Restart'
+    ])
+    await user.click(screen.getByRole('menuitem', { name: 'Open source page' }))
+    expect(api.openSourcePage).toHaveBeenCalledWith(4)
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('has no "Open source page" for a download added by hand', async () => {
+    renderApp([row({ id: 4, fileName: 'a.zip' })])
+    await user.click(await screen.findByRole('button', { name: 'More' }))
+    expect(screen.getByRole('menu')).toBeVisible()
+    expect(screen.queryByRole('menuitem', { name: 'Open source page' })).toBeNull()
+  })
+
+  it('says so when the source page cannot be opened', async () => {
+    const { api } = renderApp([
+      row({ id: 4, fileName: 'a.zip', sourcePage: 'https://page.test/dl' })
+    ])
+    api.openSourcePage.mockRejectedValue(new Error('Could not open the page'))
+    await user.click(await screen.findByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Open source page' }))
+    expect(await screen.findByText('Could not open the page')).toBeVisible()
   })
 
   it('opens on right-click and closes on Escape', async () => {

@@ -15,6 +15,8 @@ export interface Api {
   clearFinished(): Promise<number>
   openFile(id: number): Promise<void>
   showInFolder(id: number): Promise<void>
+  /** Opens, in the browser, the page a captured download came from. */
+  openSourcePage(id: number): Promise<void>
   engineStatus(): Promise<EngineStatus>
 
   getSettings(): Promise<Settings>
@@ -53,6 +55,7 @@ export const CHANNELS = {
   clearFinished: 'downloads:clearFinished',
   openFile: 'downloads:openFile',
   showInFolder: 'downloads:showInFolder',
+  openSourcePage: 'downloads:openSourcePage',
   engineStatus: 'engine:status',
   getSettings: 'settings:get',
   updateSettings: 'settings:update',

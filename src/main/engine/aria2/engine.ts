@@ -1,7 +1,7 @@
 import { win32 as path } from 'node:path'
 import type { EngineStatus } from '../../../shared/types'
 import type { Engine, EngineEvent, EngineJobSpec } from '../engine'
-import { reasonFor } from './errors'
+import { isRefusal, reasonFor } from './errors'
 import { createAria2Process } from './process'
 import { connectAria2Rpc, type Aria2Rpc } from './rpc'
 
@@ -148,13 +148,18 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
       emit({
         type: 'done',
         jobId: gid,
-        filePath: reported ? path.normalize(reported) : job.filePath
+        filePath: reported ? path.normalize(reported) : job.filePath,
+        // A small file is done before a poll has seen its size: this is the one count there is.
+        doneBytes: Number(s.completedLength)
       })
     } else {
+      const code = s.errorCode ?? ''
+      const message = s.errorMessage ?? ''
       emit({
         type: 'failed',
         jobId: gid,
-        reason: reasonFor(s.errorCode ?? '', s.errorMessage ?? '')
+        reason: reasonFor(code, message),
+        ...(isRefusal(code, message) ? { refused: true } : {})
       })
     }
   }

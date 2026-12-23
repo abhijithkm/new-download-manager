@@ -9,7 +9,7 @@ export interface IpcDeps {
   ipcMain: Pick<IpcMain, 'handle'>
   manager: DownloadManager
   engine: Engine
-  shell: Pick<Shell, 'openPath' | 'showItemInFolder'>
+  shell: Pick<Shell, 'openPath' | 'showItemInFolder' | 'openExternal'>
   /** Sends a message to the window, if there is one. */
   send(channel: string, payload: unknown): void
 }
@@ -44,6 +44,26 @@ function fileOf(row: DownloadRow): string {
   return path.join(row.folder, row.fileName)
 }
 
+/** A row as the window gets it. What a request carries, a cookie too, stays in this process. */
+function forWindow(row: DownloadRow): DownloadRow {
+  return { ...row, headers: {} }
+}
+
+/** The page a download came from, if it is one a browser can be sent to. */
+function webPageOf(row: DownloadRow): string | null {
+  if (row.sourcePage === null) return null
+  let page: URL
+  try {
+    page = new URL(row.sourcePage)
+  } catch {
+    return null
+  }
+  if (page.protocol !== 'http:' && page.protocol !== 'https:') return null
+  page.username = ''
+  page.password = ''
+  return page.href
+}
+
 export function registerIpc(deps: IpcDeps): void {
   const { ipcMain, manager, engine, shell, send } = deps
 
@@ -55,7 +75,7 @@ export function registerIpc(deps: IpcDeps): void {
     return manager.list().find((row) => row.id === id)
   }
 
-  handle(CHANNELS.list, () => manager.list())
+  handle(CHANNELS.list, () => manager.list().map(forWindow))
   handle(CHANNELS.add, (url, later) =>
     manager.addUrl(asAddress(url), { later: later === undefined ? false : asFlag(later) })
   )
@@ -81,7 +101,18 @@ export function registerIpc(deps: IpcDeps): void {
     if (row) shell.showItemInFolder(fileOf(row))
   })
 
-  manager.onChanged((rows) => send(CHANNELS.changed, rows))
+  handle(CHANNELS.openSourcePage, async (id) => {
+    const row = find(asId(id))
+    const page = row ? webPageOf(row) : null
+    if (page === null) return
+    try {
+      await shell.openExternal(page)
+    } catch {
+      throw new Error('Could not open the page')
+    }
+  })
+
+  manager.onChanged((rows) => send(CHANNELS.changed, rows.map(forWindow)))
   engine.on((event) => {
     if (event.type === 'status') send(CHANNELS.engineChanged, event.status)
   })

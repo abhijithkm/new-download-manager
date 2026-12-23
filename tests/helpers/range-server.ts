@@ -24,6 +24,8 @@ export interface RouteSpec {
 export interface RequestLog {
   range: string | null
   headers: Record<string, string>
+  /** Every value the request carried under this header name, one per header line. */
+  sent(name: string): string[]
   bytesSent: number
 }
 
@@ -80,7 +82,14 @@ export async function startRangeServer(routes: Record<string, RouteSpec>): Promi
     for (const [name, value] of Object.entries(req.headers)) {
       headers[name] = Array.isArray(value) ? value.join(', ') : (value ?? '')
     }
-    const log: RequestLog = { range: req.headers.range ?? null, headers, bytesSent: 0 }
+    const raw = req.rawHeaders
+    const log: RequestLog = {
+      range: req.headers.range ?? null,
+      headers,
+      sent: (name) =>
+        raw.filter((_, i) => i % 2 === 1 && raw[i - 1].toLowerCase() === name.toLowerCase()),
+      bytesSent: 0
+    }
     if (!logs.has(path)) logs.set(path, [])
     logs.get(path)!.push(log)
     res.on('error', () => {})

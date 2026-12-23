@@ -190,6 +190,50 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     expect(engine.has(id)).toBe(false)
   })
 
+  it('says a 403 is the server refusing the file, and a 500 is not', async () => {
+    const s = await serve({
+      '/gone': { body: Buffer.alloc(0), status: 403 },
+      '/broken': { body: Buffer.alloc(0), status: 500 }
+    })
+    const gone = await events.waitFor('failed', await engine.start(spec(s.url('/gone'), 'g.bin')))
+    expect(gone).toMatchObject({ reason: 'Server gave an unexpected answer', refused: true })
+    const broken = await events.waitFor(
+      'failed',
+      await engine.start(spec(s.url('/broken'), 'b.bin'))
+    )
+    expect(broken.reason).toBe('Server gave an unexpected answer')
+    expect(broken.refused).toBeUndefined()
+  })
+
+  it('says a 404 is the server refusing the file', async () => {
+    const s = await serve({ '/missing': { body: Buffer.alloc(0), status: 404 } })
+    const id = await engine.start(spec(s.url('/missing'), 'm.bin'))
+    expect((await events.waitFor('failed', id)).refused).toBe(true)
+  })
+
+  it('sends a cookie, a page and a browser name as given on every request, and no other browser name', async () => {
+    const body = randomBytes(4 * MB)
+    const s = await serve({ '/c.bin': { body, throttleBps: 4_000_000 } })
+    const id = await engine.start({
+      ...spec(s.url('/c.bin'), 'c.bin'),
+      headers: { Cookie: 'sid=1', Referer: 'https://page.test/', 'User-Agent': 'UA/1' }
+    })
+    await events.waitFor('done', id)
+    const requests = s.requests('/c.bin')
+    expect(requests.length).toBeGreaterThan(1)
+    for (const request of requests) {
+      expect(request.sent('cookie')).toEqual(['sid=1'])
+      expect(request.sent('referer')).toEqual(['https://page.test/'])
+      expect(request.sent('user-agent')).toEqual(['UA/1'])
+    }
+  })
+
+  it('says how many bytes a finished file holds, also when it was done before any size was seen', async () => {
+    const s = await serve({ '/small.bin': { body: randomBytes(3000) } })
+    const id = await engine.start(spec(s.url('/small.bin'), 'small.bin'))
+    expect((await events.waitFor('done', id)).doneBytes).toBe(3000)
+  })
+
   it('cancel forgets the job and leaves the partial file', async () => {
     const s = await serve({ '/k.bin': { body: randomBytes(6 * MB), throttleBps: 1_000_000 } })
     const id = await engine.start(spec(s.url('/k.bin'), 'k.bin'))

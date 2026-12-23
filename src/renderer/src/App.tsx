@@ -197,6 +197,9 @@ function App(): React.JSX.Element {
       case 'show':
         run(() => window.api.showInFolder(row.id))
         break
+      case 'source':
+        run(() => window.api.openSourcePage(row.id))
+        break
       case 'copy':
         run(async () => {
           try {
