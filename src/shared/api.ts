@@ -4,7 +4,9 @@ import type {
   DownloadRow,
   EngineStatus,
   Settings,
-  UpdateStatus
+  UpdateStatus,
+  VideoEngineStatus,
+  VideoUpdateResult
 } from './types'
 
 /** Everything the window can ask the main process for. Exposed as window.api. */
@@ -53,6 +55,11 @@ export interface Api {
   /** Opens the extension folder in Explorer. */
   showExtensionFolder(): Promise<void>
 
+  /** How the video engine stands, at once. */
+  videoEngineStatus(): Promise<VideoEngineStatus>
+  /** Updates the video engine. Rejects with the reason, in plain words, when it could not. */
+  updateVideoEngine(): Promise<VideoUpdateResult>
+
   /** Each returns a function that stops the updates. */
   onDownloadsChanged(cb: (rows: DownloadRow[]) => void): () => void
   onEngineStatus(cb: (s: EngineStatus) => void): () => void
@@ -62,6 +69,8 @@ export interface Api {
   onShutdownCountdown(cb: (secondsLeft: number | null) => void): () => void
   /** A browser came, went, or said which one it is. */
   onBrowserLinkStatus(cb: (status: BrowserLinkStatus) => void): () => void
+  /** The video engine started or finished an update, or went down. */
+  onVideoEngineStatus(cb: (status: VideoEngineStatus) => void): () => void
 }
 
 export const CHANNELS = {
@@ -90,6 +99,8 @@ export const CHANNELS = {
   linkStatus: 'link:status',
   repairLink: 'link:repair',
   showExtensionFolder: 'link:showFolder',
+  videoStatus: 'video:status',
+  videoUpdate: 'video:update',
   /** Main to window: the whole list after a change. */
   changed: 'downloads:changed',
   /** Main to window: the engine's new status. */
@@ -101,5 +112,7 @@ export const CHANNELS = {
   /** Main to window: seconds left before shut-down, or null. */
   shutdownCountdown: 'shutdown:countdown',
   /** Main to window: where the browser link stands after a change. */
-  linkChanged: 'link:changed'
+  linkChanged: 'link:changed',
+  /** Main to window: how the video engine stands after a change. */
+  videoChanged: 'video:changed'
 } as const

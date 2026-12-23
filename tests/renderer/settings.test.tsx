@@ -2,7 +2,12 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { defaultSettings } from '../../src/main/settings/settings'
 import { SettingsScreen } from '../../src/renderer/src/components/SettingsScreen'
-import type { BrowserLinkStatus, Settings, UpdateStatus } from '../../src/shared/types'
+import type {
+  BrowserLinkStatus,
+  Settings,
+  UpdateStatus,
+  VideoEngineStatus
+} from '../../src/shared/types'
 
 const SAVED = defaultSettings('C:\\Users\\me\\Downloads')
 const EXTENSION_FOLDER = 'C:\\Users\\me\\AppData\\Roaming\\download-manager\\extension'
@@ -38,11 +43,18 @@ interface Shown {
     onBrowserLinkStatus: ReturnType<typeof vi.fn>
     /** What the screen calls to stop hearing about the link. */
     stopLinkStatus: ReturnType<typeof vi.fn>
+    videoEngineStatus: ReturnType<typeof vi.fn>
+    updateVideoEngine: ReturnType<typeof vi.fn>
+    onVideoEngineStatus: ReturnType<typeof vi.fn>
+    /** What the screen calls to stop hearing about the video engine. */
+    stopVideoStatus: ReturnType<typeof vi.fn>
   }
   /** Shows the screen again with other saved settings, as after a save. */
   saved(settings: Partial<Settings>): void
   /** The main process says where the browser link stands now. */
   pushLink(status: BrowserLinkStatus): void
+  /** The main process says where the video engine stands now. */
+  pushVideo(status: VideoEngineStatus): void
   /** The screen goes away. */
   close(): void
 }
@@ -54,6 +66,8 @@ function show(
     active?: number
     /** Where the browser link stands. Without it the answer never comes, and the screen stays as first drawn. */
     link?: BrowserLinkStatus
+    /** Where the video engine stands. Without it the answer never comes. */
+    video?: VideoEngineStatus | Promise<VideoEngineStatus>
   } = {}
 ): Shown {
   const onChange = vi.fn(async () => {})
@@ -61,6 +75,10 @@ function show(
   let linkChanged: ((status: BrowserLinkStatus) => void) | null = null
   const stopLinkStatus = vi.fn(() => {
     linkChanged = null
+  })
+  let videoChanged: ((status: VideoEngineStatus) => void) | null = null
+  const stopVideoStatus = vi.fn(() => {
+    videoChanged = null
   })
   const api = {
     pickFolder: vi.fn(async () => 'D:\\Films'),
@@ -76,7 +94,16 @@ function show(
       linkChanged = cb
       return stopLinkStatus
     }),
-    stopLinkStatus
+    stopLinkStatus,
+    videoEngineStatus: vi.fn(() =>
+      over.video ? Promise.resolve(over.video) : new Promise<VideoEngineStatus>(() => {})
+    ),
+    updateVideoEngine: vi.fn(async () => ({ updated: false, version: '2026.12.12' })),
+    onVideoEngineStatus: vi.fn((cb: (status: VideoEngineStatus) => void) => {
+      videoChanged = cb
+      return stopVideoStatus
+    }),
+    stopVideoStatus
   }
   window.api = api as never
   const update = { ...UPDATE, ...over.update }
@@ -96,6 +123,7 @@ function show(
     api,
     saved: (settings) => view.rerender(element({ ...SAVED, ...over.settings, ...settings })),
     pushLink: (status) => act(() => linkChanged?.(status)),
+    pushVideo: (status) => act(() => videoChanged?.(status)),
     close: () => view.unmount()
   }
 }
@@ -116,6 +144,7 @@ describe('the screen', () => {
       'Schedule',
       'Capture',
       'Browser link',
+      'Video',
       'Folders by type',
       'Updates'
     ])
@@ -572,6 +601,174 @@ describe('browser link', () => {
     expect(api.stopLinkStatus).not.toHaveBeenCalled()
     close()
     expect(api.stopLinkStatus).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('video', () => {
+  const READY: VideoEngineStatus = {
+    state: 'ready',
+    version: '2026.12.12',
+    checkedAt: '2026-12-20T12:00:00.000Z'
+  }
+  const group = (): HTMLElement => screen.getByRole('region', { name: 'Video' })
+  const line = (): HTMLElement => within(group()).getByRole('status')
+  const button = (): HTMLElement => screen.getByRole('button', { name: 'Update video engine' })
+
+  it('offers the qualities, with the saved one chosen, and a hint', () => {
+    show({ settings: { videoQuality: '1080p' } })
+    const select = screen.getByLabelText('Preferred quality')
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent)
+    ).toEqual(['Best available', '2160p (4K)', '1440p', '1080p', '720p', '480p', '360p'])
+    expect(select).toHaveValue('1080p')
+    expect(select).toHaveAccessibleDescription(
+      'Chosen first when a video offers several qualities. If a video has no such quality, the next lower one is chosen.'
+    )
+  })
+
+  it('saves the quality chosen', async () => {
+    const { onChange } = show()
+    await user.selectOptions(screen.getByLabelText('Preferred quality'), '720p')
+    expect(onChange).toHaveBeenCalledWith({ videoQuality: '720p' })
+  })
+
+  it('shows the reason when a quality is refused', async () => {
+    const { onChange } = show()
+    onChange.mockRejectedValue(new Error('That quality is not one of the choices'))
+    await user.selectOptions(screen.getByLabelText('Preferred quality'), '720p')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That quality is not one of the choices'
+    )
+    expect(screen.getByLabelText('Preferred quality')).toHaveAccessibleDescription(
+      /That quality is not one of the choices/
+    )
+  })
+
+  it('says the version and the day of the last check, in English', async () => {
+    show({ video: READY })
+    await waitFor(() =>
+      expect(line()).toHaveTextContent(
+        /^Video engine version 2026\.12\.12\. Last checked on 20 December 2026\.$/
+      )
+    )
+    expect(button()).toBeEnabled()
+  })
+
+  it('says only the version when there is no time', async () => {
+    show({ video: { ...READY, checkedAt: null } })
+    await waitFor(() => expect(line()).toHaveTextContent(/^Video engine version 2026\.12\.12\.$/))
+  })
+
+  it('says that it is updating, and the button is off', async () => {
+    show({ video: { ...READY, state: 'updating' } })
+    await waitFor(() => expect(line()).toHaveTextContent('Updating the video engine…'))
+    expect(button()).toBeDisabled()
+  })
+
+  it('says that the engine could not start, and the button is off', async () => {
+    show({ video: { state: 'down', version: null, checkedAt: null } })
+    await waitFor(() => expect(line()).toHaveTextContent(/^Video engine could not start\.$/))
+    expect(button()).toBeDisabled()
+  })
+
+  it('has no line and the button is off until the first answer', () => {
+    show()
+    expect(within(group()).queryByRole('status')).toBeNull()
+    expect(button()).toBeDisabled()
+  })
+
+  it('leaves the line empty and raises nothing when the status cannot be had', async () => {
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    show({ video: Promise.reject(new Error('No handler registered')) })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    process.off('unhandledRejection', unhandled)
+    expect(unhandled).not.toHaveBeenCalled()
+    expect(within(group()).queryByRole('status')).toBeNull()
+    expect(button()).toBeDisabled()
+  })
+
+  it('has an outlined button', () => {
+    show()
+    expect(button()).not.toHaveClass('strong')
+  })
+
+  it('says that the engine is up to date after a click that found nothing newer', async () => {
+    const { api } = show({ video: READY })
+    await waitFor(() => expect(button()).toBeEnabled())
+    await user.click(button())
+    expect(api.updateVideoEngine).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('Video engine is up to date.')).toHaveAttribute('role', 'status')
+  })
+
+  it('says the new version after an update', async () => {
+    const { api } = show({ video: READY })
+    api.updateVideoEngine.mockResolvedValue({ updated: true, version: '2026.12.20' })
+    await waitFor(() => expect(button()).toBeEnabled())
+    await user.click(button())
+    expect(await screen.findByText('Video engine updated to 2026.12.20.')).toHaveAttribute(
+      'role',
+      'status'
+    )
+  })
+
+  it('shows the reason a click was refused, as it came, and no result line', async () => {
+    const { api } = show({ video: READY })
+    api.updateVideoEngine.mockRejectedValue(
+      new Error(
+        "Error invoking remote method 'video:update': Error: Pause the video downloads first"
+      )
+    )
+    await waitFor(() => expect(button()).toBeEnabled())
+    await user.click(button())
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Pause the video downloads first$/)
+    expect(screen.queryByText(/Video engine is up to date/)).toBeNull()
+  })
+
+  it('takes the old result away when the next click is refused', async () => {
+    const { api } = show({ video: READY })
+    await waitFor(() => expect(button()).toBeEnabled())
+    await user.click(button())
+    await screen.findByText('Video engine is up to date.')
+    api.updateVideoEngine.mockRejectedValue(new Error('Video engine could not start'))
+    await user.click(button())
+    await screen.findByRole('alert')
+    expect(screen.queryByText('Video engine is up to date.')).toBeNull()
+  })
+
+  it('replaces the line with a status pushed while the screen is open', async () => {
+    const { pushVideo } = show({ video: READY })
+    await waitFor(() => expect(line()).toHaveTextContent('Video engine version 2026.12.12.'))
+    pushVideo({ state: 'updating', version: '2026.12.12', checkedAt: null })
+    expect(line()).toHaveTextContent('Updating the video engine…')
+    pushVideo({ state: 'ready', version: '2026.12.20', checkedAt: '2026-12-21T09:00:00.000Z' })
+    expect(line()).toHaveTextContent(
+      'Video engine version 2026.12.20. Last checked on 21 December 2026.'
+    )
+  })
+
+  it('does not let the first answer overwrite a status pushed before it', async () => {
+    let answer: (status: VideoEngineStatus) => void = () => {}
+    const { pushVideo } = show({
+      video: new Promise<VideoEngineStatus>((resolve) => {
+        answer = resolve
+      })
+    })
+    pushVideo({ state: 'updating', version: '2026.12.12', checkedAt: null })
+    answer(READY)
+    await act(async () => {})
+    expect(line()).toHaveTextContent('Updating the video engine…')
+  })
+
+  it('stops listening when the screen goes away', () => {
+    const { api, close } = show()
+    expect(api.onVideoEngineStatus).toHaveBeenCalledTimes(1)
+    close()
+    expect(api.stopVideoStatus).toHaveBeenCalledTimes(1)
   })
 })
 

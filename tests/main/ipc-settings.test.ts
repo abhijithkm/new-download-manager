@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { registerIpc } from '../../src/main/ipc'
 import { registerLinkIpc } from '../../src/main/ipc-link'
+import { registerVideoIpc } from '../../src/main/ipc-video'
 import { registerSettingsIpc } from '../../src/main/ipc-settings'
 import { applySettings } from '../../src/main/settings/apply'
 import {
@@ -110,6 +111,15 @@ describe('settings and update channels', () => {
       showFolder: () => {},
       send
     })
+    registerVideoIpc({
+      ipcMain,
+      tool: {
+        status: () => ({ state: 'ready', version: null, checkedAt: null }),
+        update: async () => ({ updated: false, version: '2026.12.12' }),
+        onStatus: () => () => {}
+      },
+      send
+    })
     const {
       changed,
       engineChanged,
@@ -117,6 +127,7 @@ describe('settings and update channels', () => {
       updateChanged,
       shutdownCountdown,
       linkChanged,
+      videoChanged,
       ...requests
     } = CHANNELS
     expect([...handlers.keys()].sort()).toEqual(Object.values(requests).sort())
@@ -126,7 +137,8 @@ describe('settings and update channels', () => {
       settingsChanged,
       updateChanged,
       shutdownCountdown,
-      linkChanged
+      linkChanged,
+      videoChanged
     ]) {
       expect(handlers.has(push)).toBe(false)
     }

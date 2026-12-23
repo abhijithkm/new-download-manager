@@ -72,6 +72,10 @@ function renderApp(
     repairBrowserLink: vi.fn<Api['repairBrowserLink']>(() => new Promise(() => {})),
     showExtensionFolder: vi.fn<Api['showExtensionFolder']>(async () => {}),
     onBrowserLinkStatus: vi.fn<Api['onBrowserLinkStatus']>(() => () => {}),
+    // The answer never comes: the Video group stays as it is first drawn.
+    videoEngineStatus: vi.fn<Api['videoEngineStatus']>(() => new Promise(() => {})),
+    updateVideoEngine: vi.fn<Api['updateVideoEngine']>(() => new Promise(() => {})),
+    onVideoEngineStatus: vi.fn<Api['onVideoEngineStatus']>(() => () => {}),
     onSettingsChanged: vi.fn<Api['onSettingsChanged']>((cb) => {
       settingsChanged = cb
       return () => {

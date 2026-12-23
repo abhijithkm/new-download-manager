@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   CalendarClock,
   Download,
+  Film,
   FolderTree,
   Gauge,
   Globe,
@@ -13,11 +14,14 @@ import {
 import { BROWSER_LABELS, LINKED_BROWSERS } from '../../../shared/capture'
 import {
   CATEGORY_LABELS,
+  VIDEO_QUALITIES,
   type BrowserLinkStatus,
   type Category,
   type Settings,
   type StartBehaviour,
-  type UpdateStatus
+  type UpdateStatus,
+  type VideoEngineStatus,
+  type VideoQuality
 } from '../../../shared/types'
 import { reasonOf } from '../lib/reason'
 import { Modal } from './Modal'
@@ -50,6 +54,37 @@ const START_CHOICES: { value: StartBehaviour; label: string }[] = [
   { value: 'minimized', label: 'Minimized' },
   { value: 'tray', label: 'Minimize to system tray' }
 ]
+
+const QUALITY_LABELS: Record<VideoQuality, string> = {
+  best: 'Best available',
+  '2160p': '2160p (4K)',
+  '1440p': '1440p',
+  '1080p': '1080p',
+  '720p': '720p',
+  '480p': '480p',
+  '360p': '360p'
+}
+
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December'
+]
+
+/** The day of an ISO time in the PC's local time, in English: "20 December 2026". */
+function dayInWords(iso: string): string {
+  const time = new Date(iso)
+  return `${time.getDate()} ${MONTHS[time.getMonth()]} ${time.getFullYear()}`
+}
 
 /** What was typed, as a number. Nothing typed is no number: the main process refuses it with the reason. */
 function numberFrom(text: string): number {
@@ -571,6 +606,141 @@ function BrowserLink(): React.JSX.Element {
   )
 }
 
+/** The line for how the video engine stands. */
+function engineLine(status: VideoEngineStatus): string {
+  switch (status.state) {
+    case 'updating':
+      return 'Updating the video engine…'
+    case 'down':
+      return 'Video engine could not start.'
+    case 'ready': {
+      const version = `Video engine version ${status.version}.`
+      if (status.checkedAt === null || Number.isNaN(new Date(status.checkedAt).getTime())) {
+        return version
+      }
+      return `${version} Last checked on ${dayInWords(status.checkedAt)}.`
+    }
+  }
+}
+
+interface VideoProps {
+  quality: VideoQuality
+  onSave(patch: Partial<Settings>): Promise<void>
+}
+
+/** The preferred quality, and how the video engine stands. Asks when the screen opens and listens while it is open. */
+function Video({ quality, onSave }: VideoProps): React.JSX.Element {
+  const id = useId()
+  const hintId = useId()
+  const errorId = useId()
+  const [error, setError] = useState<string | null>(null)
+  /** null until the main process has said how the engine stands. */
+  const [status, setStatus] = useState<VideoEngineStatus | null>(null)
+  const [result, setResult] = useState<string | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  useEffect(() => {
+    const api = window.api
+    let live = true
+    // What the main process says by itself is newer than its answer to the first question.
+    let pushed = false
+    const off = api.onVideoEngineStatus((next) => {
+      pushed = true
+      setStatus(next)
+    })
+    api
+      .videoEngineStatus()
+      .then((first) => {
+        if (live && !pushed) setStatus(first)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+      off()
+    }
+  }, [])
+
+  function change(next: VideoQuality): void {
+    onSave({ videoQuality: next }).then(
+      () => setError(null),
+      (err: unknown) => setError(reasonOf(err))
+    )
+  }
+
+  function updateEngine(): void {
+    setResult(null)
+    setProblem(null)
+    window.api.updateVideoEngine().then(
+      (done) =>
+        setResult(
+          done.updated ? `Video engine updated to ${done.version}.` : 'Video engine is up to date.'
+        ),
+      (err: unknown) => setProblem(reasonOf(err))
+    )
+  }
+
+  return (
+    <Group title="Video" icon={Film} tone="tone-orange">
+      <div className="setting">
+        <div className="setting-text">
+          <label className="setting-label" htmlFor={id}>
+            Preferred quality
+          </label>
+          <p id={hintId} className="setting-hint">
+            Chosen first when a video offers several qualities. If a video has no such quality, the
+            next lower one is chosen.
+          </p>
+        </div>
+        <div className="control">
+          <select
+            id={id}
+            className="field select"
+            aria-describedby={error ? `${hintId} ${errorId}` : hintId}
+            value={quality}
+            onChange={(e) => change(e.target.value as VideoQuality)}
+          >
+            {VIDEO_QUALITIES.map((value) => (
+              <option key={value} value={value}>
+                {QUALITY_LABELS[value]}
+              </option>
+            ))}
+          </select>
+          {error && (
+            <p id={errorId} role="alert" className="field-error">
+              {error}
+            </p>
+          )}
+        </div>
+      </div>
+      {status && (
+        <p className="update-line" role="status">
+          {engineLine(status)}
+        </p>
+      )}
+      {result && (
+        <p className="update-line" role="status">
+          {result}
+        </p>
+      )}
+      {problem && (
+        <p role="alert" className="field-error">
+          {problem}
+        </p>
+      )}
+      <div className="group-actions">
+        <button
+          type="button"
+          className="button"
+          disabled={status?.state !== 'ready'}
+          onClick={updateEngine}
+        >
+          Update video engine
+        </button>
+      </div>
+    </Group>
+  )
+}
+
 // ---- The screen -------------------------------------------------------------
 
 export function SettingsScreen({
@@ -730,6 +900,8 @@ export function SettingsScreen({
         </Group>
 
         <BrowserLink />
+
+        <Video quality={settings.videoQuality} onSave={onChange} />
 
         <Group
           title="Folders by type"

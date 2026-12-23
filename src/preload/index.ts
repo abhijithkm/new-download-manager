@@ -39,12 +39,15 @@ const api: Api = {
   browserLinkStatus: () => ipcRenderer.invoke(CHANNELS.linkStatus),
   repairBrowserLink: () => ipcRenderer.invoke(CHANNELS.repairLink),
   showExtensionFolder: () => ipcRenderer.invoke(CHANNELS.showExtensionFolder),
+  videoEngineStatus: () => ipcRenderer.invoke(CHANNELS.videoStatus),
+  updateVideoEngine: () => ipcRenderer.invoke(CHANNELS.videoUpdate),
   onDownloadsChanged: (cb) => subscribe(CHANNELS.changed, cb),
   onEngineStatus: (cb) => subscribe(CHANNELS.engineChanged, cb),
   onSettingsChanged: (cb) => subscribe(CHANNELS.settingsChanged, cb),
   onUpdateStatus: (cb) => subscribe(CHANNELS.updateChanged, cb),
   onShutdownCountdown: (cb) => subscribe(CHANNELS.shutdownCountdown, cb),
-  onBrowserLinkStatus: (cb) => subscribe(CHANNELS.linkChanged, cb)
+  onBrowserLinkStatus: (cb) => subscribe(CHANNELS.linkChanged, cb),
+  onVideoEngineStatus: (cb) => subscribe(CHANNELS.videoChanged, cb)
 }
 
 // The window gets exactly this API and nothing else.
