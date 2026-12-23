@@ -13,8 +13,10 @@ export interface RouteSpec {
   etag?: string
   /** Answer with this status and no body. */
   status?: number
-  /** Answer 302 to this path. */
+  /** Answer with a redirect to this path or address. */
   redirectTo?: string
+  /** The status of that redirect. Default 302. */
+  redirectStatus?: number
   /** Bytes per second for the whole route, shared by its open connections. */
   throttleBps?: number
 }
@@ -89,7 +91,7 @@ export async function startRangeServer(routes: Record<string, RouteSpec>): Promi
       return
     }
     if (spec.redirectTo) {
-      res.writeHead(302, { Location: spec.redirectTo }).end()
+      res.writeHead(spec.redirectStatus ?? 302, { Location: spec.redirectTo }).end()
       return
     }
     if (spec.status) {

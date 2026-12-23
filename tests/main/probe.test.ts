@@ -112,6 +112,113 @@ it('follows redirects and reports the final address', async () => {
   })
 })
 
+it('reports the address without its fragment', async () => {
+  const s = await serve({ '/a.zip': { body: Buffer.alloc(9) } })
+  expect(await probeUrl(s.url('/a.zip') + '#part', {})).toMatchObject({
+    ok: true,
+    finalUrl: s.url('/a.zip')
+  })
+})
+
+describe('redirects', () => {
+  const SENT = {
+    Cookie: 'sid=1',
+    Authorization: 'Basic x',
+    Referer: 'https://page.test/',
+    'User-Agent': 'UA/1'
+  }
+  const UNUSABLE = 'Server sent the download to an address this app cannot use'
+
+  /** /r0 leads to /r1 and so on; the file is at the end of the chain. */
+  function chain(redirects: number): Record<string, RouteSpec> {
+    const routes: Record<string, RouteSpec> = { [`/r${redirects}`]: { body: Buffer.alloc(9) } }
+    for (let i = 0; i < redirects; i++) {
+      routes[`/r${i}`] = { body: Buffer.alloc(0), redirectTo: `/r${i + 1}` }
+    }
+    return routes
+  }
+
+  it('keeps Cookie and Authorization away from another site, and passes the rest on', async () => {
+    const b = await serve({ '/file.bin': { body: Buffer.alloc(9) } })
+    const a = await serve({ '/go': { body: Buffer.alloc(0), redirectTo: b.url('/file.bin') } })
+    expect(await probeUrl(a.url('/go'), SENT)).toMatchObject({
+      ok: true,
+      finalUrl: b.url('/file.bin')
+    })
+    expect(a.requests('/go')[0].headers).toMatchObject({
+      cookie: 'sid=1',
+      authorization: 'Basic x',
+      referer: 'https://page.test/',
+      'user-agent': 'UA/1'
+    })
+    const other = b.requests('/file.bin')[0].headers
+    expect(other).toMatchObject({ referer: 'https://page.test/', 'user-agent': 'UA/1' })
+    expect(other).not.toHaveProperty('cookie')
+    expect(other).not.toHaveProperty('authorization')
+  })
+
+  it('keeps both on a redirect inside the same site', async () => {
+    const s = await serve({
+      '/go': { body: Buffer.alloc(0), redirectTo: '/file.bin' },
+      '/file.bin': { body: Buffer.alloc(9) }
+    })
+    await probeUrl(s.url('/go'), SENT)
+    expect(s.requests('/go')[0].headers.cookie).toBe('sid=1')
+    expect(s.requests('/file.bin')[0].headers).toMatchObject({
+      cookie: 'sid=1',
+      authorization: 'Basic x'
+    })
+  })
+
+  it('sends the cookie again when another site sends the download back', async () => {
+    const a = await serve({ '/file.bin': { body: Buffer.alloc(9) } })
+    const b = await serve({ '/back': { body: Buffer.alloc(0), redirectTo: a.url('/file.bin') } })
+    a.setRoute('/go', { body: Buffer.alloc(0), redirectTo: b.url('/back') })
+    expect(await probeUrl(a.url('/go'), SENT)).toMatchObject({ ok: true })
+    expect(b.requests('/back')[0].headers).not.toHaveProperty('cookie')
+    expect(a.requests('/file.bin')[0].headers.cookie).toBe('sid=1')
+  })
+
+  it.each([301, 303, 307, 308])('follows a %i', async (redirectStatus) => {
+    const s = await serve({
+      '/go': { body: Buffer.alloc(0), redirectTo: '/a.zip', redirectStatus },
+      '/a.zip': { body: Buffer.alloc(9) }
+    })
+    expect(await probeUrl(s.url('/go'), {})).toMatchObject({ ok: true, finalUrl: s.url('/a.zip') })
+  })
+
+  it('asks for one byte at every address on the way', async () => {
+    const s = await serve(chain(2))
+    await probeUrl(s.url('/r0'), {})
+    expect(['/r0', '/r1', '/r2'].map((path) => s.requests(path)[0].range)).toEqual([
+      'bytes=0-0',
+      'bytes=0-0',
+      'bytes=0-0'
+    ])
+  })
+
+  it('follows ten redirects in a row', async () => {
+    const s = await serve(chain(10))
+    expect(await probeUrl(s.url('/r0'), {})).toMatchObject({ ok: true, finalUrl: s.url('/r10') })
+  })
+
+  it('gives up at the eleventh', async () => {
+    const s = await serve(chain(11))
+    expect(await probeUrl(s.url('/r0'), {})).toEqual({ ok: false, reason: 'Too many redirects' })
+    expect(s.requests('/r11')).toHaveLength(0)
+  })
+
+  it.each(['ftp://x/y', 'file:///C:/x'])('does not follow one to %s', async (redirectTo) => {
+    const s = await serve({ '/go': { body: Buffer.alloc(0), redirectTo } })
+    expect(await probeUrl(s.url('/go'), {})).toEqual({ ok: false, reason: UNUSABLE })
+  })
+
+  it('reports a redirect that names no address as the answer it is', async () => {
+    const s = await serve({ '/x': { body: Buffer.alloc(0), status: 302 } })
+    expect(await probeUrl(s.url('/x'), {})).toEqual({ ok: false, reason: 'Server answered 302' })
+  })
+})
+
 it('sends the given headers', async () => {
   const s = await serve({ '/a.zip': { body: Buffer.alloc(9) } })
   await probeUrl(s.url('/a.zip'), { Referer: 'https://page.example/' })

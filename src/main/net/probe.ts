@@ -22,6 +22,16 @@ const ENDING_BY_TYPE: Record<string, string> = {
   'image/png': '.png'
 }
 
+const MAX_REDIRECTS = 10
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308])
+/** Headers that belong to the site they were given for, and to no other. */
+const OWN_SITE_ONLY = new Set(['cookie', 'authorization'])
+const TOO_MANY_REDIRECTS = 'Too many redirects'
+const UNUSABLE_REDIRECT = 'Server sent the download to an address this app cannot use'
+
+/** The server answered, and what it said ends the request. The message is the reason to show. */
+class Refused extends Error {}
+
 function decodeOrNull(text: string): string | null {
   try {
     return decodeURIComponent(text)
@@ -69,16 +79,62 @@ function wholeNumber(text: string | null | undefined): number | null {
   return text != null && /^\d+$/.test(text.trim()) ? Number(text.trim()) : null
 }
 
-function request(
+function headersFor(
+  target: URL,
+  first: URL,
+  headers: Record<string, string>,
+  withRange: boolean
+): Headers {
+  const all = new Headers()
+  const otherSite = target.origin !== first.origin
+  for (const [name, value] of Object.entries(headers)) {
+    if (otherSite && OWN_SITE_ONLY.has(name.toLowerCase())) continue
+    all.set(name, value)
+  }
+  all.set('Accept-Encoding', 'identity')
+  if (withRange) all.set('Range', 'bytes=0-0')
+  return all
+}
+
+/**
+ * A GET that follows redirects itself, so that this app and not the runtime
+ * decides which header goes to which site: a cookie is sent only to the site
+ * it was given for. Returns the last answer and the address it came from.
+ */
+async function request(
   url: string,
   headers: Record<string, string>,
   withRange: boolean,
   signal: AbortSignal
-): Promise<Response> {
-  const all = new Headers(headers)
-  all.set('Accept-Encoding', 'identity')
-  if (withRange) all.set('Range', 'bytes=0-0')
-  return fetch(url, { method: 'GET', headers: all, redirect: 'follow', signal })
+): Promise<{ res: Response; finalUrl: string }> {
+  const first = new URL(url)
+  first.hash = ''
+  let target = first
+  for (let followed = 0; ; followed++) {
+    const res = await fetch(target, {
+      method: 'GET',
+      headers: headersFor(target, first, headers, withRange),
+      redirect: 'manual',
+      signal
+    })
+    const location = REDIRECT_STATUS.has(res.status) ? res.headers.get('location') : null
+    if (location === null) return { res, finalUrl: target.href }
+    await res.body?.cancel()
+    if (followed === MAX_REDIRECTS) throw new Refused(TOO_MANY_REDIRECTS)
+    target = redirectTarget(location, target)
+  }
+}
+
+function redirectTarget(location: string, from: URL): URL {
+  let next: URL
+  try {
+    next = new URL(location, from)
+  } catch {
+    throw new Refused(UNUSABLE_REDIRECT)
+  }
+  if (next.protocol !== 'http:' && next.protocol !== 'https:') throw new Refused(UNUSABLE_REDIRECT)
+  next.hash = ''
+  return next
 }
 
 /**
@@ -99,11 +155,11 @@ export async function probeUrl(
   }, timeoutMs)
 
   try {
-    let res = await request(url, headers, true, controller.signal)
+    let { res, finalUrl } = await request(url, headers, true, controller.signal)
     if (res.status === 416) {
       // An empty file has no first byte to ask for.
       await res.body?.cancel()
-      res = await request(url, headers, false, controller.signal)
+      ;({ res, finalUrl } = await request(url, headers, false, controller.signal))
     }
     if (res.status !== 200 && res.status !== 206) {
       return { ok: false, reason: `Server answered ${res.status}` }
@@ -117,14 +173,15 @@ export async function probeUrl(
 
     return {
       ok: true,
-      finalUrl: res.url,
-      fileName: fileNameFor(res.headers.get('content-disposition'), res.url, mimeType),
+      finalUrl,
+      fileName: fileNameFor(res.headers.get('content-disposition'), finalUrl, mimeType),
       totalBytes,
       resumable,
       mimeType,
       validator: res.headers.get('etag') ?? res.headers.get('last-modified') ?? null
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof Refused) return { ok: false, reason: err.message }
     return { ok: false, reason: timedOut ? 'Server did not answer' : 'Could not reach server' }
   } finally {
     clearTimeout(timer)
