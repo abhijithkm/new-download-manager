@@ -365,7 +365,7 @@ describe('the end of a run', () => {
     const s = await setup()
     await ready(s)
     const { id, run } = await startJob(s)
-    run.out('[download] Live now does not pass filter (!is_live), skipping ..')
+    run.out('[download] clip does not pass filter (!is_live), skipping ..')
     run.end(0)
     await until(() => jobEvents(s).length > 0)
     expect(jobEvents(s)).toEqual([

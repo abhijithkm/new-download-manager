@@ -77,6 +77,7 @@ describe('jobArgs', () => {
     expect(jobArgs(spec(), noLimit)).toEqual([
       ...SHARED,
       '--no-simulate',
+      '--no-quiet',
       '--progress',
       '--newline',
       '--progress-delta',

@@ -92,6 +92,8 @@ export function jobArgs(
   return [
     ...sharedStart(extra.tools),
     '--no-simulate',
+    // --print makes yt-dlp quiet, and then it does not say when a filter stops a download.
+    '--no-quiet',
     '--progress',
     '--newline',
     '--progress-delta',
