@@ -5,7 +5,10 @@ import { StringDecoder } from 'node:string_decoder'
 export interface ToolRun {
   /** null when the program could not be started. */
   pid: number | null
-  /** Whole lines as UTF-8, without their line ends. A last line without a line end is handed over when the program ends. */
+  /**
+   * Whole lines as UTF-8, without their line ends. A last line without a line end is handed over when the program ends.
+   * A line longer than 52428800 characters arrives in pieces of that length.
+   */
   onLine(cb: (from: 'out' | 'err', line: string) => void): void
   /** The exit code; null when it was ended or never started. Resolves after the last line was handed over. Never rejects. */
   ended: Promise<number | null>
@@ -16,11 +19,22 @@ export interface ToolRun {
 export type StartTool = (exe: string, args: string[], env: NodeJS.ProcessEnv) => ToolRun
 
 const GONE_WAIT_MS = 5000
+/** The plan's cap on an answer from yt-dlp. An unfinished line is never held longer than this. */
+const MAX_LINE_CHARS = 52428800
 
 /** Cuts a stream into lines; a UTF-8 character split between two chunks stays whole. */
 function lineReader(emit: (line: string) => void): { write(chunk: Buffer): void; flush(): void } {
   const decoder = new StringDecoder('utf8')
   let pending = ''
+  // Hands over a line, in pieces when it is longer than the cap.
+  const hand = (line: string): void => {
+    let rest = line
+    while (rest.length > MAX_LINE_CHARS) {
+      emit(rest.slice(0, MAX_LINE_CHARS))
+      rest = rest.slice(MAX_LINE_CHARS)
+    }
+    emit(rest.endsWith('\r') ? rest.slice(0, -1) : rest)
+  }
   return {
     write(chunk: Buffer): void {
       const text = decoder.write(chunk)
@@ -28,14 +42,19 @@ function lineReader(emit: (line: string) => void): { write(chunk: Buffer): void;
       for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', from)) {
         const line = pending + text.slice(from, at)
         pending = ''
-        emit(line.endsWith('\r') ? line.slice(0, -1) : line)
+        hand(line)
         from = at + 1
       }
       pending += text.slice(from)
+      // A line that has not ended must not grow past the cap.
+      while (pending.length >= MAX_LINE_CHARS) {
+        emit(pending.slice(0, MAX_LINE_CHARS))
+        pending = pending.slice(MAX_LINE_CHARS)
+      }
     },
     flush(): void {
       pending += decoder.end()
-      if (pending !== '') emit(pending.endsWith('\r') ? pending.slice(0, -1) : pending)
+      if (pending !== '') hand(pending)
       pending = ''
     }
   }

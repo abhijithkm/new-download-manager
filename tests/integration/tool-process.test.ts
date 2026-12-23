@@ -61,6 +61,15 @@ describe('startTool', () => {
     expect(seen[0].line.length).toBe(3000000)
   })
 
+  it('hands over a line that never ends in pieces of at most 52428800 characters', async () => {
+    const r = run("process.stdout.write('x'.repeat(60000000)); setInterval(() => {}, 1000)")
+    const first = new Promise<Line>((resolve) => r.onLine((from, line) => resolve({ from, line })))
+    const got = await first
+    expect(got.from).toBe('out')
+    expect(got.line.length).toBe(52428800)
+    await r.stop()
+  }, 60000)
+
   it('reports the exit code', async () => {
     expect(await run('process.exit(3)').ended).toBe(3)
   })
@@ -111,6 +120,16 @@ describe('collect', () => {
     await until(() => !alive(pid), 5000)
     expect(alive(pid)).toBe(false)
   })
+
+  it('stops a line that never ends for its size, not by waiting it out', async () => {
+    const r = run("process.stdout.write('x'.repeat(60000000)); setInterval(() => {}, 1000)")
+    const pid = r.pid as number
+    const got = await collect(r, { timeoutMs: 40000, maxBytes: 52428800 })
+    expect(got.tooBig).toBe(true)
+    expect(got.timedOut).toBe(false)
+    await until(() => !alive(pid), 5000)
+    expect(alive(pid)).toBe(false)
+  }, 60000)
 
   it('keeps what a program wrote and its exit code', async () => {
     const got = await collect(run("console.log('hi'); console.error('oops'); process.exit(2)"), {
