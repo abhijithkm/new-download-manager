@@ -15,7 +15,6 @@ import { BROWSER_LABELS, LINKED_BROWSERS } from '../../../shared/capture'
 import {
   CATEGORY_LABELS,
   VIDEO_QUALITIES,
-  type BrowserLinkStatus,
   type Category,
   type Settings,
   type StartBehaviour,
@@ -505,25 +504,26 @@ function linkWord(browser: { registered: boolean; connected: boolean }): {
     : { word: 'Not linked', tone: 'missing' }
 }
 
-/** Asks where the link stands when the screen opens, and listens while it is open. */
-function BrowserLink(): React.JSX.Element {
-  /** null until the main process has said where the link stands. */
-  const [status, setStatus] = useState<BrowserLinkStatus | null>(null)
-  const [repairing, setRepairing] = useState(false)
-  const [repaired, setRepaired] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
+/**
+ * A status the main process keeps: asked once when the screen opens, then
+ * listened to while it is open. null until the first word comes. A question
+ * that fails leaves it null. Gives the setter too, for asking again later.
+ */
+function useLiveStatus<T>(
+  ask: () => Promise<T>,
+  listen: (cb: (status: T) => void) => () => void
+): [T | null, (status: T) => void] {
+  const [status, setStatus] = useState<T | null>(null)
 
   useEffect(() => {
-    const api = window.api
     let live = true
     // What the main process says by itself is newer than its answer to the first question.
     let pushed = false
-    const off = api.onBrowserLinkStatus((next) => {
+    const off = listen((next) => {
       pushed = true
       setStatus(next)
     })
-    api
-      .browserLinkStatus()
+    ask()
       .then((first) => {
         if (live && !pushed) setStatus(first)
       })
@@ -532,7 +532,23 @@ function BrowserLink(): React.JSX.Element {
       live = false
       off()
     }
+    // The two functions only reach window.api, which does not change while the screen is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  return [status, setStatus]
+}
+
+/** Asks where the link stands when the screen opens, and listens while it is open. */
+function BrowserLink(): React.JSX.Element {
+  /** null until the main process has said where the link stands. */
+  const [status, setStatus] = useLiveStatus(
+    () => window.api.browserLinkStatus(),
+    (cb) => window.api.onBrowserLinkStatus(cb)
+  )
+  const [repairing, setRepairing] = useState(false)
+  const [repaired, setRepaired] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
 
   function repair(): void {
     setRepairing(true)
@@ -635,30 +651,12 @@ function Video({ quality, onSave }: VideoProps): React.JSX.Element {
   const errorId = useId()
   const [error, setError] = useState<string | null>(null)
   /** null until the main process has said how the engine stands. */
-  const [status, setStatus] = useState<VideoEngineStatus | null>(null)
+  const [status] = useLiveStatus(
+    () => window.api.videoEngineStatus(),
+    (cb) => window.api.onVideoEngineStatus(cb)
+  )
   const [result, setResult] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
-
-  useEffect(() => {
-    const api = window.api
-    let live = true
-    // What the main process says by itself is newer than its answer to the first question.
-    let pushed = false
-    const off = api.onVideoEngineStatus((next) => {
-      pushed = true
-      setStatus(next)
-    })
-    api
-      .videoEngineStatus()
-      .then((first) => {
-        if (live && !pushed) setStatus(first)
-      })
-      .catch(() => {})
-    return () => {
-      live = false
-      off()
-    }
-  }, [])
 
   function change(next: VideoQuality): void {
     onSave({ videoQuality: next }).then(
