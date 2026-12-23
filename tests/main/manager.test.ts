@@ -239,6 +239,19 @@ describe('download later', () => {
     expect(rig.engine.started).toHaveLength(1)
   })
 
+  it('Retry starts a failed "later" download by hand, so the mark comes off', async () => {
+    const rig = await setup({ scheduleOpen: () => true })
+    await rig.m.addUrl('https://h/a.zip', { later: true })
+    rig.engine.emit({ type: 'failed', jobId: 'job-1', reason: 'Network problem' })
+    expect(rig.m.list()).toMatchObject([{ later: true, status: 'failed' }])
+
+    await rig.m.retry([rig.m.list()[0].id])
+    expect(rig.m.list()).toMatchObject([{ later: false, status: 'running' }])
+    // Started by hand, so the schedule's stop time leaves it running.
+    await rig.m.pauseLater()
+    expect(rig.m.list()).toMatchObject([{ status: 'running' }])
+  })
+
   it('marking a running download pauses it while the window is closed', async () => {
     await m.addUrl('https://h/a.zip')
     await m.setLater([m.list()[0].id], true)

@@ -512,7 +512,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
 
     async retry(ids) {
       for (const row of selected(ids)) {
-        if (row.status === 'failed') save(row, { status: 'queued', error: null })
+        // Started by hand, like a resume: the "Download later" mark comes off.
+        if (row.status === 'failed') save(row, { status: 'queued', error: null, later: false })
       }
       await finish(ids)
     },
