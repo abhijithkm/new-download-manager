@@ -1,21 +1,18 @@
-import {
-  collect,
-  endTree,
-  imageOf,
-  startTool,
-  type ToolRun
-} from '../../src/main/engine/ytdlp/process'
+import { collect, imageOf, startTool, type ToolRun } from '../../src/main/engine/ytdlp/process'
 
 type Line = { from: 'out' | 'err'; line: string }
 
-/** Every program this file starts is ended in afterEach, by the process number it was given. */
+/**
+ * Every program this file starts is ended in afterEach, but only while it is
+ * still running: stop() does nothing for a run that has ended, so a process
+ * number that Windows may have given to another program is never touched.
+ * A program that is meant to stay alive ends itself after 60 seconds as a backstop.
+ */
 const runs: ToolRun[] = []
-const ownPids: number[] = []
 
 function run(code: string): ToolRun {
   const r = startTool(process.execPath, ['-e', code], process.env)
   runs.push(r)
-  if (r.pid !== null) ownPids.push(r.pid)
   return r
 }
 
@@ -41,7 +38,6 @@ async function until(test: () => boolean, ms: number): Promise<void> {
 
 afterEach(async () => {
   await Promise.all(runs.splice(0).map((r) => r.stop()))
-  await Promise.all(ownPids.splice(0).map((pid) => endTree(pid)))
 })
 
 describe('startTool', () => {
@@ -62,7 +58,7 @@ describe('startTool', () => {
   })
 
   it('hands over a line that never ends in pieces of at most 52428800 characters', async () => {
-    const r = run("process.stdout.write('x'.repeat(60000000)); setInterval(() => {}, 1000)")
+    const r = run("process.stdout.write('x'.repeat(60000000)); setTimeout(() => {}, 60000)")
     const first = new Promise<Line>((resolve) => r.onLine((from, line) => resolve({ from, line })))
     const got = await first
     expect(got.from).toBe('out')
@@ -84,13 +80,12 @@ describe('startTool', () => {
 
   it('ends the program and what it started', async () => {
     const r = run(
-      "const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });" +
-        'console.log(process.pid + " " + c.pid); setInterval(() => {}, 1000)'
+      "const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });" +
+        'console.log(process.pid + " " + c.pid); setTimeout(() => {}, 60000)'
     )
     const seen = linesOf(r)
     await until(() => seen.length > 0, 10000)
     const [parent, child] = seen[0].line.split(' ').map(Number)
-    ownPids.push(child)
     expect(alive(parent)).toBe(true)
     expect(alive(child)).toBe(true)
     await r.stop()
@@ -103,7 +98,7 @@ describe('startTool', () => {
 
 describe('collect', () => {
   it('stops a program that takes too long', async () => {
-    const r = run('setInterval(() => {}, 1000)')
+    const r = run('setTimeout(() => {}, 60000)')
     const pid = r.pid as number
     const got = await collect(r, { timeoutMs: 300, maxBytes: 1000 })
     expect(got.timedOut).toBe(true)
@@ -112,7 +107,7 @@ describe('collect', () => {
   })
 
   it('stops a program that writes too much', async () => {
-    const r = run("process.stdout.write('x'.repeat(10000) + '\\n'); setInterval(() => {}, 1000)")
+    const r = run("process.stdout.write('x'.repeat(10000) + '\\n'); setTimeout(() => {}, 60000)")
     const pid = r.pid as number
     const got = await collect(r, { timeoutMs: 10000, maxBytes: 1000 })
     expect(got.tooBig).toBe(true)
@@ -122,7 +117,7 @@ describe('collect', () => {
   })
 
   it('stops a line that never ends for its size, not by waiting it out', async () => {
-    const r = run("process.stdout.write('x'.repeat(60000000)); setInterval(() => {}, 1000)")
+    const r = run("process.stdout.write('x'.repeat(60000000)); setTimeout(() => {}, 60000)")
     const pid = r.pid as number
     const got = await collect(r, { timeoutMs: 40000, maxBytes: 52428800 })
     expect(got.tooBig).toBe(true)
