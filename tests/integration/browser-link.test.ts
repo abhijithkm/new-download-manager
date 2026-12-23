@@ -6,6 +6,7 @@ import { createFrameReader, decodeFrame, encodeFrame } from '../../src/main/capt
 import { createBrowserLink, type BrowserLink } from '../../src/main/capture/link'
 import type { Peer } from '../../src/main/capture/messages'
 import { EXTENSION_ORIGIN, MAX_FRAME_BYTES } from '../../src/shared/capture'
+import { pause, until } from '../helpers/wait'
 
 const HELLO = { type: 'hello', protocol: 1, browser: 'edge' }
 
@@ -32,19 +33,6 @@ interface Rig {
   client(): Promise<Client>
   /** A relay that says what it should, for the extension. */
   relay(): Promise<Client>
-}
-
-/** Waits for what happens on the other side of a pipe, for two seconds at most. */
-async function until(what: () => boolean): Promise<void> {
-  const end = Date.now() + 2000
-  while (!what()) {
-    if (Date.now() > end) throw new Error('waited two seconds for nothing')
-    await new Promise((resolve) => setTimeout(resolve, 5))
-  }
-}
-
-function pause(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 let folder: string

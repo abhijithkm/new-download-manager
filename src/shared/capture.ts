@@ -41,6 +41,13 @@ export const NEW_DOWNLOAD_MS = 30000
 export type BrowserName = 'chrome' | 'edge' | 'brave' | 'other'
 /** The browsers the app registers itself with. */
 export type LinkedBrowser = Exclude<BrowserName, 'other'>
+/** In the order they are written to the registry and shown in Settings. */
+export const LINKED_BROWSERS: LinkedBrowser[] = ['chrome', 'edge', 'brave']
+export const BROWSER_LABELS: Record<LinkedBrowser, string> = {
+  chrome: 'Chrome',
+  edge: 'Edge',
+  brave: 'Brave'
+}
 
 /** The part of Settings that decides whether a download is captured. */
 export interface CaptureRules {
