@@ -285,7 +285,14 @@ async function startApp(): Promise<void> {
   })
   manager.onChanged((rows) => shutdown.rowsChanged(rows))
 
-  registerIpc({ ipcMain, manager, engine, shell, send: sendToWindow })
+  // Nothing offers a video yet, so no offer can still be there to choose from.
+  const video = {
+    resolve: (): { ok: false; message: string } => ({
+      ok: false,
+      message: 'That list is out of date. Add the address again.'
+    })
+  }
+  registerIpc({ ipcMain, manager, engine, video, shell, send: sendToWindow })
   registerSettingsIpc({ ipcMain, settings, updater, shutdown, pickFolder, send: sendToWindow })
   const stopApplying = applySettings({
     settings,

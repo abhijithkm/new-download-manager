@@ -4,11 +4,14 @@ import { CHANNELS } from '../shared/api'
 import type { DownloadRow } from '../shared/types'
 import type { DownloadManager } from './downloads/manager'
 import type { Engine } from './engine/engine'
+import type { VideoService } from './video/service'
 
 export interface IpcDeps {
   ipcMain: Pick<IpcMain, 'handle'>
   manager: DownloadManager
   engine: Engine
+  /** Turns a quality chosen from an offer into a video to add. */
+  video: Pick<VideoService, 'resolve'>
   shell: Pick<Shell, 'openPath' | 'showItemInFolder' | 'openExternal'>
   /** Sends a message to the window, if there is one. */
   send(channel: string, payload: unknown): void
@@ -16,6 +19,7 @@ export interface IpcDeps {
 
 const MAX_ADDRESS_LENGTH = 8192
 const MAX_IDS = 10000
+const MAX_FORMAT_LENGTH = 300
 
 // What arrives from the window is checked here, before anything acts on it.
 
@@ -38,6 +42,12 @@ function asIds(value: unknown): number[] {
 
 function asFlag(value: unknown): boolean {
   return typeof value === 'boolean' ? value : invalid()
+}
+
+function asFormat(value: unknown): string {
+  return typeof value === 'string' && value.length >= 1 && value.length <= MAX_FORMAT_LENGTH
+    ? value
+    : invalid()
 }
 
 function fileOf(row: DownloadRow): string {
@@ -65,7 +75,7 @@ function webPageOf(row: DownloadRow): string | null {
 }
 
 export function registerIpc(deps: IpcDeps): void {
-  const { ipcMain, manager, engine, shell, send } = deps
+  const { ipcMain, manager, engine, video, shell, send } = deps
 
   function handle(channel: string, answer: (...args: unknown[]) => unknown): void {
     ipcMain.handle(channel, async (_event, ...args: unknown[]) => answer(...args))
@@ -79,6 +89,14 @@ export function registerIpc(deps: IpcDeps): void {
   handle(CHANNELS.add, (url, later) =>
     manager.addUrl(asAddress(url), { later: later === undefined ? false : asFlag(later) })
   )
+  handle(CHANNELS.addVideo, (offerId, format, later) => {
+    const id = asId(offerId)
+    const chosen = asFormat(format)
+    const keepForLater = later === undefined ? false : asFlag(later)
+    const found = video.resolve(id, chosen)
+    if (!found.ok) return { ok: false, message: found.message }
+    return manager.addVideo({ ...found.video, later: keepForLater })
+  })
   handle(CHANNELS.pause, (ids) => manager.pause(asIds(ids)))
   handle(CHANNELS.resume, (ids) => manager.resume(asIds(ids)))
   handle(CHANNELS.setLater, (ids, later) => manager.setLater(asIds(ids), asFlag(later)))

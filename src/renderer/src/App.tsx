@@ -318,6 +318,7 @@ function App(): React.JSX.Element {
               : null
           }
           onAdd={(url, later) => window.api.addUrl(url, later)}
+          onAddVideo={(offerId, format, later) => window.api.addVideo(offerId, format, later)}
           onClose={() => setAdding(false)}
         />
       )}

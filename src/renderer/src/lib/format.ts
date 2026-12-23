@@ -1,4 +1,4 @@
-import { CATEGORY_LABELS, type DownloadRow } from '../../../shared/types'
+import { CATEGORY_LABELS, type DownloadRow, type VideoChoice } from '../../../shared/types'
 
 const KB = 1024
 const MB = KB * 1024
@@ -83,4 +83,13 @@ export function factsLine(row: DownloadRow, scheduleOn = false): string {
     case 'failed':
       return row.error ?? 'Download failed'
   }
+}
+
+/** One row of the quality list: "1080p60 · MP4 · 58 MB", or "about" an estimated size. */
+export function choiceLine(choice: VideoChoice): string {
+  const parts = [choice.label, 'MP4']
+  if (choice.totalBytes !== null) {
+    parts.push(`${choice.approximate ? 'about ' : ''}${formatBytes(choice.totalBytes)}`)
+  }
+  return parts.join(SEPARATOR)
 }

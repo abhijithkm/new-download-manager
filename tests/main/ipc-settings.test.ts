@@ -96,6 +96,7 @@ describe('settings and update channels', () => {
       manager: manager as never,
       engine,
       shell: { openPath: async () => '', showItemInFolder: () => {}, openExternal: async () => {} },
+      video: { resolve: () => ({ ok: false, message: 'none' }) },
       send
     })
     registerLinkIpc({

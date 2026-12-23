@@ -1,6 +1,7 @@
 import type { Mock } from 'vitest'
 import type { DownloadManager } from '../../src/main/downloads/manager'
 import { registerIpc } from '../../src/main/ipc'
+import type { VideoService } from '../../src/main/video/service'
 import { CHANNELS } from '../../src/shared/api'
 import type { DownloadRow } from '../../src/shared/types'
 import { createFakeEngine, type FakeEngine } from '../helpers/fake-engine'
@@ -18,6 +19,7 @@ function fakeManager(): FakeManager {
     start: vi.fn<DownloadManager['start']>(async () => {}),
     list: vi.fn<DownloadManager['list']>(() => []),
     addUrl: vi.fn<DownloadManager['addUrl']>(async () => ({ ok: true, id: 1 })),
+    addVideo: vi.fn<DownloadManager['addVideo']>(async () => ({ ok: true, id: 1 })),
     addCaptured: vi.fn<DownloadManager['addCaptured']>(async () => ({ ok: true, id: 1 })),
     pause: vi.fn<DownloadManager['pause']>(async () => {}),
     resume: vi.fn<DownloadManager['resume']>(async () => {}),
@@ -49,6 +51,7 @@ let shell: {
   showItemInFolder: ReturnType<typeof vi.fn<(path: string) => void>>
   openExternal: ReturnType<typeof vi.fn<(url: string) => Promise<void>>>
 }
+let video: { resolve: Mock<VideoService['resolve']> }
 let send: ReturnType<typeof vi.fn<(channel: string, payload: unknown) => void>>
 
 /** Calls a handler the way Electron does: a throw and a rejection look the same to the caller. */
@@ -68,11 +71,13 @@ beforeEach(() => {
     openExternal: vi.fn(async () => {})
   }
   send = vi.fn()
+  video = { resolve: vi.fn<VideoService['resolve']>() }
   registerIpc({
     ipcMain: { handle: (channel: string, handler: Handler) => void handlers.set(channel, handler) },
     manager,
     engine,
     shell,
+    video,
     send
   })
 })
@@ -105,6 +110,50 @@ it('adds a download for later only when the window says so', async () => {
   expect(manager.addUrl).toHaveBeenLastCalledWith('https://h/b', { later: true })
   await invoke(CHANNELS.add, 'https://h/c', false)
   expect(manager.addUrl).toHaveBeenLastCalledWith('https://h/c', { later: false })
+})
+
+describe('adding a video', () => {
+  const found = {
+    url: 'https://h/watch?v=1',
+    title: 'My clip',
+    format: '18',
+    totalBytes: 5242880
+  }
+
+  it('adds what the offer gave for the chosen quality, with the "later" flag', async () => {
+    video.resolve.mockReturnValue({ ok: true, video: found })
+    manager.addVideo.mockResolvedValue({ ok: true, id: 9 })
+    expect(await invoke(CHANNELS.addVideo, 7, '18', true)).toEqual({ ok: true, id: 9 })
+    expect(video.resolve).toHaveBeenCalledWith(7, '18')
+    expect(manager.addVideo).toHaveBeenCalledWith({ ...found, later: true })
+  })
+
+  it('does not put it off when the window says nothing', async () => {
+    video.resolve.mockReturnValue({ ok: true, video: found })
+    await invoke(CHANNELS.addVideo, 7, '18')
+    expect(manager.addVideo).toHaveBeenCalledWith({ ...found, later: false })
+  })
+
+  it('answers a refusal of the offer as it is, and adds nothing', async () => {
+    video.resolve.mockReturnValue({ ok: false, message: 'That list is out of date.' })
+    expect(await invoke(CHANNELS.addVideo, 7, '18', false)).toEqual({
+      ok: false,
+      message: 'That list is out of date.'
+    })
+    expect(manager.addVideo).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['an id that is text', ['7', '18']],
+    ['an empty format', [7, '']],
+    ['a format that is not text', [7, 5]],
+    ['a format of 301 characters', [7, 'x'.repeat(301)]],
+    ['a "later" that is not a flag', [7, '18', 'yes']]
+  ])('refuses %s', async (_name, args) => {
+    await expect(invoke(CHANNELS.addVideo, ...args)).rejects.toThrow('Invalid request')
+    expect(video.resolve).not.toHaveBeenCalled()
+    expect(manager.addVideo).not.toHaveBeenCalled()
+  })
 })
 
 it('sets and takes off the "Download later" mark', async () => {

@@ -1,4 +1,5 @@
 import {
+  choiceLine,
   factsLine,
   formatBytes,
   formatEta,
@@ -8,6 +9,8 @@ import {
 import { row } from '../helpers/row'
 
 const MB = 1048576
+
+const HD = { format: '137', height: null, totalBytes: null, approximate: false }
 
 it.each([
   [null, 'Unknown size'],
@@ -124,4 +127,22 @@ it('gives the percentage as a whole number that reaches 100 only at the end', ()
   expect(percent(row({ totalBytes: 1000, doneBytes: 1000 }))).toBe(100)
   expect(percent(row({ totalBytes: 1000, doneBytes: 1200 }))).toBe(100)
   expect(percent(row({ totalBytes: 0, doneBytes: 0 }))).toBe(100)
+})
+
+describe('choiceLine', () => {
+  it('names the quality, the container and the size', () => {
+    expect(choiceLine({ ...HD, label: '1080p60', totalBytes: 61000000, approximate: false })).toBe(
+      '1080p60 · MP4 · 58 MB'
+    )
+  })
+
+  it('says "about" for an estimate', () => {
+    expect(choiceLine({ ...HD, label: '360p', totalBytes: 5242880, approximate: true })).toBe(
+      '360p · MP4 · about 5.0 MB'
+    )
+  })
+
+  it('leaves the size out when it is not known', () => {
+    expect(choiceLine({ ...HD, label: '2160p', totalBytes: null })).toBe('2160p · MP4')
+  })
 })

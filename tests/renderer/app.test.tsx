@@ -2,7 +2,13 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import App from '../../src/renderer/src/App'
 import type { Api } from '../../src/shared/api'
-import type { DownloadRow, EngineStatus, Settings, UpdateStatus } from '../../src/shared/types'
+import type {
+  DownloadRow,
+  EngineStatus,
+  Settings,
+  UpdateStatus,
+  VideoOffer
+} from '../../src/shared/types'
 import type { Mock } from 'vitest'
 import { defaultSettings } from '../../src/main/settings/settings'
 import { row } from '../helpers/row'
@@ -46,6 +52,7 @@ function renderApp(
   const api = {
     listDownloads: vi.fn<Api['listDownloads']>(async () => rows),
     addUrl: vi.fn<Api['addUrl']>(async () => ({ ok: true, id: 1 })),
+    addVideo: vi.fn<Api['addVideo']>(async () => ({ ok: true, id: 2 })),
     pause: vi.fn<Api['pause']>(async () => {}),
     resume: vi.fn<Api['resume']>(async () => {}),
     setLater: vi.fn<Api['setLater']>(async () => {}),
@@ -500,6 +507,117 @@ describe('adding', () => {
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(await screen.findByText('Could not add the download')).toBeVisible()
     expect(screen.getByRole('dialog')).toBeVisible()
+  })
+})
+
+describe('choosing a video quality', () => {
+  const offer: VideoOffer = {
+    id: 7,
+    title: 'My clip',
+    choices: [
+      {
+        format: '299+140',
+        label: '1080p60',
+        height: 1080,
+        totalBytes: 61000000,
+        approximate: false
+      },
+      { format: '18', label: '360p', height: 360, totalBytes: 5242880, approximate: true }
+    ],
+    preferred: 0
+  }
+
+  /** Opens the dialog, types an address and asks; addUrl answers with the offer. */
+  async function askForQualities(): Promise<FakeApi> {
+    const { api } = renderApp([])
+    api.addUrl.mockResolvedValue({ ok: false, message: 'Choose a quality', video: offer })
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    await user.type(screen.getByRole('textbox'), 'https://v/watch?v=1')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    await screen.findByRole('radiogroup', { name: 'Quality' })
+    return api
+  }
+
+  it('shows the title and one radio for each quality, the preferred one chosen', async () => {
+    await askForQualities()
+    expect(screen.getByText('My clip')).toBeVisible()
+    const radios = within(screen.getByRole('radiogroup', { name: 'Quality' })).getAllByRole('radio')
+    expect(radios.map((r) => r.closest('label')?.textContent)).toEqual([
+      '1080p60 · MP4 · 58 MB',
+      '360p · MP4 · about 5.0 MB'
+    ])
+    expect(radios[0]).toBeChecked()
+    expect(radios[0]).toHaveFocus()
+    expect(radios[1]).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Download' })).toHaveClass('strong')
+  })
+
+  it('adds the chosen quality and closes the dialog', async () => {
+    const api = await askForQualities()
+    await user.click(screen.getByRole('radio', { name: /360p/ }))
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(api.addVideo).toHaveBeenCalledWith(7, '18', false)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('passes "Download later" along', async () => {
+    const api = await askForQualities()
+    await user.click(screen.getByLabelText('Download later'))
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(api.addVideo).toHaveBeenCalledWith(7, '299+140', true)
+  })
+
+  it('goes back to the address, still in the field, without adding', async () => {
+    const api = await askForQualities()
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByRole('textbox')).toHaveValue('https://v/watch?v=1')
+    expect(screen.queryByRole('radiogroup')).toBeNull()
+    expect(api.addVideo).not.toHaveBeenCalled()
+  })
+
+  it('shows the reason and keeps the list when the main process refuses', async () => {
+    const api = await askForQualities()
+    api.addVideo.mockResolvedValue({
+      ok: false,
+      message: 'That list is out of date. Add the address again.'
+    })
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That list is out of date. Add the address again.'
+    )
+    expect(screen.getByRole('radiogroup', { name: 'Quality' })).toBeVisible()
+  })
+
+  it('says so in plain words when the request itself fails', async () => {
+    const api = await askForQualities()
+    api.addVideo.mockRejectedValue(new Error('boom'))
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not add the download')
+    expect(screen.getByRole('radiogroup', { name: 'Quality' })).toBeVisible()
+  })
+
+  it('says it is checking while the address is asked about', async () => {
+    const { api } = renderApp([])
+    let answer: (r: Awaited<ReturnType<Api['addUrl']>>) => void = () => {}
+    api.addUrl.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    await user.type(screen.getByRole('textbox'), 'https://v/watch?v=1')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(screen.getByRole('status')).toHaveTextContent('Checking the address…')
+    answer({ ok: false, message: 'Choose a quality', video: offer })
+    await screen.findByRole('radiogroup', { name: 'Quality' })
+    expect(screen.queryByText('Checking the address…')).toBeNull()
+  })
+
+  it('still shows a plain refusal under the field', async () => {
+    const { api } = renderApp([])
+    api.addUrl.mockResolvedValue({ ok: false, message: 'No video found on this page' })
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    await user.type(screen.getByRole('textbox'), 'https://v/none')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(await screen.findByText('No video found on this page')).toBeVisible()
+    expect(screen.queryByRole('radiogroup')).toBeNull()
+    expect(screen.queryByText('Checking the address…')).toBeNull()
   })
 })
 

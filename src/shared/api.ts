@@ -12,6 +12,11 @@ export interface Api {
   listDownloads(): Promise<DownloadRow[]>
   /** later: mark it "Download later", so it waits for the schedule. */
   addUrl(url: string, later?: boolean): Promise<AddResult>
+  /**
+   * Adds the quality chosen from the offer an address gave (VideoOffer.id and one
+   * VideoChoice.format). An offer that has gone stale answers with a message.
+   */
+  addVideo(offerId: number, format: string, later?: boolean): Promise<AddResult>
   pause(ids: number[]): Promise<void>
   resume(ids: number[]): Promise<void>
   /** Sets or takes off the "Download later" mark. */
@@ -62,6 +67,7 @@ export interface Api {
 export const CHANNELS = {
   list: 'downloads:list',
   add: 'downloads:add',
+  addVideo: 'downloads:addVideo',
   pause: 'downloads:pause',
   resume: 'downloads:resume',
   setLater: 'downloads:setLater',
