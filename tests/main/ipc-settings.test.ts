@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { registerIpc } from '../../src/main/ipc'
+import { registerLinkIpc } from '../../src/main/ipc-link'
 import { registerSettingsIpc } from '../../src/main/ipc-settings'
 import { applySettings } from '../../src/main/settings/apply'
 import {
@@ -87,7 +88,7 @@ describe('settings and update channels', () => {
     registerSettingsIpc({ ipcMain, settings, updater, shutdown, pickFolder, send })
   })
 
-  it('together with the download channels, answers every request channel exactly once', () => {
+  it('together with the download and browser link channels, answers every request channel exactly once', () => {
     const engine = createFakeEngine()
     const manager = { list: () => [], onChanged: () => () => {} }
     registerIpc({
@@ -97,12 +98,24 @@ describe('settings and update channels', () => {
       shell: { openPath: async () => '', showItemInFolder: () => {}, openExternal: async () => {} },
       send
     })
+    registerLinkIpc({
+      ipcMain,
+      link: { peers: () => [], onChange: () => () => {} },
+      registration: {
+        registered: async () => ({ chrome: false, edge: false, brave: false }),
+        repair: async () => {}
+      },
+      extensionFolder: 'C:\\dm\\extension',
+      showFolder: () => {},
+      send
+    })
     const {
       changed,
       engineChanged,
       settingsChanged,
       updateChanged,
       shutdownCountdown,
+      linkChanged,
       ...requests
     } = CHANNELS
     expect([...handlers.keys()].sort()).toEqual(Object.values(requests).sort())
@@ -111,7 +124,8 @@ describe('settings and update channels', () => {
       engineChanged,
       settingsChanged,
       updateChanged,
-      shutdownCountdown
+      shutdownCountdown,
+      linkChanged
     ]) {
       expect(handlers.has(push)).toBe(false)
     }
