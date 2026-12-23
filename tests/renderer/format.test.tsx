@@ -103,6 +103,20 @@ it('writes the facts line for the less common states', () => {
   expect(factsLine(row({ status: 'failed', error: null }))).toBe('Download failed')
 })
 
+it('says what a waiting "Download later" row waits for', () => {
+  const waiting = row({ status: 'paused', later: true, totalBytes: 85 * MB, doneBytes: 0 })
+  expect(factsLine(waiting, true)).toBe('85 MB · waits for the schedule')
+  expect(factsLine(waiting, false)).toBe('85 MB · waits until you resume it')
+  expect(factsLine(waiting)).toBe('85 MB · waits until you resume it')
+  expect(factsLine({ ...waiting, doneBytes: 40 * MB }, true)).toBe(
+    '40 MB of 85 MB · waits for the schedule'
+  )
+  // The mark changes nothing about how other states read.
+  expect(factsLine(row({ status: 'queued', later: true, totalBytes: 85 * MB }), true)).toBe(
+    '85 MB · waiting in queue'
+  )
+})
+
 it('gives the percentage as a whole number that reaches 100 only at the end', () => {
   expect(percent(row({ totalBytes: 1000, doneBytes: 0 }))).toBe(0)
   expect(percent(row({ totalBytes: 1000, doneBytes: 625 }))).toBe(62)

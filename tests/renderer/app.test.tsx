@@ -2,27 +2,82 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import App from '../../src/renderer/src/App'
 import type { Api } from '../../src/shared/api'
-import type { DownloadRow, EngineStatus } from '../../src/shared/types'
+import type { DownloadRow, EngineStatus, Settings, UpdateStatus } from '../../src/shared/types'
 import type { Mock } from 'vitest'
+import { defaultSettings } from '../../src/main/settings/settings'
 import { row } from '../helpers/row'
 
 type FakeApi = { [K in keyof Api]: Mock<Api[K]> }
+
+const SAVED = defaultSettings('C:\\Users\\me\\Downloads')
+const UPDATE: UpdateStatus = {
+  state: 'idle',
+  currentVersion: '0.2.0',
+  newVersion: null,
+  percent: null,
+  message: null,
+  checkedAt: null
+}
 
 interface Rendered {
   api: FakeApi
   /** What the main process sends when the list or the engine changes. */
   pushRows(next: DownloadRow[]): void
   pushStatus(next: EngineStatus): void
+  pushSettings(next: Partial<Settings>): void
+  pushUpdate(next: Partial<UpdateStatus>): void
+  pushCountdown(secondsLeft: number | null): void
 }
 
-function renderApp(rows: DownloadRow[], over: { engineStatus?: EngineStatus } = {}): Rendered {
+function renderApp(
+  rows: DownloadRow[],
+  over: {
+    engineStatus?: EngineStatus
+    settings?: Partial<Settings>
+    update?: Partial<UpdateStatus>
+  } = {}
+): Rendered {
   let rowsChanged: ((rows: DownloadRow[]) => void) | null = null
   let statusChanged: ((status: EngineStatus) => void) | null = null
+  let settingsChanged: ((settings: Settings) => void) | null = null
+  let updateChanged: ((status: UpdateStatus) => void) | null = null
+  let countdownChanged: ((secondsLeft: number | null) => void) | null = null
+  let saved: Settings = { ...SAVED, ...over.settings }
   const api = {
     listDownloads: vi.fn<Api['listDownloads']>(async () => rows),
     addUrl: vi.fn<Api['addUrl']>(async () => ({ ok: true, id: 1 })),
     pause: vi.fn<Api['pause']>(async () => {}),
     resume: vi.fn<Api['resume']>(async () => {}),
+    setLater: vi.fn<Api['setLater']>(async () => {}),
+    getSettings: vi.fn<Api['getSettings']>(async () => saved),
+    updateSettings: vi.fn<Api['updateSettings']>(async (patch) => {
+      saved = { ...saved, ...patch }
+      return saved
+    }),
+    pickFolder: vi.fn<Api['pickFolder']>(async () => null),
+    updateStatus: vi.fn<Api['updateStatus']>(async () => ({ ...UPDATE, ...over.update })),
+    checkForUpdates: vi.fn<Api['checkForUpdates']>(async () => {}),
+    downloadUpdate: vi.fn<Api['downloadUpdate']>(async () => {}),
+    installUpdate: vi.fn<Api['installUpdate']>(async () => {}),
+    cancelShutdown: vi.fn<Api['cancelShutdown']>(async () => {}),
+    onSettingsChanged: vi.fn<Api['onSettingsChanged']>((cb) => {
+      settingsChanged = cb
+      return () => {
+        settingsChanged = null
+      }
+    }),
+    onUpdateStatus: vi.fn<Api['onUpdateStatus']>((cb) => {
+      updateChanged = cb
+      return () => {
+        updateChanged = null
+      }
+    }),
+    onShutdownCountdown: vi.fn<Api['onShutdownCountdown']>((cb) => {
+      countdownChanged = cb
+      return () => {
+        countdownChanged = null
+      }
+    }),
     retry: vi.fn<Api['retry']>(async () => {}),
     restart: vi.fn<Api['restart']>(async () => {}),
     remove: vi.fn<Api['remove']>(async () => {}),
@@ -48,7 +103,13 @@ function renderApp(rows: DownloadRow[], over: { engineStatus?: EngineStatus } = 
   return {
     api,
     pushRows: (next: DownloadRow[]) => act(() => rowsChanged?.(next)),
-    pushStatus: (next: EngineStatus) => act(() => statusChanged?.(next))
+    pushStatus: (next: EngineStatus) => act(() => statusChanged?.(next)),
+    pushSettings: (next) => {
+      saved = { ...saved, ...next }
+      act(() => settingsChanged?.(saved))
+    },
+    pushUpdate: (next) => act(() => updateChanged?.({ ...UPDATE, ...over.update, ...next })),
+    pushCountdown: (secondsLeft) => act(() => countdownChanged?.(secondsLeft))
   }
 }
 
@@ -362,8 +423,30 @@ describe('adding', () => {
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
     await user.type(screen.getByRole('textbox'), 'https://h/a.zip')
     await user.click(screen.getByRole('button', { name: 'Add' }))
-    expect(api.addUrl).toHaveBeenCalledWith('https://h/a.zip')
+    expect(api.addUrl).toHaveBeenCalledWith('https://h/a.zip', false)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('adds for later when "Download later" is ticked', async () => {
+    const { api } = renderApp([])
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    await user.type(screen.getByRole('textbox'), 'https://h/a.zip')
+    expect(screen.getByLabelText('Download later')).not.toBeChecked()
+    await user.click(screen.getByLabelText('Download later'))
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(api.addUrl).toHaveBeenCalledWith('https://h/a.zip', true)
+  })
+
+  it('says under "Download later" when such a download starts', async () => {
+    const { pushSettings } = renderApp([])
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    expect(screen.getByLabelText('Download later')).toHaveAccessibleDescription(
+      'The schedule is off, so it waits until you resume it.'
+    )
+    pushSettings({ scheduleOn: true, scheduleStart: '01:00' })
+    expect(screen.getByLabelText('Download later')).toHaveAccessibleDescription(
+      'It starts with the schedule, at 01:00.'
+    )
   })
 
   it('keeps the dialog open and shows the reason when adding fails', async () => {
@@ -388,7 +471,7 @@ describe('adding', () => {
     const { api } = renderApp([])
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
     await user.type(screen.getByRole('textbox'), 'https://h/a.zip{Enter}')
-    expect(api.addUrl).toHaveBeenCalledWith('https://h/a.zip')
+    expect(api.addUrl).toHaveBeenCalledWith('https://h/a.zip', false)
   })
 
   it('closes on Cancel and on Escape without adding', async () => {
@@ -506,6 +589,7 @@ describe('the row menu', () => {
     ])
     await user.click(await screen.findByRole('button', { name: 'More' }))
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Download later',
       'Show in folder',
       'Copy address',
       'Restart'
@@ -529,5 +613,205 @@ describe('the row menu', () => {
     expect(screen.getByRole('menu')).toBeVisible()
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+})
+
+describe('download later', () => {
+  const waiting = row({ id: 7, fileName: 'big.iso', status: 'paused', later: true, doneBytes: 0 })
+
+  it('marks a waiting row "Later" and says it waits for the schedule', async () => {
+    renderApp([waiting], { settings: { scheduleOn: true } })
+    const item = (await screen.findByText('big.iso')).closest('li') as HTMLElement
+    expect(within(item).getByText('Later')).toBeVisible()
+    expect(within(item).queryByText('Paused')).toBeNull()
+    expect(within(item).getByText(/waits for the schedule$/)).toBeVisible()
+  })
+
+  it('says it waits for a resume when the schedule is off', async () => {
+    const { pushSettings } = renderApp([waiting])
+    expect(await screen.findByText(/waits until you resume it$/)).toBeVisible()
+    pushSettings({ scheduleOn: true })
+    expect(screen.getByText(/waits for the schedule$/)).toBeVisible()
+  })
+
+  it('a paused row that is not marked stays "Paused"', async () => {
+    renderApp([row({ id: 7, fileName: 'big.iso', status: 'paused' })])
+    await screen.findByText('big.iso')
+    expect(screen.getByText('Paused')).toBeVisible()
+    expect(screen.queryByText('Later')).toBeNull()
+  })
+
+  it('offers "Download now" on a waiting row, which resumes it', async () => {
+    const { api } = renderApp([waiting])
+    await user.click(await screen.findByRole('button', { name: 'More' }))
+    expect(screen.queryByRole('menuitem', { name: 'Download later' })).toBeNull()
+    await user.click(screen.getByRole('menuitem', { name: 'Download now' }))
+    expect(api.resume).toHaveBeenCalledWith([7])
+    expect(api.setLater).not.toHaveBeenCalled()
+  })
+
+  it('"Download now" on a marked row that already runs only takes the mark off', async () => {
+    const { api } = renderApp([row({ id: 7, fileName: 'big.iso', status: 'running', later: true })])
+    await user.click(await screen.findByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Download now' }))
+    expect(api.setLater).toHaveBeenCalledWith([7], false)
+    expect(api.resume).not.toHaveBeenCalled()
+  })
+
+  it.each(['queued', 'running', 'paused', 'failed'] as const)(
+    'offers "Download later" on a %s row that is not marked',
+    async (status) => {
+      const { api } = renderApp([row({ id: 7, fileName: 'big.iso', status })])
+      await user.click(await screen.findByRole('button', { name: 'More' }))
+      expect(screen.queryByRole('menuitem', { name: 'Download now' })).toBeNull()
+      await user.click(screen.getByRole('menuitem', { name: 'Download later' }))
+      expect(api.setLater).toHaveBeenCalledWith([7], true)
+    }
+  )
+
+  it('offers neither on a finished row', async () => {
+    renderApp([row({ id: 7, fileName: 'big.iso', status: 'done', doneBytes: 1000 })])
+    await user.click(await screen.findByRole('button', { name: 'More' }))
+    expect(screen.queryByRole('menuitem', { name: 'Download later' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Download now' })).toBeNull()
+  })
+})
+
+describe('settings', () => {
+  it('opens from the header and goes back to the downloads', async () => {
+    renderApp([row({ id: 1, fileName: 'a.zip' })])
+    await screen.findByText('a.zip')
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(screen.getByRole('heading', { level: 2, name: 'Settings' })).toBeVisible()
+    // The list stays where it was, out of sight, so it is as it was on the way back.
+    expect(screen.getByText('a.zip')).not.toBeVisible()
+    expect(screen.queryByRole('listbox', { name: 'Downloads' })).toBeNull()
+    expect(screen.queryByTestId('tile-speed')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Back to downloads' }))
+    expect(screen.queryByRole('heading', { level: 2, name: 'Settings' })).toBeNull()
+    expect(screen.getByText('a.zip')).toBeVisible()
+  })
+
+  it('saves a change through the main process and shows what was saved', async () => {
+    const { api } = renderApp([])
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    const field = screen.getByLabelText('Downloads at the same time')
+    await user.clear(field)
+    await user.type(field, '5')
+    await user.tab()
+    expect(api.updateSettings).toHaveBeenCalledWith({ maxSimultaneous: 5 })
+    await waitFor(() => expect(field).toHaveValue(5))
+  })
+
+  it('shows the plain reason when the main process refuses a value', async () => {
+    const { api } = renderApp([])
+    api.updateSettings.mockRejectedValue(
+      new Error(
+        "Error invoking remote method 'settings:update': Error: Downloads at the same time must be a whole number from 1 to 10"
+      )
+    )
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    const field = screen.getByLabelText('Downloads at the same time')
+    await user.clear(field)
+    await user.type(field, '99')
+    await user.tab()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(
+      /^Downloads at the same time must be a whole number from 1 to 10$/
+    )
+    expect(field).toHaveValue(3)
+  })
+
+  it('follows settings that change in the main process', async () => {
+    const { pushSettings } = renderApp([])
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    const box = screen.getByLabelText('Shut down Windows when downloads are done')
+    pushSettings({ shutdownWhenDone: true })
+    expect(box).toBeChecked()
+    pushSettings({ shutdownWhenDone: false })
+    expect(box).not.toBeChecked()
+  })
+
+  it('counts running downloads for "Restart and update"', async () => {
+    const { api } = renderApp([row({ id: 1, fileName: 'a.zip', status: 'running' })], {
+      update: { state: 'ready', newVersion: '0.3.0' }
+    })
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    await user.click(screen.getByRole('button', { name: 'Restart and update' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('1 download is running')
+    expect(api.installUpdate).not.toHaveBeenCalled()
+  })
+})
+
+describe('header tags', () => {
+  function tags(): string[] {
+    const list = screen.queryByRole('list', { name: 'Switched on' })
+    return list
+      ? within(list)
+          .getAllByRole('listitem')
+          .map((item) => item.textContent ?? '')
+      : []
+  }
+
+  it('shows none when nothing is switched on', async () => {
+    renderApp([])
+    await screen.findByText('No downloads yet')
+    expect(tags()).toEqual([])
+  })
+
+  it('shows "limit on" and "schedule on" only while they are on', async () => {
+    const { pushSettings } = renderApp([], { settings: { speedLimitOn: true } })
+    await waitFor(() => expect(tags()).toEqual(['limit on']))
+    pushSettings({ scheduleOn: true })
+    expect(tags()).toEqual(['limit on', 'schedule on'])
+    pushSettings({ speedLimitOn: false })
+    expect(tags()).toEqual(['schedule on'])
+  })
+
+  it('shows "update ready" once an update is downloaded', async () => {
+    const { pushUpdate } = renderApp([])
+    await screen.findByText('No downloads yet')
+    pushUpdate({ state: 'downloading', newVersion: '0.3.0', percent: 10 })
+    expect(tags()).toEqual([])
+    pushUpdate({ state: 'ready', newVersion: '0.3.0' })
+    expect(tags()).toEqual(['update ready'])
+  })
+})
+
+describe('shut down when done', () => {
+  it('shows the countdown and cancels it', async () => {
+    const { api, pushCountdown } = renderApp([])
+    await screen.findByText('No downloads yet')
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    pushCountdown(42)
+    const dialog = screen.getByRole('dialog', { name: 'Downloads are done' })
+    expect(dialog).toHaveTextContent('Windows shuts down in 42 seconds')
+    pushCountdown(41)
+    expect(dialog).toHaveTextContent('Windows shuts down in 41 seconds')
+    pushCountdown(1)
+    expect(dialog).toHaveTextContent('Windows shuts down in 1 second')
+    expect(dialog).not.toHaveTextContent('1 seconds')
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(api.cancelShutdown).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes away when the main process says the countdown is over', async () => {
+    const { pushCountdown } = renderApp([])
+    await screen.findByText('No downloads yet')
+    pushCountdown(10)
+    expect(screen.getByRole('dialog')).toBeVisible()
+    pushCountdown(null)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('Escape cancels the shut-down, never confirms it', async () => {
+    const { api, pushCountdown } = renderApp([])
+    await screen.findByText('No downloads yet')
+    pushCountdown(30)
+    await user.keyboard('{Escape}')
+    expect(api.cancelShutdown).toHaveBeenCalledTimes(1)
   })
 })

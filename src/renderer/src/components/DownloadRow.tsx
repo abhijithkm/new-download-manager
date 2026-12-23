@@ -10,7 +10,7 @@ import {
   type LucideIcon
 } from 'lucide-react'
 import type { Category, DownloadRow as RowData, DownloadStatus } from '../../../shared/types'
-import { factsLine, percent } from '../lib/format'
+import { factsLine, percent, waitsForLater } from '../lib/format'
 
 /** A plain click, a Ctrl-click, or a Shift-click. */
 export type SelectHow = 'single' | 'toggle' | 'range'
@@ -35,18 +35,33 @@ const PILL_TEXT: Record<Exclude<DownloadStatus, 'running'>, string> = {
 interface Props {
   row: RowData
   selected: boolean
+  /** Whether the schedule is switched on: it decides what a "Download later" row waits for. */
+  scheduleOn: boolean
   onSelect(how: SelectHow): void
   onOpen(): void
   /** Asks for the row menu at a point in the window. */
   onMenu(x: number, y: number): void
 }
 
-export function DownloadRow({ row, selected, onSelect, onOpen, onMenu }: Props): React.JSX.Element {
+export function DownloadRow({
+  row,
+  selected,
+  scheduleOn,
+  onSelect,
+  onOpen,
+  onMenu
+}: Props): React.JSX.Element {
   const Icon = ICONS[row.category]
   const done = percent(row)
   const showBar = done !== null && (row.status === 'running' || row.status === 'paused')
-  const pill =
-    row.status === 'running' ? (done === null ? 'Running' : `${done}%`) : PILL_TEXT[row.status]
+  const waiting = waitsForLater(row)
+  const pill = waiting
+    ? 'Later'
+    : row.status === 'running'
+      ? done === null
+        ? 'Running'
+        : `${done}%`
+      : PILL_TEXT[row.status]
 
   return (
     <li role="none" className={`row ${row.status}${selected ? ' selected' : ''}`}>
@@ -75,7 +90,7 @@ export function DownloadRow({ row, selected, onSelect, onOpen, onMenu }: Props):
           <div className="row-name" title={row.fileName}>
             {row.fileName}
           </div>
-          <div className="row-facts">{factsLine(row)}</div>
+          <div className="row-facts">{factsLine(row, scheduleOn)}</div>
           {row.note && <div className="row-note">{row.note}</div>}
           {showBar && (
             <div
@@ -90,7 +105,7 @@ export function DownloadRow({ row, selected, onSelect, onOpen, onMenu }: Props):
             </div>
           )}
         </div>
-        <span className={`pill pill-${row.status}`}>{pill}</span>
+        <span className={`pill pill-${waiting ? 'later' : row.status}`}>{pill}</span>
       </div>
       <button
         type="button"

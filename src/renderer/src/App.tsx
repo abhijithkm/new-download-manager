@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { TriangleAlert, X } from 'lucide-react'
-import { CATEGORY_LABELS, type DownloadRow as RowData, type EngineStatus } from '../../shared/types'
+import {
+  CATEGORY_LABELS,
+  type DownloadRow as RowData,
+  type EngineStatus,
+  type Settings,
+  type UpdateStatus
+} from '../../shared/types'
 import { AddUrlDialog } from './components/AddUrlDialog'
 import { CategoryNav, type CategoryFilter } from './components/CategoryNav'
 import { DeleteDialog } from './components/DeleteDialog'
@@ -8,6 +14,8 @@ import { DownloadList, type RowAction } from './components/DownloadList'
 import type { SelectHow } from './components/DownloadRow'
 import { Header } from './components/Header'
 import { RestartDialog } from './components/RestartDialog'
+import { SettingsScreen } from './components/SettingsScreen'
+import { ShutdownDialog } from './components/ShutdownDialog'
 import { SummaryTiles } from './components/SummaryTiles'
 import { Toolbar } from './components/Toolbar'
 import { countByCategory, summarize } from './lib/summary'
@@ -36,6 +44,48 @@ function App(): React.JSX.Element {
   const [deleting, setDeleting] = useState<number[] | null>(null)
   const [restarting, setRestarting] = useState<RowData | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  /** null until they have arrived. */
+  const [settings, setSettings] = useState<Settings | null>(null)
+  const [update, setUpdate] = useState<UpdateStatus | null>(null)
+  const [screen, setScreen] = useState<'downloads' | 'settings'>('downloads')
+  /** Seconds until "shut down when done" fires, or null. */
+  const [countdown, setCountdown] = useState<number | null>(null)
+
+  useEffect(() => {
+    const api = window.api
+    let live = true
+    let settingsPushed = false
+    let updatePushed = false
+    const offSettings = api.onSettingsChanged((next) => {
+      settingsPushed = true
+      setSettings(next)
+    })
+    const offUpdate = api.onUpdateStatus((next) => {
+      updatePushed = true
+      setUpdate(next)
+    })
+    const offCountdown = api.onShutdownCountdown(setCountdown)
+    api
+      .getSettings()
+      .then((first) => {
+        if (live && !settingsPushed) setSettings(first)
+      })
+      .catch((err: unknown) => {
+        if (live) setNotice(reasonOf(err))
+      })
+    api
+      .updateStatus()
+      .then((first) => {
+        if (live && !updatePushed) setUpdate(first)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+      offSettings()
+      offUpdate()
+      offCountdown()
+    }
+  }, [])
 
   useEffect(() => {
     const api = window.api
@@ -164,8 +214,33 @@ function App(): React.JSX.Element {
       case 'retry':
         run(() => window.api.retry([row.id]))
         break
+      case 'later':
+        run(() => window.api.setLater([row.id], true))
+        break
+      case 'now':
+        // A waiting row starts. One that already runs only loses its mark, so the stop time leaves it alone.
+        if (row.status === 'paused') run(() => window.api.resume([row.id]))
+        else run(() => window.api.setLater([row.id], false))
+        break
     }
   }
+
+  /** Saves settings. A refused value rejects with its plain reason, for the field to show. */
+  async function saveSettings(patch: Partial<Settings>): Promise<void> {
+    try {
+      setSettings(await window.api.updateSettings(patch))
+    } catch (err) {
+      throw new Error(reasonOf(err), { cause: err })
+    }
+  }
+
+  const scheduleOn = settings?.scheduleOn ?? false
+  const tags = [
+    ...(settings?.speedLimitOn ? ['limit on'] : []),
+    ...(scheduleOn ? ['schedule on'] : []),
+    ...(update?.state === 'ready' ? ['update ready'] : [])
+  ]
+  const showSettings = screen === 'settings' && settings !== null && update !== null
 
   const empty =
     all.length === 0
@@ -174,9 +249,24 @@ function App(): React.JSX.Element {
 
   return (
     <div className="app">
-      <Header active={summary.active} onAdd={() => setAdding(true)} />
-      <SummaryTiles summary={summary} />
-      <div className="main">
+      <Header
+        active={summary.active}
+        tags={tags}
+        settingsReady={settings !== null && update !== null}
+        onAdd={() => setAdding(true)}
+        onSettings={() => setScreen('settings')}
+      />
+      {showSettings && (
+        <SettingsScreen
+          settings={settings}
+          update={update}
+          active={summary.active}
+          onChange={saveSettings}
+          onBack={() => setScreen('downloads')}
+        />
+      )}
+      {!showSettings && <SummaryTiles summary={summary} />}
+      <div className="main" hidden={showSettings}>
         <CategoryNav counts={countByCategory(all)} selected={filter} onSelect={chooseFilter} />
         <section className="card list-card" aria-label="Downloads">
           <Toolbar
@@ -211,6 +301,7 @@ function App(): React.JSX.Element {
             <DownloadList
               rows={visible}
               selected={selected}
+              scheduleOn={scheduleOn}
               empty={empty}
               onSelect={select}
               onSelectAll={() => setSelected(new Set(visible.map((row) => row.id)))}
@@ -223,7 +314,17 @@ function App(): React.JSX.Element {
         </section>
       </div>
       {adding && (
-        <AddUrlDialog onAdd={(url) => window.api.addUrl(url)} onClose={() => setAdding(false)} />
+        <AddUrlDialog
+          scheduleStart={settings?.scheduleOn ? settings.scheduleStart : null}
+          onAdd={(url, later) => window.api.addUrl(url, later)}
+          onClose={() => setAdding(false)}
+        />
+      )}
+      {countdown !== null && (
+        <ShutdownDialog
+          secondsLeft={countdown}
+          onCancel={() => run(() => window.api.cancelShutdown())}
+        />
       )}
       {deleting && (
         <DeleteDialog

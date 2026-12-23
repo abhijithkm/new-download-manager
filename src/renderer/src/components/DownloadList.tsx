@@ -2,12 +2,15 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { DownloadRow as RowData } from '../../../shared/types'
 import { DownloadRow, type SelectHow } from './DownloadRow'
 
-export type RowAction = 'show' | 'copy' | 'restart' | 'retry'
+/** later: mark it "Download later". now: start a marked one now, or let a running one go on past the stop time. */
+export type RowAction = 'show' | 'copy' | 'restart' | 'retry' | 'later' | 'now'
 
 interface Props {
   /** The rows to show, already narrowed to the chosen category. */
   rows: RowData[]
   selected: ReadonlySet<number>
+  /** Whether the schedule is switched on in Settings. */
+  scheduleOn: boolean
   /** Shown when there are no rows. */
   empty: { title: string; line?: string }
   onSelect(id: number, how: SelectHow): void
@@ -86,6 +89,7 @@ export function DownloadList(props: Props): React.JSX.Element {
               key={row.id}
               row={row}
               selected={selected.has(row.id)}
+              scheduleOn={props.scheduleOn}
               onSelect={(how) => onSelect(row.id, how)}
               onOpen={() => onOpen(row)}
               onMenu={(x, y) => setMenu({ rowId: row.id, x, y })}
@@ -123,8 +127,13 @@ function RowMenu({ row, x, y, onAction, onClose }: MenuProps): React.JSX.Element
   // Read before the menu takes the keyboard.
   const [opener] = useState(() => document.activeElement)
 
+  // A failed row that is marked has Retry; its mark matters again once it runs.
+  const canStartNow = row.later && row.status !== 'done' && row.status !== 'failed'
+  const canMarkLater = !row.later && row.status !== 'done'
   const items: { action: RowAction; label: string }[] = [
     ...(row.status === 'failed' ? [{ action: 'retry' as const, label: 'Retry' }] : []),
+    ...(canStartNow ? [{ action: 'now' as const, label: 'Download now' }] : []),
+    ...(canMarkLater ? [{ action: 'later' as const, label: 'Download later' }] : []),
     { action: 'show', label: 'Show in folder' },
     { action: 'copy', label: 'Copy address' },
     { action: 'restart', label: 'Restart' }

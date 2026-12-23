@@ -3,14 +3,18 @@ import type { AddResult } from '../../../shared/types'
 import { Modal } from './Modal'
 
 interface Props {
-  onAdd(url: string): Promise<AddResult>
+  /** The schedule's start time (HH:MM) when the schedule is on, else null. */
+  scheduleStart: string | null
+  onAdd(url: string, later: boolean): Promise<AddResult>
   onClose(): void
 }
 
-export function AddUrlDialog({ onAdd, onClose }: Props): React.JSX.Element {
+export function AddUrlDialog({ scheduleStart, onAdd, onClose }: Props): React.JSX.Element {
   const fieldId = useId()
   const messageId = useId()
+  const laterHintId = useId()
   const [url, setUrl] = useState('')
+  const [later, setLater] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -21,7 +25,7 @@ export function AddUrlDialog({ onAdd, onClose }: Props): React.JSX.Element {
     setMessage(null)
     let result: AddResult
     try {
-      result = await onAdd(url)
+      result = await onAdd(url, later)
     } catch {
       result = { ok: false, message: 'Could not add the download' }
     }
@@ -59,6 +63,20 @@ export function AddUrlDialog({ onAdd, onClose }: Props): React.JSX.Element {
             {message}
           </p>
         )}
+        <label className="check dialog-check">
+          <input
+            type="checkbox"
+            checked={later}
+            onChange={(e) => setLater(e.target.checked)}
+            aria-describedby={laterHintId}
+          />
+          Download later
+        </label>
+        <p id={laterHintId} className="check-hint">
+          {scheduleStart
+            ? `It starts with the schedule, at ${scheduleStart}.`
+            : 'The schedule is off, so it waits until you resume it.'}
+        </p>
         <div className="dialog-actions">
           <button type="button" className="button" onClick={onClose}>
             Cancel

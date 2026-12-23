@@ -49,8 +49,17 @@ function received(row: DownloadRow): string {
   return `${formatBytes(row.doneBytes)} of ${formatBytes(row.totalBytes)}`
 }
 
-/** The grey line under a row's name. */
-export function factsLine(row: DownloadRow): string {
+/** True for a "Download later" row that has not started: it waits for the schedule or for a resume. */
+export function waitsForLater(row: DownloadRow): boolean {
+  return row.later && row.status === 'paused'
+}
+
+/** The grey line under a row's name. scheduleOn: whether the schedule is switched on in Settings. */
+export function factsLine(row: DownloadRow, scheduleOn = false): string {
+  if (waitsForLater(row)) {
+    const size = row.doneBytes > 0 ? received(row) : formatBytes(row.totalBytes)
+    return size + SEPARATOR + (scheduleOn ? 'waits for the schedule' : 'waits until you resume it')
+  }
   switch (row.status) {
     case 'running': {
       const parts = [received(row), formatSpeed(row.speedBps)]
