@@ -1,0 +1,512 @@
+import { execFile } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync
+} from 'node:fs'
+import { writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import type { EngineEvent, EngineJobSpec } from '../../src/main/engine/engine'
+import { inspectArgs, workFolderFor, type ToolPaths } from '../../src/main/engine/ytdlp/args'
+import { createYtdlpEngine, type YtdlpEngine } from '../../src/main/engine/ytdlp/engine'
+import { collect, endTree, imageOf, startTool } from '../../src/main/engine/ytdlp/process'
+import { foundIn, type Found } from '../../src/main/video/choices'
+import { startMediaServer, type MediaServer } from '../helpers/media-server'
+
+/*
+ * The video engine against the real yt-dlp, FFmpeg and Deno of resources\bin.
+ *
+ * Safety: every address given to yt-dlp is on 127.0.0.1 (a server of this file); the self-update
+ * is never run; resources\bin is only read; everything written lies in one temporary folder that
+ * is removed at the end; the only programs ended are the ones this file's engines started, by
+ * their process numbers (engine.dispose, pause, cancel, and the second engine's init, which reads
+ * the first one's jobs.json in this file's own folder).
+ */
+
+const BIN = resolve('resources/bin')
+const EXE = join(BIN, 'yt-dlp.exe')
+const FFMPEG = join(BIN, 'ffmpeg.exe')
+const FFPROBE = join(BIN, 'ffprobe.exe')
+const DENO = join(BIN, 'deno.exe')
+const PRESENT = [EXE, FFMPEG, FFPROBE, DENO].every((file) => existsSync(file))
+
+const CASE_MS = 90000
+const SLOW_PIECE_MS = 400
+
+type EventOf<T extends EngineEvent['type']> = Extract<EngineEvent, { type: T }>
+type Outcome = EventOf<'done'> | EventOf<'failed'>
+
+function run(exe: string, args: string[], cwd?: string): Promise<{ out: string; err: string }> {
+  return new Promise((done, fail) => {
+    execFile(
+      exe,
+      args,
+      { cwd, windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
+      (error, out, err) => (error ? fail(new Error(`${exe} failed: ${err}`)) : done({ out, err }))
+    )
+  })
+}
+
+async function until(what: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
+  const end = Date.now() + ms
+  for (;;) {
+    if (await what()) return true
+    if (Date.now() > end) return false
+    await new Promise((r) => setTimeout(r, 100))
+  }
+}
+
+/** The test picture and tone, at a size, for a number of seconds. */
+function source(size: string, seconds: number): string[] {
+  return [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    `testsrc=duration=${seconds}:size=${size}:rate=25`,
+    '-f',
+    'lavfi',
+    '-i',
+    `sine=frequency=440:duration=${seconds}`,
+    '-c:v',
+    'libx264',
+    '-pix_fmt',
+    'yuv420p',
+    '-g',
+    '25',
+    '-c:a',
+    'aac'
+  ]
+}
+
+function hls(folder: string, size: string): string[] {
+  return [
+    ...source(size, 8),
+    '-f',
+    'hls',
+    '-hls_time',
+    '1',
+    '-hls_playlist_type',
+    'vod',
+    '-hls_segment_filename',
+    join(folder, 'seg%d.ts'),
+    join(folder, 'index.m3u8')
+  ]
+}
+
+/** Makes every file the cases ask for, with the bundled ffmpeg. */
+async function makeMedia(media: string): Promise<void> {
+  for (const name of ['v240', 'v120', 'dash']) mkdirSync(join(media, name), { recursive: true })
+  await Promise.all([
+    run(FFMPEG, hls(join(media, 'v240'), '320x240')),
+    run(FFMPEG, hls(join(media, 'v120'), '160x120')),
+    // The DASH muxer writes its pieces beside a Windows path only when it is given a bare name.
+    run(
+      FFMPEG,
+      [...source('320x240', 8), '-f', 'dash', '-seg_duration', '1', 'manifest.mpd'],
+      join(media, 'dash')
+    ),
+    run(FFMPEG, [...source('320x240', 3), '-movflags', '+faststart', join(media, 'clip.mp4')])
+  ])
+  await writeFile(
+    join(media, 'master.m3u8'),
+    '#EXTM3U\n' +
+      '#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=320x240\nv240/index.m3u8\n' +
+      '#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=160x120\nv120/index.m3u8\n'
+  )
+  // The pieces of v240 in a playlist that does not end: a live stream to yt-dlp.
+  const pieces = readFileSync(join(media, 'v240', 'index.m3u8'), 'utf8')
+    .split('\n')
+    .filter((line) => line !== '#EXT-X-ENDLIST' && !line.startsWith('#EXT-X-PLAYLIST-TYPE'))
+  await writeFile(join(media, 'v240', 'live.m3u8'), pieces.join('\n'))
+  await writeFile(
+    join(media, 'page.html'),
+    '<!DOCTYPE html>\n<html><body><video src="clip.mp4" controls></video></body></html>\n'
+  )
+  await writeFile(
+    join(media, 'empty.html'),
+    '<!DOCTYPE html>\n<html><body><p>A page with a line of text.</p></body></html>\n'
+  )
+}
+
+/** The kinds of stream in a file, read by ffprobe: ['video', 'audio'] for picture and sound. */
+async function streamsOf(file: string): Promise<string[]> {
+  const { out } = await run(FFPROBE, [
+    '-v',
+    'error',
+    '-show_entries',
+    'stream=codec_type',
+    '-of',
+    'csv=p=0',
+    file
+  ])
+  return out
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+}
+
+function isMp4(file: string): boolean {
+  return readFileSync(file).subarray(4, 8).toString('latin1') === 'ftyp'
+}
+
+/** The process numbers the engine noted in its jobs.json. */
+function notedPids(dataFolder: string): number[] {
+  try {
+    const { pids } = JSON.parse(readFileSync(join(dataFolder, 'jobs.json'), 'utf8')) as {
+      pids: number[]
+    }
+    return pids
+  } catch {
+    return []
+  }
+}
+
+/** The process numbers a process started, read from Windows (only read, nothing is ended). */
+async function childrenOf(pid: number): Promise<number[]> {
+  const { out } = await run('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    `Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | ForEach-Object { $_.ProcessId }`
+  ])
+  return out
+    .split(/\r?\n/)
+    .map((line) => Number(line.trim()))
+    .filter((n) => Number.isInteger(n) && n > 0)
+}
+
+async function noneRuns(pids: number[]): Promise<boolean> {
+  const images = await Promise.all(pids.map((pid) => imageOf(pid)))
+  return images.every((image) => image !== 'yt-dlp.exe' && image !== 'ffmpeg.exe')
+}
+
+interface Seen {
+  all<T extends EngineEvent['type']>(type: T): EventOf<T>[]
+  first<T extends EngineEvent['type']>(type: T, jobId: string): Promise<EventOf<T>>
+  outcome(jobId: string): Promise<Outcome>
+}
+
+function watch(engine: YtdlpEngine): Seen {
+  const seen: EngineEvent[] = []
+  const waiting = new Set<() => void>()
+  engine.on((e) => {
+    seen.push(e)
+    for (const check of [...waiting]) check()
+  })
+  function when<E extends EngineEvent>(test: (e: EngineEvent) => e is E): Promise<E> {
+    return new Promise((done) => {
+      const check = (): void => {
+        const found = seen.find(test)
+        if (found) {
+          waiting.delete(check)
+          done(found)
+        }
+      }
+      waiting.add(check)
+      check()
+    })
+  }
+  return {
+    all: <T extends EngineEvent['type']>(type: T) =>
+      seen.filter((e): e is EventOf<T> => e.type === type),
+    first: <T extends EngineEvent['type']>(type: T, jobId: string) =>
+      when((e): e is EventOf<T> => e.type === type && 'jobId' in e && e.jobId === jobId),
+    outcome: (jobId) =>
+      when((e): e is Outcome => (e.type === 'done' || e.type === 'failed') && e.jobId === jobId)
+  }
+}
+
+describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Deno', () => {
+  let root: string
+  let media: string
+  let server: MediaServer
+  let slow: MediaServer
+  let engines: YtdlpEngine[] = []
+  /** One engine for the cases that need no engine of their own: each start of yt-dlp.exe costs seconds. */
+  let shared: { engine: YtdlpEngine; seen: Seen }
+  /** What the shared engine's ask of master.m3u8 found. */
+  let master: Found
+  /** The format of the 240 choice; the slow server serves the same files, so it is the same there. */
+  let format240: string
+  let caseNumber = 0
+  let data: string
+  let downloads: string
+
+  function toolsIn(dataFolder: string): ToolPaths {
+    return { ffmpegFolder: BIN, deno: DENO, cacheFolder: join(dataFolder, 'cache') }
+  }
+
+  function makeEngine(dataFolder = data): YtdlpEngine {
+    const engine = createYtdlpEngine({
+      exe: EXE,
+      tools: toolsIn(dataFolder),
+      dataFolder,
+      start: startTool,
+      endTree,
+      imageOf
+    })
+    engines.push(engine)
+    return engine
+  }
+
+  async function ready(dataFolder = data): Promise<{ engine: YtdlpEngine; seen: Seen }> {
+    const engine = makeEngine(dataFolder)
+    const seen = watch(engine)
+    await engine.init()
+    expect(engine.status()).toBe('ready')
+    expect(engine.version()).toBe('2026.12.12')
+    return { engine, seen }
+  }
+
+  async function choicesAt(engine: YtdlpEngine, url: string): Promise<Found> {
+    const asked = await engine.ask(url)
+    if (!asked.ok) throw new Error(`ask(${url}) answered ${asked.reason}`)
+    const found = foundIn(asked.answer)
+    if (found === null) throw new Error(`ask(${url}) found nothing`)
+    return found
+  }
+
+  function spec(url: string, fileName: string, format: string, connections = 4): EngineJobSpec {
+    return {
+      url,
+      folder: downloads,
+      fileName,
+      connections,
+      headers: {},
+      continuePartial: false,
+      videoFormat: format
+    }
+  }
+
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), 'dm-ytdlp-'))
+    media = join(root, 'media')
+    await makeMedia(media)
+    server = await startMediaServer(media)
+    slow = await startMediaServer(media, { segmentDelayMs: SLOW_PIECE_MS })
+    shared = await ready(join(root, 'shared'))
+    engines = []
+    master = await choicesAt(shared.engine, server.url + 'master.m3u8')
+    format240 = master.choices.find((c) => c.height === 240)?.format ?? ''
+  }, CASE_MS)
+
+  afterAll(async () => {
+    await shared?.engine.dispose()
+    await Promise.all([server?.close(), slow?.close()])
+    if (root) rmSync(root, { recursive: true, force: true })
+  })
+
+  beforeEach(() => {
+    caseNumber++
+    data = join(root, `engine-${caseNumber}`)
+    downloads = join(root, `downloads-${caseNumber}`)
+    mkdirSync(downloads, { recursive: true })
+  })
+
+  afterEach(async () => {
+    // Ends only what these engines started and still runs.
+    await Promise.all(engines.splice(0).map((engine) => engine.dispose()))
+  })
+
+  it(
+    'asks about a master playlist and offers its two sizes, the larger first',
+    () => {
+      // The shared engine asked before the cases.
+      expect(master.live).toBe(false)
+      expect(master.choices.map((c) => c.height)).toEqual([240, 120])
+    },
+    CASE_MS
+  )
+
+  it(
+    'downloads the 240 choice over 4 connections into one MP4 and clears its work folder',
+    async () => {
+      const { engine, seen } = shared
+      const id = await engine.start(spec(server.url + 'master.m3u8', 'big.mp4', format240, 4))
+      const end = await seen.outcome(id)
+      expect(end).toMatchObject({ type: 'done', filePath: join(downloads, 'big.mp4') })
+      const file = join(downloads, 'big.mp4')
+      expect(isMp4(file)).toBe(true)
+      expect((end as EventOf<'done'>).totalBytes).toBe(statSync(file).size)
+      expect(seen.all('progress').some((p) => p.jobId === id && p.doneBytes > 0)).toBe(true)
+      expect(existsSync(workFolderFor(file))).toBe(false)
+    },
+    CASE_MS
+  )
+
+  it(
+    'offers picture and sound of a DASH manifest as one choice and joins them into an MP4',
+    async () => {
+      const { engine, seen } = shared
+      const url = server.url + 'dash/manifest.mpd'
+      const found = await choicesAt(engine, url)
+      const choice = found.choices.find((c) => c.format.includes('+'))
+      expect(choice).toBeDefined()
+      const id = await engine.start(spec(url, 'dash.mp4', choice!.format))
+      expect(await seen.outcome(id)).toMatchObject({ type: 'done' })
+      const file = join(downloads, 'dash.mp4')
+      expect(isMp4(file)).toBe(true)
+      expect((await streamsOf(file)).sort()).toEqual(['audio', 'video'])
+    },
+    CASE_MS
+  )
+
+  it(
+    'pauses by ending the program and what it started, keeps the work folder, and resumes to the end',
+    async () => {
+      const { engine, seen } = await ready()
+      const url = slow.url + 'master.m3u8'
+      const id = await engine.start(spec(url, 'paused.mp4', format240, 1))
+      await seen.first('progress', id)
+      const pids = notedPids(data)
+      expect(pids.length).toBe(1)
+      const started = [...pids, ...(await childrenOf(pids[0]))]
+      expect(started.length).toBeGreaterThan(1)
+      await engine.pause(id)
+      expect(await until(() => noneRuns(started), 5000)).toBe(true)
+      const file = join(downloads, 'paused.mp4')
+      expect(existsSync(file)).toBe(false)
+      expect(existsSync(workFolderFor(file))).toBe(true)
+      expect(engine.busy()).toBe(false)
+      await engine.resume(id)
+      expect(await seen.outcome(id)).toMatchObject({ type: 'done' })
+      expect(isMp4(file)).toBe(true)
+      expect(existsSync(workFolderFor(file))).toBe(false)
+    },
+    CASE_MS
+  )
+
+  it(
+    'leaves neither a work folder nor a file after cancel and discard',
+    async () => {
+      const { engine, seen } = shared
+      const id = await engine.start(spec(slow.url + 'master.m3u8', 'gone.mp4', format240, 1))
+      await seen.first('progress', id)
+      await engine.cancel(id)
+      await engine.discard({ folder: downloads, fileName: 'gone.mp4' })
+      const file = join(downloads, 'gone.mp4')
+      expect(existsSync(workFolderFor(file))).toBe(false)
+      expect(existsSync(file)).toBe(false)
+      expect(readdirSync(downloads)).toEqual([])
+    },
+    CASE_MS
+  )
+
+  it(
+    'saves a file under a name in Cyrillic and Japanese with a dash, exactly',
+    async () => {
+      const { engine, seen } = shared
+      const name = 'Видео 日本語 – проба.mp4'
+      const id = await engine.start(spec(server.url + 'master.m3u8', name, format240))
+      expect(await seen.outcome(id)).toMatchObject({
+        type: 'done',
+        filePath: join(downloads, name)
+      })
+      expect(readdirSync(downloads)).toEqual([name])
+      expect(isMp4(join(downloads, name))).toBe(true)
+    },
+    CASE_MS
+  )
+
+  it(
+    'finds the video of a page with a video tag and downloads it as an MP4',
+    async () => {
+      const { engine, seen } = shared
+      const url = server.url + 'page.html'
+      const found = await choicesAt(engine, url)
+      expect(found.choices.length).toBeGreaterThanOrEqual(1)
+      const id = await engine.start(spec(url, 'page.mp4', found.choices[0].format))
+      expect(await seen.outcome(id)).toMatchObject({ type: 'done' })
+      expect(isMp4(join(downloads, 'page.mp4'))).toBe(true)
+    },
+    CASE_MS
+  )
+
+  it(
+    'says a page without video has none, and an address that answers 404 is not found',
+    async () => {
+      const { engine } = shared
+      expect(await engine.ask(server.url + 'empty.html')).toEqual({
+        ok: false,
+        reason: 'No video found on this page'
+      })
+      expect(await engine.ask(server.url + 'missing.html')).toEqual({
+        ok: false,
+        reason: 'Video not found'
+      })
+    },
+    CASE_MS
+  )
+
+  it(
+    'refuses a live stream and leaves no file under the final name',
+    async () => {
+      const { engine, seen } = shared
+      const id = await engine.start(spec(server.url + 'v240/live.m3u8', 'live.mp4', '0'))
+      expect(await seen.outcome(id)).toEqual({
+        type: 'failed',
+        jobId: id,
+        reason: 'Live streams are not supported'
+      })
+      expect(existsSync(join(downloads, 'live.mp4'))).toBe(false)
+    },
+    CASE_MS
+  )
+
+  it(
+    'ends the program a first engine left running when a second one starts on the same folder',
+    async () => {
+      const { engine, seen } = await ready()
+      const id = await engine.start(spec(slow.url + 'master.m3u8', 'left.mp4', format240, 1))
+      await seen.first('progress', id)
+      const [pid] = notedPids(data)
+      expect(await imageOf(pid)).toBe('yt-dlp.exe')
+      const second = makeEngine(data)
+      await second.init()
+      expect(await until(async () => (await imageOf(pid)) !== 'yt-dlp.exe', 5000)).toBe(true)
+      await Promise.all(engines.splice(0).map((e) => e.dispose()))
+    },
+    CASE_MS
+  )
+
+  it(
+    'leaves no _MEI folder in its temp folder after dispose',
+    async () => {
+      const { engine, seen } = await ready()
+      const id = await engine.start(spec(slow.url + 'master.m3u8', 'cut.mp4', format240, 1))
+      await seen.first('progress', id)
+      const temp = join(data, 'temp')
+      expect(readdirSync(temp).some((name) => name.startsWith('_MEI'))).toBe(true)
+      await engine.dispose()
+      expect(readdirSync(temp).filter((name) => name.startsWith('_MEI'))).toEqual([])
+    },
+    CASE_MS
+  )
+
+  it(
+    'names Deno as its JS runtime when run with --verbose',
+    async () => {
+      mkdirSync(join(data, 'temp'), { recursive: true })
+      const args = inspectArgs(server.url + 'master.m3u8', toolsIn(data))
+      args.splice(args.indexOf('--'), 0, '--verbose')
+      const temp = join(data, 'temp')
+      const result = await collect(
+        startTool(EXE, args, { ...process.env, TEMP: temp, TMP: temp }),
+        { timeoutMs: 60000, maxBytes: 52428800 }
+      )
+      expect(result.code).toBe(0)
+      const lines = (result.out + result.err).split('\n')
+      expect(lines.some((line) => line.includes('JS runtimes') && line.includes('deno'))).toBe(true)
+    },
+    CASE_MS
+  )
+})
