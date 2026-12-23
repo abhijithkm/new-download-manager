@@ -6,8 +6,9 @@ folders by type.
 
 It has a list with pause, resume and delete, a Settings screen, a speed limit, a schedule for
 downloads marked "Download later", a tray icon, and it updates itself from this repository's
-releases. Browser capture, video capture and torrents come in later plans. The design is in
-[download-manager-design.md](download-manager-design.md).
+releases. With its extension loaded in Chrome, Edge or Brave it takes over the downloads you
+start there (see [Browser capture](#browser-capture)). Video capture and torrents come in later
+plans. The design is in [download-manager-design.md](download-manager-design.md).
 
 ## Install
 
@@ -80,7 +81,8 @@ field.
 | Downloads       | Connections per download (1 to 16), downloads at the same time (1 to 10), the download folder, and what the window does when a download starts from outside it: show, minimize, or stay in the system tray. |
 | Speed limit     | A limit in KB/s for all downloads together.                                                                                                                                                                 |
 | Schedule        | The days and hours in which downloads marked "Download later" run, shut down Windows when downloads are done, and start with Windows.                                                                       |
-| File types      | File endings that browser capture will leave to the browser. It has no effect until the browser extension exists.                                                                                           |
+| Capture         | Browser capture on or off, the file endings the browser keeps, a smallest size, and the sites where capture is off. See [Browser capture](#browser-capture).                                                |
+| Browser link    | Whether Chrome, Edge and Brave are connected, **Repair browser link** and **Show extension folder**.                                                                                                        |
 | Folders by type | Which file endings count as Video, Music and so on, and a folder of its own for each kind.                                                                                                                  |
 | Updates         | The installed version, **Check now**, and **Update automatically**.                                                                                                                                         |
 
@@ -92,6 +94,122 @@ Notes on the schedule group:
 - **Shut down Windows when downloads are done** counts down 60 seconds with a Cancel button, then
   shuts the PC down and switches itself off, so it never fires twice.
 - **Start with Windows** starts the app in the tray at sign-in. It works in the installed app.
+
+## Browser capture
+
+With the extension loaded, a download you start in Chrome, Edge or Brave goes to the app: the
+browser's own download disappears, and the file shows up in the app's list. The app downloads it
+with several connections and with the cookies the browser has for it, so files behind a login
+work.
+
+The browser asks the app, and the app answers only after the server has given it the file. Until
+then the browser's copy keeps running, so when the app cannot take a download the browser simply
+carries on. The worst case is two copies of a file, never none.
+
+### Load the extension
+
+Install the app and start it once. Then, in each browser you use:
+
+1. In the app, open **Settings**, go to **Browser link** and click **Show extension folder**.
+   The folder is `%APPDATA%\download-manager\extension`.
+2. In the browser, open the Extensions page: `chrome://extensions`, `edge://extensions` or
+   `brave://extensions`.
+3. Switch on **Developer mode**.
+4. Click **Load unpacked** and pick that folder.
+5. Back in the app, **Browser link** says **Connected** for that browser. If it says
+   **Not connected**, restart the browser. If it says **Not linked**, click
+   **Repair browser link**.
+
+The extension's button in the browser's toolbar says whether the app is connected, and has a
+switch that turns capture off for the site you are on. A right-click on a link offers
+**Download later**, which puts the link in the app for the schedule.
+
+Good to know:
+
+- Switch off the extensions of other download managers, such as IDM or FDM. Two of them taking
+  the same download get in each other's way.
+- The browser warns about extensions loaded in developer mode. That is expected: the extension is
+  not in a store.
+- The app refreshes the extension folder each time it starts. The browser takes up a changed
+  extension the next time the browser starts.
+- Only the installed app writes the link into the registry. A copy run from source with
+  `npm run dev` refuses **Repair browser link**.
+
+### What stays with the browser
+
+The browser downloads these itself, as if the app were not there:
+
+- a file whose ending is on the **Blocked file types** list in Settings, for example `pdf`
+- a file smaller than the size set under **Leave small files to the browser**
+- anything from a site on the **Sites where capture is off** list, and everything while
+  **Capture downloads from the browser** is off
+- a link you click while holding `Alt`
+- everything while the app is not running
+- `blob:` and `data:` addresses, which a page makes up itself, and `ftp` addresses
+- downloads in a private window
+- web pages, as with "Save page as"
+- files the browser flags as dangerous
+- downloads another extension starts
+- a download that is not new, such as one the browser picks up again after its own restart
+
+Some downloads stay with the browser although nothing above applies. The app asks the server for
+the file itself before it takes a download, and leaves it to the browser when it does not get the
+same file: a link that works only once, a download that needs a form to be sent, a file the
+server compresses on the way, or a server that does not answer within a few seconds.
+
+Two things to know about safety:
+
+- A file the app downloads is not checked by the browser's own download protection (Safe
+  Browsing in Chrome and Brave, SmartScreen in Edge), and it carries no "downloaded from the
+  internet" mark, so Windows does not ask before opening it. Your antivirus still sees it like
+  any other file. A file the browser has already flagged stays with the browser.
+- The extension reads the cookies the browser has for the address of a download and hands them
+  to the app. The app sends them to that site only, keeps them encrypted while the download is
+  unfinished, drops them when it is done, and never shows them in its window.
+
+### Remove it
+
+Remove the extension on each browser's Extensions page. Uninstalling the app leaves three small
+registry entries behind, one per browser. Each only names a file in
+`%APPDATA%\download-manager\browser-link`, and none does anything once the app is gone. These
+commands remove them:
+
+```powershell
+reg delete "HKCU\Software\Google\Chrome\NativeMessagingHosts\com.abhijithkm.download_manager" /f
+```
+
+```powershell
+reg delete "HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.abhijithkm.download_manager" /f
+```
+
+```powershell
+reg delete "HKCU\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.abhijithkm.download_manager" /f
+```
+
+### Check it by hand
+
+No test drives a real browser. After loading the extension, and after a change to it, go through
+this list once in each browser:
+
+1. Click a plain download link. The browser's download disappears and the file appears in the
+   app.
+2. Click a link that redirects to the file. The same happens.
+3. Sign in to a site and download a file that only signed-in people get. The app downloads it.
+4. Add `pdf` under **Blocked file types** and click a link to a PDF. The browser handles it.
+5. Hold `Alt` and click a download link. The browser downloads it.
+6. Quit the app from the tray and click a download link. The browser downloads it, and the
+   extension's button says the app is not running.
+7. Start the app again. A few seconds later the extension's button says it is connected. Use its
+   switch to turn capture off for the site and click a download link there. The browser
+   downloads it, and Settings lists the site under **Sites where capture is off**. Switch it on
+   again.
+8. Right-click a download link and choose **Download later**. The file appears in the app,
+   marked "Download later".
+9. Press Ctrl+S on a page ("Save page as"). The browser saves the page.
+10. In the app, **Settings** > **Browser link** says **Connected** for this browser.
+
+The design's list also names three video checks: a direct video, an HLS stream and a protected
+video. They wait for video capture.
 
 ## Updates
 
@@ -182,6 +300,8 @@ signing in.
 | A download in progress               | The same folder, with an `.aria2` file beside it until it is done                                                            |
 | The list of downloads, settings      | `%APPDATA%\download-manager\downloads.db` (SQLite)                                                                           |
 | A downloaded update, until installed | `%LOCALAPPDATA%\download-manager-updater`                                                                                    |
+| The browser extension                | `%APPDATA%\download-manager\extension`, copied there from the app each time it starts                                        |
+| The browser link                     | `%APPDATA%\download-manager\browser-link`: the launcher the browsers start, its manifest, and `link.json` while the app runs |
 
 Nothing is overwritten: a second file with the same name is saved as `name (1).ext`.
 
@@ -198,4 +318,14 @@ Nothing is overwritten: a second file with the same name is saved as `name (1).e
   `src/renderer/src/theme.css`. The window has no Windows title bar: a strip at the top of the
   page drags it, and Windows draws its three buttons over that strip. The main process holds the
   strip's height and colours in `src/main/shell/chrome.ts`, and a test keeps the two in step.
-- `src/shared` holds the types both sides use.
+- `src/shared` holds the types both sides use. `src/shared/capture.ts` is what the app and the
+  extension share: the extension's fixed ID, the messages between them and the capture rules.
+- `src/extension` is the browser extension (Manifest V3): the decision whether to offer a
+  download (`decide.ts`), the offer itself (`capture.ts`), the link to the app (`link.ts`), the
+  popup and a small script in each page that notices a click with `Alt` held.
+  `npm run build:extension` builds it into `out/extension`; `npm run dev` and `npm run build`
+  do that too.
+- `src/main/capture` is the app's side of it. The browser starts a small relay
+  (`src/main/native-host.ts`, `relay.ts`) through a launcher the app writes and registers
+  (`register.ts`). The relay passes messages over a pipe on this computer (`link.ts`), every
+  message is checked (`messages.ts`), and `service.ts` answers the offers.

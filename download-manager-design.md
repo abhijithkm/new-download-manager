@@ -3,7 +3,8 @@
 Date: 2026-12-22
 Status: approved by the owner on 2026-12-22. Changed the same day at the
 owner's request: the app updates itself from its GitHub releases (section
-7.12), and the repository is public.
+7.12), and the repository is public. Brought up to date on 2026-12-23 with
+browser capture as it was built: sections 5.1, 7.7, 7.8, 7.11, 8, 10 and 12.
 Working name: "Download manager" (real name not chosen yet)
 
 Throughout this document, "decided" marks something the owner said or picked.
@@ -139,16 +140,29 @@ The owner clicks a download link in the browser. The browser's own download
 does not appear; the file shows up in the app's list instead and downloads
 with several connections. It lands in the folder for its type.
 
-Exceptions:
+Exceptions. In each of them the browser handles the download as if the app
+did not exist:
 
-- The file's type is on the blocked list (for example PDF): the browser
-  handles it as if the app did not exist.
+- The file's type is on the blocked list (for example PDF).
 - The owner holds `Alt` while clicking: the browser handles that one
-  download. (Call.)
+  download. (Call.) The click counts for a download that follows within five
+  seconds.
 - The app is not running: the browser downloads normally. Nothing is lost.
   (Call. The alternative, starting the app automatically, is left out to
   keep behaviour predictable.)
-- The URL is `blob:` or `data:`: the browser handles it.
+- The address is not `http` or `https`: `blob:` and `data:` addresses, which
+  a page makes up itself, and `ftp`. (Call: `ftp` stays with the browser.)
+- Capture is switched off in Settings, the site is on the list of sites
+  where capture is off, or the file is smaller than the smallest size set. A
+  file whose size the browser does not know is captured.
+- The download is in a private window, was started by another extension, is
+  flagged by the browser as dangerous, or is a web page, as with "Save page
+  as". (Calls.)
+- The download is not new: the browser started it more than 30 seconds
+  before it asks the extension about it, as it can for a download it picks
+  up again. (Call.)
+- The server does not give the app the same file the browser is getting, or
+  does not answer in time (section 7.7).
 
 What the window does when a download starts is the owner's choice in
 Settings. Decided: the options "minimized" and "minimize to system tray".
@@ -163,15 +177,17 @@ This applies to every download that starts from outside the app window: a
 captured download, the video button, a magnet or `.torrent` link. Adding by
 hand inside the window leaves the window as it is. In the two quiet modes a
 Windows notification says "Download started" with the file name, so a
-capture is never silent. (Call.)
+capture is never silent. A link sent with "Download later" says "Saved for
+later" instead. A link the app cannot take says "Download not added" with
+the reason, in every mode. (Calls.)
 
 The quiet modes never touch a window that is already on screen. "Minimized"
 only makes sure there is a taskbar button; "minimize to system tray" leaves
 the window wherever it is. (Call.)
 
 A web address given to the app's exe on the command line is added as a
-download and counts as started from outside the window. Until the browser
-extension exists this is the only outside source. (Call.)
+download and counts as started from outside the window, like a download the
+browser hands over. (Call.)
 
 ### 5.2 Video
 
@@ -374,28 +390,66 @@ on its folder path.
 
 Capturing ordinary downloads:
 
-1. The service worker hears about a new download from the downloads API.
-2. It decides whether to capture: app reachable, address is `http`, `https`
-   or `ftp`, type not on the blocked list, size not under the minimum (if
-   set), `Alt` not held.
-3. To capture, it sends the app the address, final address after redirects,
-   suggested file name, MIME type, size, referrer, cookies for that address
-   and the user agent.
+1. The service worker hears about a new download when the browser asks its
+   extensions for a file name (`downloads.onDeterminingFilename`). By then
+   the browser knows the final address after redirects, the MIME type and
+   usually the size, and it holds the download's name back until the
+   extension answers.
+2. It decides whether to offer the download to the app. The browser keeps
+   it when the app is not reachable; when the download is not new (not in
+   progress, or started more than 30 seconds ago), is in a private window,
+   was started by another extension, is flagged as dangerous or is a web
+   page; when `Alt` was held in a click during the last five seconds; and
+   when one of the app's rules says so: capture off, an address that is not
+   `http` or `https`, a type on the blocked list, a size under the minimum
+   (if set), a site where capture is off. The site is that of the page the
+   download came from, or the file's own when the browser names no page.
+   The app sends its rules to the extension whenever they change, and asks
+   them again itself before it takes a download.
+3. To offer it, it sends the app the address, the final address after
+   redirects, the suggested file name, MIME type, size, referrer, the
+   cookies for the final address and the user agent.
 4. The browser's copy keeps downloading while the app tries. The app makes
-   its own first request for the file. Only when the server has answered
-   that request successfully does the app reply "accepted", and only then
-   does the extension cancel and erase the browser's copy.
+   its own first request for the file, with those cookies, the referrer and
+   the user agent. Only when the server has answered that request with the
+   file does the app reply "accepted", and only then does the extension
+   cancel and erase the browser's copy. An answer is not the file when its
+   size is another than the browser was told, or when it is a page of text
+   where the browser was told another type: a server answers "sign in" and
+   "link expired" with status 200 too.
 5. If the app's request fails (an expired or single-use link, a download
-   that needs a form POST) or no answer comes within a few seconds, the
-   browser's download carries on and the app drops its job. This ordering is
-   what prevents a lost download.
+   that needs a form POST), is not answered within 6 seconds or brings
+   something else than the file, the app replies "declined", the browser's
+   download carries on and the app keeps no job. If no reply reaches the
+   extension within 8 seconds, or the browser cannot cancel its copy any
+   more, the extension tells the app that the browser keeps the download,
+   and the app drops the job it started, with its partial file. The app
+   takes that word for a minute after "accepted". When the app goes away in
+   the middle, the browser keeps its copy. When the browser goes away
+   before it has heard "accepted", the app drops its job; after "accepted"
+   the app keeps the download, because the browser may already have let go
+   of its copy. This ordering is what prevents a lost download: two copies
+   can happen, none cannot.
+
+The two sides speak version 1 of a small message protocol, and each ignores
+a message type it does not know, so an extension and an app of different
+ages do not break each other. Everything the browser sends is checked in
+the app's main process before it is used (section 8).
 
 When the limit on simultaneous downloads is already reached, the app still
 makes that first request, to confirm the address works and to learn the size
 and whether ranges are supported, and then puts the job in the queue. If the
 address has expired by the time its turn comes, the row says "Link expired"
-and offers "Open source page". A new capture of the same file from that page
-continues the existing row instead of creating a second one. (Call.)
+and offers "Open source page". The same happens when the server, at that
+later start, refuses the request or sends a file of another size than the
+row knows; nothing is kept under the file's name then. A new capture of the
+same file from that page continues the existing row instead of creating a
+second one. (Call.) "The same file" means: the same source page, the same
+size, the same validator (ETag, else Last-Modified) and the same file name,
+apart from capitals and the number a taken name is given. A row whose size
+or validator is not known is never continued: the new capture gets a row of
+its own. A continued row takes the "Download later" mark of the new capture.
+(Calls.)
 
 Finding video:
 
@@ -409,18 +463,55 @@ Finding video:
 - The content script notices when a page uses encrypted media and switches
   the button to the "protected" message.
 
-The extension's popup shows the tab's media list, whether the app is
-connected, and a switch to turn capture off for the current site. (Call:
-the per-site switch.) The extension also adds "Download later" to the
-right-click menu on links (section 7.9).
+The extension's popup shows whether the app is connected and a switch to
+turn capture off for the current site. (Call: the per-site switch.) The
+tab's media list joins it with the video work. The extension also adds
+"Download later" to the right-click menu on links (section 7.9); the entry
+can be chosen only while the app is connected.
 
 ### 7.8 Native messaging host
 
 A small relay the browser starts. It passes messages between the extension
 and the running app over a local pipe, and reports "app not running" when
-there is no app. It is registered for the current user under the registry
-keys for Chrome, Edge and Brave. The app writes these keys on first run and
-offers "Repair browser link" in Settings.
+there is no app.
+
+- It is registered for the current user under three registry keys, one per
+  browser:
+  `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.abhijithkm.download_manager`,
+  `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.abhijithkm.download_manager`
+  and
+  `HKCU\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.abhijithkm.download_manager`.
+  Each names the host's manifest, which lets only the pinned extension ID
+  in. The installed app writes the three values each time it starts, so an
+  app that was moved or updated repairs its link by itself, and "Repair
+  browser link" in Settings writes them again on request. A copy that is
+  not the installed app with its usual profile (a development run, a copy
+  under test) never writes them. Uninstalling the app leaves the three
+  values behind; the README says how to remove them.
+- The manifest and the launcher it points at are in the folder
+  `browser-link` of the app's data folder. The launcher is a batch file
+  that starts the app's own exe as plain Node on a relay script inside the
+  app, so no second program is shipped. (Call.)
+- The browser loads the extension from the folder `extension` of the app's
+  data folder. The app copies the extension there from its own files each
+  time it starts, because a browser cannot load it from inside the packed
+  app, and leaves a file alone that is already the same. Settings has "Show
+  extension folder". The browser takes up a changed extension the next time
+  it starts. (Call.)
+- Each open browser profile that has the extension starts one relay, and
+  the relay stays for as long as the browser holds it. The app listens on a
+  named pipe. The pipe's name and a token are made new at each start and
+  written to `link.json` in the `browser-link` folder, where the relay
+  reads them. The relay's first words to the app are that token and the
+  extension's origin; whatever else opens the pipe is closed unheard. The
+  file goes when the app quits.
+- The relay tells the extension whether the app is running. While it is
+  not, the relay looks for it every 2 seconds, so an app that is started
+  after the browser, or started again, is found without anyone doing
+  anything. When the relay itself goes away, the extension starts a new
+  one, first after 5 seconds and then with longer waits, up to a minute.
+- Messages are framed the way native messaging frames them, on the pipe
+  too: a length, then JSON. One message is at most 1 MB.
 
 ### 7.9 Scheduler and shut-down
 
@@ -474,25 +565,32 @@ Same card style as the main window. Groups:
 - Speed limit: on/off and the limit.
 - Schedule: on/off, weekdays, start and stop time, shut down when done,
   start with Windows.
-- Capture: on/off, blocked file types (the owner's file type filter),
-  minimum size to capture (off by default), sites where capture is off.
+- Capture: "Capture downloads from the browser" (on by default), "Blocked
+  file types" (the owner's file type filter), "Leave small files to the
+  browser" with "Smaller than (KB)" (off by default), and "Sites where
+  capture is off".
 - Folders by type: endings and folder per category.
 - Video: preferred quality, "Update video engine".
-- Browser link: connection status per browser, "Repair browser link".
+- Browser link: for each of Chrome, Edge and Brave one of "Connected", "Not
+  connected" (linked, but the browser is closed or has no extension loaded)
+  and "Not linked" (the registry value is missing or names another copy);
+  the extension folder; and two buttons, "Repair browser link" and "Show
+  extension folder".
 - Updates: the installed version, what the last check found, "Update
   automatically" (on by default), "Check now", and "Restart and update"
   when an update is ready.
 
-A group appears in Settings when the part it controls exists. Capture
-(other than the blocked file types), Video and Browser link arrive with the
-extension and the video work. The blocked file types list is there from the
-start, with a line saying that browser capture uses it. (Call.)
+A group appears in Settings when the part it controls exists. Capture and
+Browser link arrived with the extension; Video arrives with the video work.
+(Call.)
 
 Values are checked in the main process before they are saved: connections 1
 to 16, downloads at the same time 1 to 10, speed limit a whole number of
 KB/s, times as HH:MM, folders as full paths, file endings as letters and
-digits, and no ending in two categories. A refused value shows its reason
-next to the field. (Call.)
+digits, no ending in two categories, the smallest size to capture a whole
+number of KB from 1 to 1000000, and sites as plain names such as
+`example.com`, without `http://` or a path. A refused value shows its
+reason next to the field. (Call.)
 
 ### 7.12 App updates
 
@@ -526,15 +624,35 @@ which is public (decided).
 ## 8. Safety
 
 - `aria2`'s RPC listens on `127.0.0.1` only and needs the per-start secret.
-- The native messaging host accepts only the pinned extension ID.
+- The native messaging host accepts only the pinned extension ID. The pipe
+  between the relay and the app is on this machine only, and the app hears
+  nothing from a process that does not open with the token of this start
+  and the extension's origin (section 7.8).
+- Everything the browser sends is untrusted and is checked in the app's
+  main process: the shape and length of a message, addresses (`http` and
+  `https` only), and the cookies and the user agent, which are refused when
+  they hold a line break or another control character, since that would
+  start a header of its own in a request. A message that fails is dropped,
+  and an offer that fails is declined.
 - File names come from servers and pages and are not trusted: path
   separators and reserved Windows names are stripped, and the final path
   must stay inside the chosen folder.
-- Only `http`, `https`, `ftp` and `magnet` addresses are accepted.
-- Cookies passed from the browser are used for that one download and stored
-  only as long as needed to resume it. A site's full cookie set is exported
-  only for sites where the owner switched on "Use my login on this site",
-  and that file is deleted when the job ends.
+- Only `http`, `https`, `ftp` and `magnet` addresses are accepted, and from
+  the browser only `http` and `https`.
+- Cookies passed from the browser are used for that one download. They go
+  only to the site the browser gave them for: a request that a redirect
+  takes to another site carries none, and `aria2` is handed only the
+  address the cookies belong to. They are stored sealed with Windows data
+  protection, and only until the download is done. They are never sent to
+  the window and never logged. Known limit: if that address itself starts
+  redirecting to another site later, `aria2` passes its headers on.
+- A file the app downloads is not checked by the browser's own download
+  protection, and carries no "downloaded from the internet" mark. A
+  download the browser has already flagged stays with the browser. (Known
+  limit.)
+- A site's full cookie set is exported only for sites where the owner
+  switched on "Use my login on this site", and that file is deleted when
+  the job ends.
 - The owner is responsible for having the right to download what they
   download. The app does not attempt to defeat DRM.
 
@@ -557,9 +675,21 @@ which is public (decided).
   the capture decision and file name cleaning.
 - Integration tests against a local test server that supports ranges, for
   segmented download, pause, resume after restart and the changed-file case.
+- Unit tests, without a browser and without the registry, for the
+  extension's decision, its link to the app and its offers, for the relay,
+  the pipe and the registration, and for the app's answers to offers.
+- No test drives a real browser. The wiring was rehearsed on the built app
+  with a script that is not in the repository and plays the browser's part:
+  it starts the relay through the launcher, offers downloads from a local
+  server, and checks the cookies, the same-file check, a download taken
+  back, a changed rule, and the app going away and coming back.
 - The extension is checked by hand against a short list on each of the
-  three browsers: plain link, redirect, login-protected file, blocked type,
-  `Alt` bypass, app closed, direct video, HLS video, protected video.
+  three browsers: plain link; a link that redirects; a file behind a login;
+  a blocked type; `Alt` held; the app closed; the popup's switch; "Download
+  later" from the link's menu; "Save page as" stays in the browser;
+  Settings shows "Connected". The README has the list with what to expect.
+  Three more checks wait for the video step: direct video, HLS video,
+  protected video.
 - Video capture has no fixed site list (decided: the owner named "not
   specific sites"). It counts as working when it passes on one example of
   each kind (call): YouTube through `yt-dlp`; a page with a plain MP4 file;
@@ -581,19 +711,28 @@ Each step ends with something usable.
 
 Order as built: step 4 came second, straight after step 1, together with
 the tray, "Start with Windows" and app updates (7.12), because the schedule
-and the "when a download starts" choice need the tray. Steps 2, 3 and 5
-follow; what is left of step 6 is error handling polish.
+and the "when a download starts" choice need the tray. Step 2 came third.
+Steps 3 and 5 follow; what is left of step 6 is error handling polish.
 
 ## 12. Left to the builder
 
 - Project layout, state management and component breakdown.
-- How the native messaging host is packaged (a small script run by the
-  bundled runtime, or a tiny separate executable).
-- The local pipe protocol between host and app.
 - Exact thresholds for ignoring small media responses.
-- Which downloads API event to capture on, as long as the "accepted before
-  cancel" ordering in 7.7 holds.
 - Exact colours and spacing, sampled from the reference screenshot.
 - Confirming against current documentation: the `aria2` version to bundle
-  and its connection cap, and the registry key Brave reads for native
-  messaging hosts.
+  and its connection cap.
+
+Settled while building browser capture:
+
+- How the native messaging host is packaged: a launcher batch file that
+  starts the app's own exe as plain Node on a script inside the app
+  (section 7.8).
+- The local pipe protocol between host and app: a named pipe, a token made
+  new at each start, and messages framed as in native messaging, at most
+  1 MB each (section 7.8).
+- Which downloads API event to capture on:
+  `downloads.onDeterminingFilename`, with the "accepted before cancel"
+  ordering of section 7.7.
+- The registry key for Brave is the one named in section 7.8. That Brave
+  reads it is confirmed by the hand list in section 10, not by a test; the
+  app writes Chrome's and Edge's keys as well.
