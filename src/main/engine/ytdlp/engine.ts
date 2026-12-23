@@ -4,9 +4,18 @@ import { mkdir, readdir, rename, rm, rmdir, stat, unlink } from 'node:fs/promise
 import { win32 as path } from 'node:path'
 import type { EngineStatus } from '../../../shared/types'
 import type { Engine, EngineEvent, EngineJobSpec, JobFile } from '../engine'
-import { jobArgs, partsIn, VERSION_ARGS, workFolderFor, type ToolPaths } from './args'
+import {
+  inspectArgs,
+  jobArgs,
+  partsIn,
+  UPDATE_ARGS,
+  VERSION_ARGS,
+  workFolderFor,
+  type ToolPaths
+} from './args'
 import {
   createTally,
+  hasError,
   parseFileLine,
   parseProgress,
   reasonFor,
@@ -14,7 +23,7 @@ import {
   type ProgressLine,
   type Tally
 } from './output'
-import { collect, type StartTool, type ToolRun } from './process'
+import { collect, type Collected, type StartTool, type ToolRun } from './process'
 
 export interface YtdlpDeps {
   /** The yt-dlp.exe that is run. */
@@ -34,9 +43,25 @@ export type YtdlpEngine = Engine & {
   version(): string | null
   /** Whether one of its programs is running. A paused job has none. */
   busy(): boolean
+  /** What yt-dlp says about an address. Never rejects. */
+  ask(url: string): Promise<Asked>
+  /** Keeps the engine from starting anything until the returned function is called; its status is 'restarting' meanwhile. Throws while busy. */
+  hold(): () => void
+  /** Runs the program's self-update. Rejects unless the engine is held. */
+  selfUpdate(): Promise<Collected>
 }
 
+export type Asked = { ok: true; answer: unknown } | { ok: false; reason: string; protected?: true }
+
 const NOT_READY = 'Video engine is not ready'
+const COULD_NOT_START = 'Video engine could not start'
+const UPDATING = 'The video engine is being updated. Try again in a moment.'
+const TOO_LONG = 'The site took too long to answer'
+const NOT_READ = "The site's answer could not be read"
+const ASK_TIMEOUT_MS = 60000
+const ASK_MAX_BYTES = 52428800
+const UPDATE_TIMEOUT_MS = 180000
+const UPDATE_MAX_BYTES = 1048576
 const STOPPED = 'Video engine stopped unexpectedly'
 const FAILED = 'Video download failed'
 const LIVE = 'Live streams are not supported'
@@ -111,6 +136,15 @@ async function removeWorkFolder(folder: string): Promise<void> {
   await rmdir(path.dirname(folder)).catch(() => {})
 }
 
+/** The one JSON value a run printed, or undefined when it printed anything else. */
+function jsonIn(output: string): unknown {
+  try {
+    return JSON.parse(output)
+  } catch {
+    return undefined
+  }
+}
+
 /** The size of a plain file, or null when there is none. */
 async function sizeOf(file: string): Promise<number | null> {
   try {
@@ -133,7 +167,9 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
   const running = new Set<ToolRun>()
   /** Process numbers of the job programs that run, as written to jobs.json. */
   const notedPids = new Set<number>()
+  /** What the last init found. While held, the status says 'restarting' instead. */
   let state: EngineStatus = 'down'
+  let held = false
   let currentVersion: string | null = null
   let limitBps: number | null = null
   let nextId = 1
@@ -211,15 +247,36 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     if (running.size === 0) clearUpTemp()
   }
 
-  async function askVersion(): Promise<string | null> {
-    const run = deps.start(deps.exe, VERSION_ARGS, env)
+  /** Runs the program once and keeps what it wrote. It counts as busy until it ends. */
+  function runOnce(args: string[], timeoutMs: number, maxBytes: number): Promise<Collected> {
+    const run = deps.start(deps.exe, args, env)
     running.add(run)
     void run.ended.then(() => forget(run))
-    const result = await collect(run, {
-      timeoutMs: VERSION_TIMEOUT_MS,
-      maxBytes: VERSION_MAX_BYTES
-    })
+    return collect(run, { timeoutMs, maxBytes })
+  }
+
+  async function askVersion(): Promise<string | null> {
+    const result = await runOnce(VERSION_ARGS, VERSION_TIMEOUT_MS, VERSION_MAX_BYTES)
     return result.code === 0 ? versionFrom(result.out) : null
+  }
+
+  function status(): EngineStatus {
+    return held ? 'restarting' : state
+  }
+
+  function busy(): boolean {
+    return running.size > 0 || [...jobs.values()].some((job) => job.retry !== null)
+  }
+
+  /** The exit code decides: a failed run prints null, which is not an answer. */
+  function answerOf(result: Collected): Asked {
+    if (result.timedOut) return { ok: false, reason: TOO_LONG }
+    if (result.code === 0) {
+      const answer = jsonIn(result.out)
+      if (answer !== undefined) return { ok: true, answer }
+    }
+    if (hasError(result.err)) return { ok: false, ...reasonFor(result.err) }
+    return { ok: false, reason: NOT_READ }
   }
 
   function connectionsFor(job: Job, line: ProgressLine): number {
@@ -330,17 +387,46 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       if (disposed) return
       currentVersion = found
       state = found !== null ? 'ready' : 'down'
-      emit({ type: 'status', status: state })
+      emit({ type: 'status', status: status() })
     },
 
-    status: () => state,
+    status,
 
     version: () => currentVersion,
 
-    busy: () => running.size > 0 || [...jobs.values()].some((job) => job.retry !== null),
+    busy,
+
+    async ask(url: string): Promise<Asked> {
+      if (held) return { ok: false, reason: UPDATING }
+      if (state !== 'ready' || disposed) return { ok: false, reason: COULD_NOT_START }
+      try {
+        return answerOf(await runOnce(inspectArgs(url, deps.tools), ASK_TIMEOUT_MS, ASK_MAX_BYTES))
+      } catch {
+        return { ok: false, reason: COULD_NOT_START }
+      }
+    },
+
+    hold(): () => void {
+      if (busy()) throw new Error('The video engine is busy')
+      if (held) throw new Error('The video engine is held already')
+      held = true
+      emit({ type: 'status', status: status() })
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        held = false
+        emit({ type: 'status', status: status() })
+      }
+    },
+
+    async selfUpdate(): Promise<Collected> {
+      if (!held) throw new Error('The video engine must be held for its update')
+      return runOnce(UPDATE_ARGS, UPDATE_TIMEOUT_MS, UPDATE_MAX_BYTES)
+    },
 
     async start(spec: EngineJobSpec): Promise<string> {
-      if (state !== 'ready') throw new Error(NOT_READY)
+      if (status() !== 'ready') throw new Error(NOT_READY)
       const args = jobArgs(spec, { tools: deps.tools, limitBps })
       const filePath = path.join(spec.folder, spec.fileName)
       const workFolder = workFolderFor(filePath)
@@ -384,6 +470,8 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     async resume(jobId): Promise<void> {
       const job = jobs.get(jobId)
       if (!job || !job.paused || disposed) return
+      // Nothing starts while the engine is held; the job stays paused.
+      if (held) throw new Error(NOT_READY)
       job.paused = false
       // A start of the program like any other: it gets the speed limit that holds now.
       job.args = jobArgs(job.spec, { tools: deps.tools, limitBps })
@@ -418,6 +506,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     async dispose(): Promise<void> {
       disposed = true
       state = 'down'
+      held = false
       for (const job of jobs.values()) {
         job.retry = null
         job.run = null

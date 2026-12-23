@@ -1,0 +1,462 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { win32 as path } from 'node:path'
+import type { EngineEvent } from '../../src/main/engine/engine'
+import type { Collected } from '../../src/main/engine/ytdlp/process'
+import { createVideoTool, workingExe, type VideoToolDeps } from '../../src/main/video/tool'
+import type { EngineStatus, VideoEngineStatus } from '../../src/shared/types'
+
+const OLD = 'ytdlp-2026.12.12'
+const NEW = 'ytdlp-2026.12.20'
+const BROKEN = 'broken'
+const NOW = new Date('2026-12-23T10:00:00.000Z')
+const DAY = 24 * 60 * 60 * 1000
+const HOUR = 60 * 60 * 1000
+
+const folders: string[] = []
+
+afterEach(async () => {
+  for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true })
+})
+
+async function newFolder(): Promise<string> {
+  const folder = await mkdtemp(path.join(tmpdir(), 'dm-video-tool-'))
+  folders.push(folder)
+  return folder
+}
+
+/** The version the made-up program in a file gives: its bytes are "ytdlp-<version>". */
+async function versionIn(file: string): Promise<string | null> {
+  try {
+    const match = /^ytdlp-(.+)$/.exec(await readFile(file, 'utf8'))
+    return match ? match[1] : null
+  } catch {
+    return null
+  }
+}
+
+function collected(over: Partial<Collected> = {}): Collected {
+  return { code: 0, out: '', err: '', timedOut: false, tooBig: false, ...over }
+}
+
+/** An engine that runs nothing: init reads the version from the working copy's bytes. */
+function fakeEngine(dataFolder: string): {
+  engine: VideoToolDeps['engine']
+  init: ReturnType<typeof vi.fn<() => Promise<void>>>
+  hold: ReturnType<typeof vi.fn<() => () => void>>
+  release: ReturnType<typeof vi.fn<() => void>>
+  selfUpdate: ReturnType<typeof vi.fn<() => Promise<Collected>>>
+  setBusy(value: boolean): void
+  isHeld(): boolean
+} {
+  let state: EngineStatus = 'down'
+  let version: string | null = null
+  let busy = false
+  let held = false
+  const listeners = new Set<(e: EngineEvent) => void>()
+  const emit = (): void => {
+    for (const cb of listeners) cb({ type: 'status', status: held ? 'restarting' : state })
+  }
+  const init = vi.fn<() => Promise<void>>(async () => {
+    version = await versionIn(workingExe(dataFolder))
+    state = version !== null ? 'ready' : 'down'
+    emit()
+  })
+  const release = vi.fn<() => void>(() => {
+    held = false
+    emit()
+  })
+  const hold = vi.fn<() => () => void>(() => {
+    if (busy) throw new Error('busy')
+    held = true
+    emit()
+    return release
+  })
+  const selfUpdate = vi.fn<() => Promise<Collected>>(async () => collected())
+  return {
+    engine: {
+      init,
+      status: () => (held ? 'restarting' : state),
+      version: () => version,
+      busy: () => busy,
+      hold,
+      selfUpdate,
+      on(cb): () => void {
+        listeners.add(cb)
+        return () => void listeners.delete(cb)
+      }
+    },
+    init,
+    hold,
+    release,
+    selfUpdate,
+    setBusy: (value) => {
+      busy = value
+    },
+    isHeld: () => held
+  }
+}
+
+interface Setup {
+  dataFolder: string
+  bundledExe: string
+  working: string
+  fake: ReturnType<typeof fakeEngine>
+  versionOf: ReturnType<typeof vi.fn<(exe: string) => Promise<string | null>>>
+  clock: { now: Date }
+  statuses: VideoEngineStatus[]
+  tool: ReturnType<typeof createVideoTool>
+}
+
+async function setup(): Promise<Setup> {
+  const dataFolder = await newFolder()
+  const bundledExe = path.join(await newFolder(), 'yt-dlp.exe')
+  const fake = fakeEngine(dataFolder)
+  const versionOf = vi.fn<(exe: string) => Promise<string | null>>(versionIn)
+  const clock = { now: NOW }
+  const tool = createVideoTool({
+    bundledExe,
+    dataFolder,
+    engine: fake.engine,
+    versionOf,
+    now: () => clock.now
+  })
+  const statuses: VideoEngineStatus[] = []
+  tool.onStatus((status) => statuses.push(status))
+  return {
+    dataFolder,
+    bundledExe,
+    working: workingExe(dataFolder),
+    fake,
+    versionOf,
+    clock,
+    statuses,
+    tool
+  }
+}
+
+async function writeBundled(s: Setup, bytes: string, mtime: Date): Promise<void> {
+  await writeFile(s.bundledExe, bytes)
+  await utimes(s.bundledExe, mtime, mtime)
+}
+
+/** Writes bundled.json as start would for the bundled file as it is now. */
+async function noteBundled(s: Setup): Promise<void> {
+  const info = await stat(s.bundledExe)
+  await writeFile(
+    path.join(s.dataFolder, 'bundled.json'),
+    JSON.stringify({ size: info.size, mtimeMs: info.mtimeMs })
+  )
+}
+
+function readCheck(s: Setup): { checkedAt: string | null; triedAt: string | null } {
+  return JSON.parse(readFileSync(path.join(s.dataFolder, 'update-check.json'), 'utf8')) as {
+    checkedAt: string | null
+    triedAt: string | null
+  }
+}
+
+async function writeCheck(
+  s: Setup,
+  checkedAt: Date | null,
+  triedAt: Date | null = null
+): Promise<void> {
+  await writeFile(
+    path.join(s.dataFolder, 'update-check.json'),
+    JSON.stringify({
+      checkedAt: checkedAt?.toISOString() ?? null,
+      triedAt: triedAt?.toISOString() ?? null
+    })
+  )
+}
+
+function working(s: Setup): string {
+  return readFileSync(s.working, 'utf8')
+}
+
+describe('workingExe', () => {
+  it('is yt-dlp.exe in the data folder', () => {
+    expect(workingExe('C:\\data\\video-engine')).toBe('C:\\data\\video-engine\\yt-dlp.exe')
+  })
+})
+
+describe('start', () => {
+  it('puts the bundled file in place the first time', async () => {
+    const s = await setup()
+    await writeBundled(s, OLD, new Date('2026-12-12T00:00:00Z'))
+    await s.tool.start()
+    expect(working(s)).toBe(OLD)
+    const info = await stat(s.bundledExe)
+    expect(JSON.parse(readFileSync(path.join(s.dataFolder, 'bundled.json'), 'utf8'))).toEqual({
+      size: info.size,
+      mtimeMs: info.mtimeMs
+    })
+    expect(readCheck(s).checkedAt).toBe(NOW.toISOString())
+    expect(s.fake.init).toHaveBeenCalledTimes(1)
+    expect(s.tool.status()).toEqual({
+      state: 'ready',
+      version: '2026.12.12',
+      checkedAt: NOW.toISOString()
+    })
+    expect(s.statuses[s.statuses.length - 1]).toEqual(s.tool.status())
+  })
+
+  it('looks at nothing more when the bundled file is the same', async () => {
+    const s = await setup()
+    await writeBundled(s, OLD, new Date('2026-12-12T00:00:00Z'))
+    await s.tool.start()
+    await writeFile(s.working, NEW)
+    s.versionOf.mockClear()
+    await s.tool.start()
+    expect(s.versionOf).not.toHaveBeenCalled()
+    expect(working(s)).toBe(NEW)
+  })
+
+  it('copies a changed bundled file that is newer', async () => {
+    const s = await setup()
+    await writeBundled(s, OLD, new Date('2026-12-12T00:00:00Z'))
+    await s.tool.start()
+    s.clock.now = new Date(NOW.getTime() + DAY)
+    await writeBundled(s, NEW, new Date('2026-12-20T00:00:00Z'))
+    await s.tool.start()
+    expect(working(s)).toBe(NEW)
+    expect(readCheck(s).checkedAt).toBe(s.clock.now.toISOString())
+    expect(s.tool.status().version).toBe('2026.12.20')
+  })
+
+  it.each([
+    ['older', 'ytdlp-2026.12.01'],
+    ['the same', OLD]
+  ])('keeps the copy when the changed bundled file is %s', async (_, bytes) => {
+    const s = await setup()
+    await writeFile(s.working, OLD)
+    await writeBundled(s, bytes, new Date('2026-12-01T00:00:00Z'))
+    await s.tool.start()
+    expect(working(s)).toBe(OLD)
+    expect(existsSync(path.join(s.dataFolder, 'bundled.json'))).toBe(true)
+    expect(existsSync(path.join(s.dataFolder, 'update-check.json'))).toBe(false)
+    expect(s.fake.init).toHaveBeenCalledTimes(1)
+  })
+
+  it('replaces a copy that gives no version', async () => {
+    const s = await setup()
+    await writeFile(s.working, BROKEN)
+    await writeBundled(s, OLD, new Date('2026-12-12T00:00:00Z'))
+    await s.tool.start()
+    expect(working(s)).toBe(OLD)
+    expect(s.fake.init).toHaveBeenCalledTimes(1)
+    expect(s.tool.status().state).toBe('ready')
+  })
+
+  it('copies nothing without a bundled file and reports down', async () => {
+    const s = await setup()
+    await s.tool.start()
+    expect(existsSync(s.working)).toBe(false)
+    expect(s.fake.init).toHaveBeenCalledTimes(1)
+    expect(s.tool.status()).toEqual({ state: 'down', version: null, checkedAt: null })
+    expect(s.statuses[s.statuses.length - 1]).toEqual(s.tool.status())
+  })
+
+  it('copies the bundled file once more when the engine is down', async () => {
+    const s = await setup()
+    await writeBundled(s, OLD, new Date('2026-12-12T00:00:00Z'))
+    await noteBundled(s)
+    await writeFile(s.working, BROKEN)
+    await s.tool.start()
+    expect(working(s)).toBe(OLD)
+    expect(s.fake.init).toHaveBeenCalledTimes(2)
+    expect(s.tool.status().state).toBe('ready')
+  })
+
+  it('reports a status the engine gives on its own', async () => {
+    const s = await setup()
+    await writeFile(s.working, OLD)
+    await s.tool.start()
+    const count = s.statuses.length
+    await s.fake.engine.init()
+    expect(s.statuses).toHaveLength(count)
+    await writeFile(s.working, BROKEN)
+    await s.fake.engine.init()
+    expect(s.statuses[s.statuses.length - 1]).toEqual({
+      state: 'down',
+      version: null,
+      checkedAt: null
+    })
+  })
+})
+
+/** A tool whose engine is ready with 2026.12.12 and no bundled file. */
+async function readySetup(): Promise<Setup> {
+  const s = await setup()
+  await writeFile(s.working, OLD)
+  await s.tool.start()
+  s.statuses.length = 0
+  return s
+}
+
+describe('update', () => {
+  it('updates to a new version', async () => {
+    const s = await readySetup()
+    const heldDuring: boolean[] = []
+    s.fake.selfUpdate.mockImplementation(async () => {
+      heldDuring.push(s.fake.isHeld())
+      expect(readFileSync(path.join(s.dataFolder, 'yt-dlp.previous.exe'), 'utf8')).toBe(OLD)
+      await writeFile(s.working, NEW)
+      return collected({ out: 'Updated yt-dlp to stable@2026.12.20\n' })
+    })
+    expect(await s.tool.update()).toEqual({ updated: true, version: '2026.12.20' })
+    expect(heldDuring).toEqual([true])
+    expect(s.fake.release).toHaveBeenCalledTimes(1)
+    expect(s.fake.isHeld()).toBe(false)
+    expect(s.fake.init).toHaveBeenCalledTimes(2)
+    expect(readCheck(s)).toEqual({ checkedAt: NOW.toISOString(), triedAt: NOW.toISOString() })
+    expect(s.statuses).toEqual([
+      { state: 'updating', version: '2026.12.12', checkedAt: null },
+      { state: 'ready', version: '2026.12.20', checkedAt: NOW.toISOString() }
+    ])
+  })
+
+  it('says when the version stayed the same', async () => {
+    const s = await readySetup()
+    expect(await s.tool.update()).toEqual({ updated: false, version: '2026.12.12' })
+    expect(readCheck(s).checkedAt).toBe(NOW.toISOString())
+  })
+
+  it('gives a second call the same answer', async () => {
+    const s = await readySetup()
+    let finish: () => void = () => {}
+    s.fake.selfUpdate.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(collected())
+        })
+    )
+    const first = s.tool.update()
+    const second = s.tool.update()
+    await vi.waitFor(() => expect(s.fake.selfUpdate).toHaveBeenCalled())
+    expect(s.tool.status().state).toBe('updating')
+    finish()
+    expect(await first).toEqual({ updated: false, version: '2026.12.12' })
+    expect(await second).toEqual({ updated: false, version: '2026.12.12' })
+    expect(s.fake.selfUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses while the engine is busy', async () => {
+    const s = await readySetup()
+    s.fake.setBusy(true)
+    await expect(s.tool.update()).rejects.toThrow('Pause the video downloads first')
+    expect(s.fake.hold).not.toHaveBeenCalled()
+    expect(s.fake.selfUpdate).not.toHaveBeenCalled()
+  })
+
+  it('refuses when a job starts before the hold', async () => {
+    const s = await readySetup()
+    s.fake.hold.mockImplementationOnce(() => {
+      throw new Error('busy')
+    })
+    await expect(s.tool.update()).rejects.toThrow('Pause the video downloads first')
+    expect(s.fake.selfUpdate).not.toHaveBeenCalled()
+    expect(s.tool.status().state).toBe('ready')
+  })
+
+  it('refuses when the engine is not ready', async () => {
+    const s = await setup()
+    await s.tool.start()
+    await expect(s.tool.update()).rejects.toThrow('Video engine could not start')
+    expect(s.fake.hold).not.toHaveBeenCalled()
+  })
+
+  it('says why the self-update failed', async () => {
+    const s = await readySetup()
+    const before = new Date(NOW.getTime() - DAY)
+    await writeCheck(s, before)
+    s.fake.selfUpdate.mockResolvedValue(
+      collected({
+        code: 1,
+        err: 'ERROR: Unable to obtain version info (<urlopen error [Errno 11001] getaddrinfo failed>)\n'
+      })
+    )
+    await expect(s.tool.update()).rejects.toThrow(
+      /^Could not update the video engine: Could not reach the site$/
+    )
+    expect(s.fake.release).toHaveBeenCalledTimes(1)
+    expect(s.fake.isHeld()).toBe(false)
+    expect(readCheck(s)).toEqual({ checkedAt: before.toISOString(), triedAt: NOW.toISOString() })
+    expect(s.tool.status().state).toBe('ready')
+  })
+
+  it('says the update server did not answer after a timeout', async () => {
+    const s = await readySetup()
+    s.fake.selfUpdate.mockResolvedValue(collected({ code: null, timedOut: true }))
+    await expect(s.tool.update()).rejects.toThrow(
+      /^Could not update the video engine: the update server did not answer$/
+    )
+    expect(readCheck(s)).toEqual({ checkedAt: null, triedAt: NOW.toISOString() })
+  })
+
+  it('puts the previous copy back when the new version does not run', async () => {
+    const s = await readySetup()
+    s.fake.selfUpdate.mockImplementation(async () => {
+      await writeFile(s.working, BROKEN)
+      return collected()
+    })
+    await expect(s.tool.update()).rejects.toThrow(
+      /^Could not update the video engine: the new version does not run$/
+    )
+    expect(working(s)).toBe(OLD)
+    expect(s.fake.init).toHaveBeenCalledTimes(3)
+    expect(readCheck(s)).toEqual({ checkedAt: null, triedAt: NOW.toISOString() })
+    expect(s.tool.status()).toEqual({ state: 'ready', version: '2026.12.12', checkedAt: null })
+    expect(s.statuses[s.statuses.length - 1]).toEqual(s.tool.status())
+  })
+})
+
+describe('checkIfDue', () => {
+  it.each([
+    ['checked 6 days ago', 6 * DAY, null, false],
+    ['checked 7 days ago', 7 * DAY, null, true],
+    ['failed 23 hours ago', 8 * DAY, 23 * HOUR, false],
+    ['failed 24 hours ago', 8 * DAY, 24 * HOUR, true]
+  ])('%s', async (_, checkedAgo, triedAgo, due) => {
+    const s = await setup()
+    await writeFile(s.working, OLD)
+    await writeCheck(
+      s,
+      new Date(NOW.getTime() - checkedAgo),
+      triedAgo === null ? null : new Date(NOW.getTime() - triedAgo)
+    )
+    await s.tool.start()
+    await s.tool.checkIfDue()
+    expect(s.fake.selfUpdate).toHaveBeenCalledTimes(due ? 1 : 0)
+  })
+
+  it('updates when it never checked', async () => {
+    const s = await readySetup()
+    await s.tool.checkIfDue()
+    expect(s.fake.selfUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('does nothing while the engine is busy', async () => {
+    const s = await readySetup()
+    s.fake.setBusy(true)
+    await s.tool.checkIfDue()
+    expect(s.fake.hold).not.toHaveBeenCalled()
+    expect(s.fake.selfUpdate).not.toHaveBeenCalled()
+  })
+
+  it('does nothing while the engine is down', async () => {
+    const s = await setup()
+    await s.tool.start()
+    await s.tool.checkIfDue()
+    expect(s.fake.hold).not.toHaveBeenCalled()
+  })
+
+  it('does not reject when the update does', async () => {
+    const s = await readySetup()
+    s.fake.selfUpdate.mockResolvedValue(collected({ code: 1, err: 'ERROR: something\n' }))
+    await expect(s.tool.checkIfDue()).resolves.toBeUndefined()
+    expect(s.fake.selfUpdate).toHaveBeenCalledTimes(1)
+    expect(readCheck(s).triedAt).toBe(NOW.toISOString())
+  })
+})

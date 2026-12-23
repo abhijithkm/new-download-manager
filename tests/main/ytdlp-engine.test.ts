@@ -3,7 +3,13 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { win32 as path } from 'node:path'
 import type { EngineEvent, EngineJobSpec } from '../../src/main/engine/engine'
-import { jobArgs, workFolderFor, type ToolPaths } from '../../src/main/engine/ytdlp/args'
+import {
+  inspectArgs,
+  jobArgs,
+  UPDATE_ARGS,
+  workFolderFor,
+  type ToolPaths
+} from '../../src/main/engine/ytdlp/args'
 import {
   createYtdlpEngine,
   type YtdlpDeps,
@@ -589,6 +595,196 @@ describe('leftovers', () => {
     expect(existsSync(path.join(inner, 'kept.txt'))).toBe(true)
     expect(existsSync(workFolder(s))).toBe(true)
     expect(existsSync(path.join(s.downloads, '.video-parts'))).toBe(true)
+  })
+})
+
+describe('ask', () => {
+  const URL = 'https://example.com/watch?v=1'
+
+  it('runs the inspect arguments and answers the json', async () => {
+    const s = await setup()
+    await ready(s)
+    const asked = s.engine.ask(URL)
+    const run = await s.fake.next()
+    expect(run.exe).toBe(EXE)
+    expect(run.args).toEqual(inspectArgs(URL, TOOLS))
+    expect(run.env.TEMP).toBe(path.join(s.dataFolder, 'temp'))
+    expect(s.engine.busy()).toBe(true)
+    run.out('{"title":"x"}')
+    run.end(0)
+    expect(await asked).toEqual({ ok: true, answer: { title: 'x' } })
+    expect(s.engine.busy()).toBe(false)
+  })
+
+  it('refuses a protected video', async () => {
+    const s = await setup()
+    await ready(s)
+    const asked = s.engine.ask(URL)
+    const run = await s.fake.next()
+    run.out('null')
+    run.err('ERROR: [generic] 1: This video is DRM protected')
+    run.end(1)
+    expect(await asked).toEqual({
+      ok: false,
+      reason: "Protected video, can't download",
+      protected: true
+    })
+  })
+
+  it('gives the reason of the error line', async () => {
+    const s = await setup()
+    await ready(s)
+    const asked = s.engine.ask(URL)
+    const run = await s.fake.next()
+    run.out('null')
+    run.err('ERROR: Unsupported URL: https://example.com/watch?v=1')
+    run.end(1)
+    expect(await asked).toEqual({ ok: false, reason: 'No video found on this page' })
+  })
+
+  it.each([
+    ['not json', 0],
+    ['{"title":"x"}', 1],
+    ['{"a":1}\n{"b":2}', 0]
+  ])('cannot read %j with exit code %i', async (output, code) => {
+    const s = await setup()
+    await ready(s)
+    const asked = s.engine.ask(URL)
+    const run = await s.fake.next()
+    for (const line of output.split('\n')) run.out(line)
+    run.end(code)
+    expect(await asked).toEqual({ ok: false, reason: "The site's answer could not be read" })
+  })
+
+  it('stops a run that takes longer than 60000 ms', async () => {
+    const s = await setup()
+    await ready(s)
+    vi.useFakeTimers()
+    try {
+      const asked = s.engine.ask(URL)
+      const run = await s.fake.next()
+      await vi.advanceTimersByTimeAsync(59999)
+      expect(run.stopped).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(run.stopped).toBe(true)
+      expect(await asked).toEqual({ ok: false, reason: 'The site took too long to answer' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('says the engine could not start before init', async () => {
+    const s = await setup()
+    expect(await s.engine.ask(URL)).toEqual({ ok: false, reason: 'Video engine could not start' })
+    expect(s.fake.runs).toHaveLength(0)
+  })
+})
+
+describe('hold', () => {
+  const UPDATING = 'The video engine is being updated. Try again in a moment.'
+
+  it('keeps anything from starting until it is let go', async () => {
+    const s = await setup()
+    await ready(s)
+    const release = s.engine.hold()
+    expect(lastEvent(s)).toEqual({ type: 'status', status: 'restarting' })
+    expect(s.engine.status()).toBe('restarting')
+    await expect(s.engine.start(spec(s.downloads))).rejects.toThrow('Video engine is not ready')
+    expect(await s.engine.ask('https://example.com/watch?v=1')).toEqual({
+      ok: false,
+      reason: UPDATING
+    })
+    expect(s.fake.runs).toHaveLength(1)
+    release()
+    expect(lastEvent(s)).toEqual({ type: 'status', status: 'ready' })
+    expect(s.engine.status()).toBe('ready')
+    const count = s.events.length
+    release()
+    expect(s.events).toHaveLength(count)
+    expect(s.engine.status()).toBe('ready')
+    await startJob(s)
+  })
+
+  it('does not resume a paused job while held', async () => {
+    const s = await setup()
+    await ready(s)
+    const { id } = await startJob(s)
+    await s.engine.pause(id)
+    const release = s.engine.hold()
+    await expect(s.engine.resume(id)).rejects.toThrow('Video engine is not ready')
+    expect(s.engine.has(id)).toBe(true)
+    expect(s.fake.runs).toHaveLength(2)
+    release()
+    await s.engine.resume(id)
+    await s.fake.next()
+    expect(s.fake.runs).toHaveLength(3)
+  })
+
+  it('throws while a job runs', async () => {
+    const s = await setup()
+    await ready(s)
+    await startJob(s)
+    expect(() => s.engine.hold()).toThrow()
+    expect(s.engine.status()).toBe('ready')
+  })
+
+  it('throws while a job waits for its restart try', async () => {
+    let release: () => void = () => {}
+    const wait = vi.fn<(ms: number) => Promise<void>>(
+      (): Promise<void> =>
+        new Promise((resolve) => {
+          release = resolve
+        })
+    )
+    const s = await setup({ wait })
+    await ready(s)
+    const { run } = await startJob(s)
+    run.end(1)
+    await until(() => wait.mock.calls.length === 1)
+    expect(() => s.engine.hold()).toThrow()
+    expect(s.engine.status()).toBe('ready')
+    release()
+    await s.fake.next()
+  })
+
+  it('stays restarting when init runs while held', async () => {
+    const s = await setup()
+    await ready(s)
+    const release = s.engine.hold()
+    await ready(s)
+    expect(s.engine.status()).toBe('restarting')
+    release()
+    expect(s.engine.status()).toBe('ready')
+  })
+})
+
+describe('selfUpdate', () => {
+  it('rejects unless the engine is held', async () => {
+    const s = await setup()
+    await ready(s)
+    await expect(s.engine.selfUpdate()).rejects.toThrow()
+    expect(s.fake.runs).toHaveLength(1)
+  })
+
+  it('runs the update arguments while held and answers what it collected', async () => {
+    const s = await setup()
+    await ready(s)
+    const release = s.engine.hold()
+    const updated = s.engine.selfUpdate()
+    const run = await s.fake.next()
+    expect(run.exe).toBe(EXE)
+    expect(run.args).toEqual(UPDATE_ARGS)
+    expect(s.engine.busy()).toBe(true)
+    run.out('Updated yt-dlp to stable@2026.12.20')
+    run.end(0)
+    expect(await updated).toEqual({
+      code: 0,
+      out: 'Updated yt-dlp to stable@2026.12.20\n',
+      err: '',
+      timedOut: false,
+      tooBig: false
+    })
+    release()
   })
 })
 
