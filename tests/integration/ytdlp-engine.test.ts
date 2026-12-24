@@ -28,11 +28,12 @@ import { startMediaServer, type MediaServer, type OwnAnswer } from '../helpers/m
 /*
  * The video engine against the real yt-dlp, FFmpeg and Deno of resources\bin.
  *
- * Safety: every address given to yt-dlp is on 127.0.0.1 (a server of this file); the self-update
- * is never run; resources\bin is only read; everything written lies in one temporary folder that
- * is removed at the end; the only programs ended are the ones this file's engines started, by
- * their process numbers (engine.dispose, pause, cancel, and the second engine's init, which reads
- * the first one's jobs.json in this file's own folder).
+ * Safety: every address given to yt-dlp is on 127.0.0.1 (a server of this file), or is a made-up
+ * name under .test asked for through such a server as its proxy; the self-update is never run;
+ * resources\bin is only read; everything written lies in one temporary folder that is removed at
+ * the end; the only programs ended are the ones this file's engines started, by their process
+ * numbers (engine.dispose, pause, cancel, and the second engine's init, which reads the first
+ * one's jobs.json in this file's own folder).
  */
 
 const BIN = resolve('resources/bin')
@@ -890,6 +891,43 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
         expect(answer.ok).toBe(true)
         expect(asked('/').filter((headers) => headers.cookie !== undefined)).toEqual([])
         expect(loginsIn(join(root, 'shared'))).toEqual([])
+      },
+      CASE_MS
+    )
+
+    it(
+      'does not lend the login of one host to its subdomains, for a question or a download',
+      async () => {
+        // The server stands in for every host: yt-dlp takes it for its proxy, so no name is
+        // looked up and nothing leaves this computer.
+        for (const name of ['http_proxy', 'https_proxy', 'all_proxy']) vi.stubEnv(name, own.url)
+        vi.stubEnv('no_proxy', '')
+        const { engine, seen } = await ready().finally(() => vi.unstubAllEnvs())
+        const at = 'http://users.site.test/master.m3u8'
+        const cookies = [
+          { ...SID, domain: 'site.test', name: 'parent' },
+          { ...SID, domain: 'site.test', hostOnly: false, name: 'wide' },
+          { ...SID, domain: 'users.site.test', name: 'own' }
+        ]
+        /** The names of the cookies in every request to that host since the last look; each way once. */
+        const namesSent = (host = 'users.site.test'): string[] => {
+          const sent = asked(`http://${host}/`).map((headers) => headers.cookie ?? '')
+          own.requests.length = 0
+          const names = sent.map((cookie) => cookie.match(/\w+(?==)/g) ?? [])
+          return [...new Set(names.map((list) => list.sort().join(' ')))]
+        }
+
+        expect(await engine.ask(at, { cookies })).toMatchObject({ ok: true })
+        expect(namesSent()).toEqual(['own wide'])
+        const id = await engine.start({ ...spec(at, 'below.mp4', format240), cookies })
+        expect(await seen.outcome(id)).toMatchObject({ type: 'done' })
+        expect(namesSent()).toEqual(['own wide'])
+        expect(await engine.ask(at, { cookies: [cookies[0]] })).toMatchObject({ ok: true })
+        expect(namesSent()).toEqual([''])
+        // On its own host it is sent.
+        const home = 'http://site.test/master.m3u8'
+        expect(await engine.ask(home, { cookies: [cookies[0]] })).toMatchObject({ ok: true })
+        expect(namesSent('site.test')).toEqual(['parent'])
       },
       CASE_MS
     )

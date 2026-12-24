@@ -1365,6 +1365,40 @@ describe('a login from a browser', () => {
     await writeFile(loginFolder(s), 'x')
   }
 
+  describe('that belongs to the parent of the site alone', () => {
+    const AT = 'https://www.video.test/watch?v=1'
+    const OWN: SiteCookie = { ...SID, hostOnly: true, name: 'own' }
+    const ways: [string, (s: Setup, cookies: SiteCookie[]) => Promise<FakeRun>][] = [
+      [
+        'a question',
+        async (s, cookies) => {
+          void s.engine.ask(AT, { cookies })
+          return s.fake.next()
+        }
+      ],
+      ['a job', async (s, cookies) => (await startJob(s, { url: AT, cookies })).run]
+    ]
+
+    it.each(ways)('is not in the file for %s', async (_, startWith) => {
+      const s = await setup()
+      await ready(s)
+      const run = await startWith(s, [OWN, SID])
+      const file = loginFile(s)
+      expect(run.args).toContain(`--cookies=${file}`)
+      expect(readFileSync(file, 'utf8')).toBe(cookieFileText([SID], URL))
+      run.end(1)
+    })
+
+    it.each(ways)('makes no file for %s when there is no other', async (_, startWith) => {
+      const s = await setup()
+      await ready(s)
+      const run = await startWith(s, [OWN])
+      expect(run.args.filter((arg) => arg.startsWith('--cookies'))).toEqual([])
+      expect(loginFiles(s)).toEqual([])
+      run.end(1)
+    })
+  })
+
   describe('for a question', () => {
     async function asking(s: Setup): Promise<{ asked: Promise<unknown>; run: FakeRun }> {
       const asked = s.engine.ask(URL, { cookies: [SID] })
@@ -1377,7 +1411,7 @@ describe('a login from a browser', () => {
       const { asked, run } = await asking(s)
       const file = loginFile(s)
       expect(path.basename(file)).toMatch(/^[0-9a-f]{32}\.txt$/)
-      expect(readFileSync(file, 'utf8')).toBe(cookieFileText([SID]))
+      expect(readFileSync(file, 'utf8')).toBe(cookieFileText([SID], URL))
       expect(run.args).toEqual(inspectArgs(URL, TOOLS, { cookieFile: file }))
       run.out('{"title":"x"}')
       run.end(0)
@@ -1482,7 +1516,7 @@ describe('a login from a browser', () => {
       await ready(s)
       const { run } = await startJob(s, LOGIN)
       const file = loginFile(s)
-      expect(readFileSync(file, 'utf8')).toBe(cookieFileText([SID]))
+      expect(readFileSync(file, 'utf8')).toBe(cookieFileText([SID], URL))
       expect(run.args).toEqual(argsWith(s, file))
     })
 
@@ -1524,7 +1558,7 @@ describe('a login from a browser', () => {
       const again = await s.fake.next()
       const second = loginFile(s)
       expect(second).not.toBe(first)
-      expect(readFileSync(second, 'utf8')).toBe(cookieFileText([SID]))
+      expect(readFileSync(second, 'utf8')).toBe(cookieFileText([SID], URL))
       expect(again.args).toEqual(argsWith(s, second))
     })
 
@@ -1537,7 +1571,7 @@ describe('a login from a browser', () => {
       const again = await s.fake.next()
       const second = loginFile(s)
       expect(second).not.toBe(first)
-      expect(readFileSync(second, 'utf8')).toBe(cookieFileText([SID]))
+      expect(readFileSync(second, 'utf8')).toBe(cookieFileText([SID], URL))
       expect(again.args).toEqual(argsWith(s, second))
     })
 

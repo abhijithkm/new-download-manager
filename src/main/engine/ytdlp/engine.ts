@@ -411,11 +411,11 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
   }
 
   /** Writes a login into a new file. Throws when it cannot, and leaves nothing of it then. */
-  function writeLogin(file: string, cookies: SiteCookie[]): void {
+  function writeLogin(file: string, login: string): void {
     try {
       mkdirSync(loginFolder, { recursive: true })
       // Never over a file that is there.
-      writeFileSync(file, cookieFileText(cookies), { flag: 'wx' })
+      writeFileSync(file, login, { flag: 'wx' })
     } catch (err) {
       if (codeOf(err) !== 'EEXIST') void deleteLogin(file)
       throw new LoginNotWritten(COULD_NOT_START, { cause: err })
@@ -423,14 +423,15 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
   }
 
   /**
-   * Starts the program. A login goes to it in a file of its own, which is there for exactly as long
-   * as the program is: yt-dlp writes it back when it ends. No program starts without its login.
+   * Starts the program. A login, as cookieFileText gives it, goes to it in a file of its own, which
+   * is there for exactly as long as the program is: yt-dlp writes it back when it ends. No program
+   * starts without its login.
    */
-  function startProgram(argsWith: ArgsWith, cookies: SiteCookie[] = []): ToolRun {
-    if (cookies.length === 0) return deps.start(deps.exe, argsWith(), env)
+  function startProgram(argsWith: ArgsWith, login: string | null): ToolRun {
+    if (login === null) return deps.start(deps.exe, argsWith(), env)
     const file = path.join(loginFolder, `${randomUUID().replaceAll('-', '')}.txt`)
     const args = argsWith(file)
-    writeLogin(file, cookies)
+    writeLogin(file, login)
     let run: ToolRun
     try {
       run = deps.start(deps.exe, args, env)
@@ -466,9 +467,9 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     argsWith: ArgsWith,
     timeoutMs: number,
     maxBytes: number,
-    cookies?: SiteCookie[]
+    login: string | null = null
   ): Promise<Collected> {
-    const run = startProgram(argsWith, cookies)
+    const run = startProgram(argsWith, login)
     running.add(run)
     void run.ended.then(() => forget(run))
     return collect(run, { timeoutMs, maxBytes })
@@ -535,7 +536,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     const argsWith: ArgsWith = (cookieFile) =>
       jobArgs(spec, { tools: deps.tools, limitBps, cookieFile })
     job.connections = connectionsIn(argsWith())
-    const run = startProgram(argsWith, spec.cookies)
+    const run = startProgram(argsWith, cookieFileText(spec.cookies ?? [], spec.url))
     job.run = run
     track(run)
     run.onLine((from, line) => {
@@ -699,7 +700,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
           (cookieFile) => inspectArgs(url, deps.tools, { headers, cookieFile }),
           ASK_TIMEOUT_MS,
           ASK_MAX_BYTES,
-          cookies
+          cookieFileText(cookies ?? [], url)
         )
         return answerOf(result, cookies)
       } catch {
