@@ -253,6 +253,12 @@ describe('tidies what it is given', () => {
     })
     expect(now.captureOffSites).toEqual(['example.com', 'docs.example.com'])
   })
+
+  it('a site name may have an underscore in it', () => {
+    const now = settings.update({ captureOffSites: ['My_Site.Video.Test'] })
+    expect(now.captureOffSites).toEqual(['my_site.video.test'])
+    expect(settings.get().captureOffSites).toEqual(['my_site.video.test'])
+  })
 })
 
 it.each(['best', '2160p', '1440p', '1080p', '720p', '480p', '360p'] as const)(

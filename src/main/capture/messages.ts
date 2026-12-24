@@ -27,7 +27,8 @@ const MAX_SITE_COOKIES = 300
 /** Of a site's cookie: its name and its value, each. */
 const MAX_COOKIE_TEXT = 4096
 const MAX_COOKIE_PATH = 1024
-const COOKIE_DOMAIN = /^[a-z0-9.-]{1,253}$/
+/** With "_": the names of some hosts hold one. */
+const COOKIE_DOMAIN = /^[a-z0-9._-]{1,253}$/
 const BROWSERS: readonly string[] = ['chrome', 'edge', 'brave', 'other']
 
 type Fields = Record<string, unknown>
@@ -57,7 +58,7 @@ function plainText(value: unknown, max: number): string | null {
   return value
 }
 
-/** An http or https address the way a request carries it, else null. */
+/** An http or https address the way a request carries it, else null. It can be longer that way. */
 function webAddress(value: unknown): string | null {
   const text = plainText(value, MAX_ADDRESS)
   if (text === null) return null
@@ -67,7 +68,8 @@ function webAddress(value: unknown): string | null {
   } catch {
     return null
   }
-  return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  return url.href.length <= MAX_ADDRESS ? url.href : null
 }
 
 /** A list of at most max entries, each as check gives it back. null when check refuses one. */

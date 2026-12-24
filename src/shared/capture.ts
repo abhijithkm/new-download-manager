@@ -98,7 +98,8 @@ export function siteOf(address: string | null): string | null {
 }
 
 const STARTS_WITH_A_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i
-const HOST_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+/** One part of a site's name. Some hosts have a "_" in theirs, anywhere in it. */
+const HOST_LABEL = '[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?'
 const SITE_NAME = new RegExp(`^(?=.{1,253}$)${HOST_LABEL}(?:\\.${HOST_LABEL})*$`)
 
 /**

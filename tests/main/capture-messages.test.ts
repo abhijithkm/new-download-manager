@@ -65,6 +65,39 @@ function addressOf(length: number): string {
   return start + 'x'.repeat(length - start.length)
 }
 
+/** A web address that a request carries in this many characters, written with fewer: "é" takes six. */
+function growingTo(length: number): string {
+  const start = 'https://cdn.test/' + 'é'.repeat(1000)
+  return start + 'x'.repeat(length - new URL(start).href.length)
+}
+
+describe('an address that grows when it is written the way a request carries it', () => {
+  it('is taken up to 8192 characters of that', () => {
+    const url = growingTo(8192)
+    expect(url.length).toBeLessThan(8192)
+    expect(parseMessage({ ...LATER, url })).toEqual({ ...LATER, url: new URL(url).href })
+  })
+
+  it.each([
+    ['the address of an offer', { ...OFFER, url: growingTo(8193) }],
+    ['the final address of an offer', { ...OFFER, finalUrl: growingTo(8193) }],
+    ['the address of a "Download later"', { ...LATER, url: growingTo(8193) }],
+    ['the tab of a question', { ...VIDEO, tab: growingTo(8193) }],
+    ['a page of a question', { ...VIDEO, pages: [growingTo(8193)] }],
+    [
+      'a file of a question',
+      { ...VIDEO, media: [{ ...VIDEO.media[1], url: growingTo(8193) }], here: 0 }
+    ]
+  ])('is refused over that: %s', (_name, raw) => {
+    expect(parseMessage(raw)).toBeNull()
+  })
+
+  it('is no page over that, and the download is still good', () => {
+    const referrer = growingTo(8193)
+    expect(parseMessage({ ...OFFER, referrer })).toEqual({ ...OFFER, referrer: null })
+  })
+})
+
 describe('an offer', () => {
   it('comes back as it was sent when it is well formed', () => {
     expect(parseMessage(OFFER)).toEqual(OFFER)
@@ -404,6 +437,17 @@ describe("a question about a tab's video", () => {
     const over = { tab: 'http://nas/', pages: ['http://nas/'] }
     const own = { ...COOKIE, domain: 'nas', hostOnly: true, expires: null }
     expect(loginLeft([own, { ...own, hostOnly: false }], over)).toEqual([own])
+  })
+
+  it('takes the cookies of a site with an underscore in its name, and of the site above it', () => {
+    const over = { tab: 'https://my_site.video.test/', pages: ['https://my_site.video.test/'] }
+    const own = { ...CHECKED.login[0], domain: 'my_site.video.test', hostOnly: true }
+    const below = { ...CHECKED.login[0], domain: 'my_site.video.test' }
+    const above = { ...CHECKED.login[0], domain: 'video.test' }
+    expect(loginLeft([own, below, above], over)).toEqual([own, below, above])
+    // It stands for itself: the login of another site is still another site's.
+    expect(loginLeft([{ ...own, domain: 'my-site.video.test' }], over)).toEqual([])
+    expect(loginLeft([{ ...own, domain: 'site.video.test', hostOnly: false }], over)).toEqual([])
   })
 
   it('takes no cookie of a site that is written with other characters than a name has', () => {

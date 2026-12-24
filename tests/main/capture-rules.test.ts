@@ -58,6 +58,21 @@ it.each([
   [LONGEST_NAME + 'd', null]
 ])('siteName(%j) is %j', (text, want) => expect(siteName(text)).toBe(want))
 
+it.each([
+  ['my_site.video.test', 'my_site.video.test'],
+  ['http://My_Site.Video.Test/watch?v=1', 'my_site.video.test'],
+  ['_video.test', '_video.test'],
+  ['video_.test', 'video_.test'],
+  ['_', '_'],
+  [`_${'a'.repeat(61)}_.test`, `_${'a'.repeat(61)}_.test`],
+  [`_${'a'.repeat(62)}_.test`, null],
+  ['my_site..test', null],
+  ['-my_site.test', null],
+  ['my_site-.test', null]
+])('siteName(%j), a name with an underscore, is %j', (text, want) =>
+  expect(siteName(text)).toBe(want)
+)
+
 describe('ruleAgainst', () => {
   const rules: CaptureRules = {
     capture: true,
