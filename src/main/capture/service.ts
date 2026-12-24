@@ -1,8 +1,9 @@
 import { PROTOCOL, ruleAgainst, type AppMessage, type ExtensionMessage } from '../../shared/capture'
 import type { Settings } from '../../shared/types'
-import type { CapturedDownload, CapturedResult } from '../downloads/manager'
+import type { AddResult, CapturedDownload, CapturedResult, NewVideo } from '../downloads/manager'
 import { captureRules } from '../settings/settings'
-import { offerIdOf, parseMessage, type Peer } from './messages'
+import type { TabAsk, TabOffer, TabPick } from '../video/tab'
+import { askOf, offerIdOf, parseMessage, type Peer } from './messages'
 
 export interface CaptureDeps {
   settings(): Settings
@@ -16,6 +17,11 @@ export interface CaptureDeps {
   stopCountdown(): void
   announce(id: number, fallbackName: string, title: string): void
   refused(message: string): void
+  /** The video work. Without it browsers are told this app has none. */
+  video?: {
+    find(ask: TabAsk): Promise<TabOffer>
+    addVideo(video: NewVideo): Promise<AddResult>
+  }
 }
 
 export interface Capture {
@@ -36,9 +42,22 @@ const RULE_KEYS: (keyof Settings)[] = [
   'captureMinSizeKb',
   'captureOffSites'
 ]
+/** How long a browser may pick from a list it was given. */
+const LIST_MS = 600000
+/** The lists one browser may pick from. */
+const MAX_LISTS = 10
+
+const STARTED = 'Download started'
+const NO_ENGINE = 'Video engine could not start'
+const NO_VIDEO = 'No video found on this page'
+const OUT_OF_DATE = 'That list is out of date. Press the button again.'
+const UNUSABLE = 'The browser sent something this app cannot use'
+const NOT_ADDED = 'Could not add the download'
 
 type OfferMessage = Extract<ExtensionMessage, { type: 'offer' }>
 type LaterMessage = Extract<ExtensionMessage, { type: 'later' }>
+type VideoMessage = Extract<ExtensionMessage, { type: 'video' }>
+type PickMessage = Extract<ExtensionMessage, { type: 'videoPick' }>
 
 /** The server is being asked. withdrawn: the browser keeps its copy, whatever the answer. */
 interface Asking {
@@ -53,6 +72,166 @@ interface Accepted {
   /** The row was in the list before the offer: it is not this offer's to take out. */
   continued: boolean
   timer: ReturnType<typeof setTimeout>
+}
+
+/** A tab is being looked at. A newer question under the same number takes this one's place. */
+interface Looking {
+  /** The questions its answer is for: its own, and those whose place it took. */
+  questions: number
+}
+
+/** A list a browser was given. Its picks can hold a login: it is dropped as soon as it can be. */
+interface VideoList {
+  picks: TabPick[]
+  /** One of its rows is being added. */
+  adding: boolean
+  timer: ReturnType<typeof setTimeout>
+}
+
+/** One browser's questions about video, by their number, for as long as it is connected. */
+interface Viewer {
+  looking: Map<number, Looking>
+  /** The oldest first. */
+  lists: Map<number, VideoList>
+}
+
+/** The part of the conversation that is about a tab's video. Every question and every pick is answered once. */
+interface VideoTalk {
+  ask(peer: Peer, message: VideoMessage): Promise<void>
+  pick(peer: Peer, message: PickMessage): Promise<void>
+  gone(peer: Peer): void
+  stop(): void
+}
+
+function none(askId: number, message: string): AppMessage {
+  return { type: 'videoNone', askId, message, protected: false }
+}
+
+function added(askId: number, ok: boolean, message: string): AppMessage {
+  return { type: 'videoAdded', askId, ok, message }
+}
+
+function createVideoTalk(
+  deps: Pick<CaptureDeps, 'video' | 'addCaptured' | 'stopCountdown' | 'announce'>,
+  tell: (peer: Peer, message: AppMessage) => void
+): VideoTalk {
+  /** By the browser's id. A browser that is not in here any more is told nothing. */
+  const viewers = new Map<number, Viewer>()
+
+  function viewerOf(peer: Peer): Viewer {
+    const known = viewers.get(peer.id)
+    if (known) return known
+    const viewer: Viewer = { looking: new Map(), lists: new Map() }
+    viewers.set(peer.id, viewer)
+    return viewer
+  }
+
+  function forget(viewer: Viewer, askId: number): void {
+    clearTimeout(viewer.lists.get(askId)?.timer)
+    viewer.lists.delete(askId)
+  }
+
+  function remember(viewer: Viewer, askId: number, picks: TabPick[]): void {
+    const timer = setTimeout(() => viewer.lists.delete(askId), LIST_MS)
+    timer.unref?.()
+    viewer.lists.set(askId, { picks, adding: false, timer })
+    for (const old of [...viewer.lists.keys()].slice(0, -MAX_LISTS)) forget(viewer, old)
+  }
+
+  function leave(viewer: Viewer): void {
+    viewer.looking.clear()
+    for (const askId of viewer.lists.keys()) forget(viewer, askId)
+  }
+
+  /** Never rejects. */
+  async function look(
+    video: NonNullable<CaptureDeps['video']>,
+    m: VideoMessage
+  ): Promise<TabOffer> {
+    const { tab, title, pages, media, here, userAgent, login } = m
+    try {
+      return await video.find({ tab, title, pages, media, here, userAgent, cookies: login ?? [] })
+    } catch {
+      return { ok: false, message: NO_VIDEO, protected: false }
+    }
+  }
+
+  async function add(picked: TabPick, cookie: string): Promise<AddResult> {
+    if (picked.kind === 'file') return deps.addCaptured({ ...picked.file, cookie })
+    // Only an app with video work gives out a list.
+    return deps.video?.addVideo(picked.video) ?? { ok: false, message: NO_ENGINE }
+  }
+
+  return {
+    async ask(peer, message) {
+      const { askId } = message
+      if (!deps.video) return tell(peer, none(askId, NO_ENGINE))
+      const viewer = viewerOf(peer)
+      forget(viewer, askId)
+      const looking = { questions: (viewer.looking.get(askId)?.questions ?? 0) + 1 }
+      viewer.looking.set(askId, looking)
+      const offer = await look(deps.video, message)
+      // The browser went away, or it asked again under this number. In that case the newer
+      // list answers both: a row picked from the older one would stand for another video.
+      if (viewer.looking.get(askId) !== looking) return
+      viewer.looking.delete(askId)
+      if (offer.ok) remember(viewer, askId, offer.picks)
+      const answer: AppMessage = offer.ok
+        ? {
+            type: 'videoOffer',
+            askId,
+            title: offer.title,
+            rows: offer.rows,
+            preferred: offer.preferred
+          }
+        : { type: 'videoNone', askId, message: offer.message, protected: offer.protected }
+      for (let i = 0; i < looking.questions; i++) tell(peer, answer)
+    },
+
+    async pick(peer, { askId, choice, cookie }) {
+      const viewer = viewerOf(peer)
+      const list = viewer.lists.get(askId)
+      const picked = list?.picks[choice]
+      // One download comes of a list: while a row is added, no other one is taken.
+      if (!list || !picked || list.adding) return tell(peer, added(askId, false, OUT_OF_DATE))
+      list.adding = true
+      let result: AddResult | null = null
+      try {
+        deps.stopCountdown()
+        result = await add(picked, cookie)
+      } catch {
+        // Nobody knows how far it came. A second pick could start it twice, so there is none.
+      }
+      // Refused: nothing was started, and the browser may pick again. Its list can be gone by
+      // now, or another one can stand under its number: that one is left alone.
+      if (result?.ok === false) list.adding = false
+      else if (viewer.lists.get(askId) === list) forget(viewer, askId)
+      // Told before it is shown: whatever comes of that, the browser knows it was added.
+      if (viewers.get(peer.id) === viewer) {
+        const why = result === null ? NOT_ADDED : result.ok ? STARTED : result.message
+        tell(peer, added(askId, result?.ok === true, why))
+      }
+      if (!result?.ok) return
+      const name = picked.kind === 'video' ? picked.video.title : picked.file.url
+      try {
+        deps.announce(result.id, name, STARTED)
+      } catch {
+        // It is downloaded all the same.
+      }
+    },
+
+    gone(peer) {
+      const viewer = viewers.get(peer.id)
+      if (!viewer) return
+      leave(viewer)
+      viewers.delete(peer.id)
+    },
+
+    stop() {
+      for (const viewer of viewers.values()) leave(viewer)
+      viewers.clear()
+    }
+  }
 }
 
 /**
@@ -78,8 +257,11 @@ export function createCapture(deps: CaptureDeps): Capture {
     }
   }
 
+  const videoTalk = createVideoTalk(deps, tell)
+
   function state(): AppMessage {
-    return { type: 'state', protocol: PROTOCOL, video: false, ...captureRules(deps.settings()) }
+    const video = deps.video !== undefined
+    return { type: 'state', protocol: PROTOCOL, video, ...captureRules(deps.settings()) }
   }
 
   function drop(id: number): void {
@@ -111,7 +293,7 @@ export function createCapture(deps: CaptureDeps): Capture {
       return
     }
     tell(peer, { type: 'accepted', offerId: offer.offerId })
-    deps.announce(result.id, offer.fileName, 'Download started')
+    deps.announce(result.id, offer.fileName, STARTED)
     const timer = setTimeout(() => {
       const known = offers.get(key)
       if (known?.state === 'accepted' && known.timer === timer) offers.delete(key)
@@ -203,14 +385,20 @@ export function createCapture(deps: CaptureDeps): Capture {
     for (const peer of deps.peers()) tell(peer, message)
   })
 
+  /** A browser that waits for an answer gets one, also to what cannot be used. */
+  function refuse(peer: Peer, raw: unknown): void {
+    const offerId = offerIdOf(raw)
+    if (offerId !== null) return tell(peer, { type: 'declined', offerId })
+    const about = askOf(raw)
+    if (about === null) return
+    const { type, askId } = about
+    tell(peer, type === 'video' ? none(askId, UNUSABLE) : added(askId, false, UNUSABLE))
+  }
+
   return {
     message(peer, raw) {
       const message = parseMessage(raw)
-      if (message === null) {
-        const offerId = offerIdOf(raw)
-        if (offerId !== null) tell(peer, { type: 'declined', offerId })
-        return
-      }
+      if (message === null) return refuse(peer, raw)
       switch (message.type) {
         case 'hello':
           return tell(peer, state())
@@ -222,10 +410,16 @@ export function createCapture(deps: CaptureDeps): Capture {
           return later(message)
         case 'site':
           return site(message.host, message.capture)
+        // The capture rules are not asked about a video: the owner clicked for it.
+        case 'video':
+          return void videoTalk.ask(peer, message)
+        case 'videoPick':
+          return void videoTalk.pick(peer, message)
       }
     },
 
     gone(peer) {
+      videoTalk.gone(peer)
       const mine = `${peer.id}:`
       for (const [key, known] of offers) {
         if (!key.startsWith(mine)) continue
@@ -238,6 +432,7 @@ export function createCapture(deps: CaptureDeps): Capture {
 
     stop() {
       stopListening()
+      videoTalk.stop()
       for (const [key, known] of offers) {
         if (known.state === 'asking') known.withdrawn = true
         forget(key)
