@@ -445,7 +445,8 @@ What it gained with the `yt-dlp` engine (calls):
   app also checks once a week. (Call.)
 - Known limit: the speed limit is given to a `yt-dlp` job when it starts and
   cannot be changed while it runs; it is per job, not shared with `aria2`.
-  While it is on, a stream is fetched one piece at a time (below).
+  While it is on, a stream is fetched one piece at a time (below), so over
+  one connection, and from a slow server it may stay below the limit.
 
 As built for a pasted address (the app's half of the video step; the
 sniffing, the button and the login switch come with the browser's half,
@@ -477,7 +478,9 @@ section 11). Calls:
   Deno, Node, FFmpeg or `yt-dlp` that happens to be on the PC is never
   used. Every question, every job and the self-update run with
   `--ignore-config` and `--no-plugin-dirs`, so the owner's own `yt-dlp`
-  settings and plugins play no part. No run has cookies or a browser login.
+  settings and plugins play no part. A look at the version has
+  `--ignore-config` only: it loads no plugin (measured). No run has cookies
+  or a browser login.
 - Every program is started with its arguments as an array, never through a
   shell. The address is always the last argument, after `--`, and a value
   that could begin with `-` is passed as `--name=value`.
@@ -505,41 +508,67 @@ section 11). Calls:
   `$NAME` and `${NAME}` in a file name as parts of a path, so a title that
   holds them would send the file elsewhere. It works under a neutral name,
   the 12 digits of the work folder with `.mp4`, and the engine itself then
-  moves that one file out under the row's name. No path is taken from what
-  `yt-dlp` prints, because a page can put lines of its own there. If a file
-  already stands under the row's name by then, the row fails (section 9)
-  and neither file is touched. When the app ends before the move, the work
-  folder keeps the file, and the next start of the video finishes from
-  there.
+  moves that one file out under the row's name. The path of the work folder
+  is written for `yt-dlp` so that a `$` or a `%` in it stands for itself. No
+  path is taken from what `yt-dlp` prints, because a page can put lines of
+  its own there.
+- Moving it out. Before every try the engine looks whether the row's name
+  is free. If another file has it, the row fails (section 9) and neither
+  file is touched; a name that cannot be looked at counts as taken. When
+  Windows refuses the move because another program has the file open, as a
+  virus scanner may, the engine tries five more times, 200 ms apart, and
+  then the row fails. Removing the row or quitting in the middle of this
+  waits for it and puts the file back into the work folder. When the app
+  ends before the move, the file is there too, and the next start of the
+  video finishes from there. Known limits: a file that takes the name in
+  the instant between the look and the move is replaced; and a file that
+  cannot be put back, which is tried once, stays under the row's name, so
+  the next start says that another file has it.
 - Streams that come in pieces. With `--abort-on-unavailable-fragments` a
   stream of which a piece cannot be fetched fails; without it `yt-dlp`
   leaves the piece out and calls the file finished. With `--keep-fragments`
-  the fetched pieces stay until the video is finished. Before a run that
-  carries on, the engine removes the file joined so far and `yt-dlp`'s note
-  about it, and `yt-dlp` joins the pieces on disk again and fetches the
-  missing ones: a program that is ended can leave a note that is ahead of
-  the file, and pieces would then be missing from the video. The price is
-  about twice the stream's size on disk while it downloads, and a third
-  copy for a moment at the end. `--fixup force` sees to it that a stream
-  that was carried on becomes a real MP4 too.
+  the fetched pieces stay until the video is finished. `yt-dlp` joins them
+  in a `.part` file as they come, and counts the joined ones in a `.ytdl`
+  note beside it. Before a run that carries on (a start on what is there, a
+  resume, a restart after a crash) the engine deletes every `.part` file
+  that has a note or pieces beside it, and then the notes; `yt-dlp` joins
+  the pieces on disk anew and fetches the missing ones. Two things would go
+  wrong otherwise. A program that is ended can leave a note that is ahead
+  of the file, and pieces would be missing from the video. Ended just before
+  it names the joined file, it leaves the whole file without a note, and
+  every piece would be joined to it a second time. The `.part` of a video
+  that is one plain file has neither note nor pieces: it stays, and the
+  download carries on where it was. If the joined file cannot be deleted,
+  nothing is started and the row fails. The price is about twice the
+  stream's size on disk while it downloads, a third copy for a moment at the
+  end, and a progress that starts low again when a stream carries on and
+  then catches up quickly. `--fixup force` sees to it that a stream that was
+  carried on becomes a real MP4 too.
 - Pause ends the job's program and everything it started
-  (`taskkill /t /f`). Resume starts it again, and `yt-dlp` carries on with
-  what is in the work folder; so does a start after the app was closed. A
-  resume is a start like any other and gets the speed limit that holds at
-  that moment, and with it the number of pieces at once; the restarts after
-  a crash (section 9) keep the arguments the job had. So a new speed limit
-  reaches a video that is already running only after pause and resume, where
-  `aria2` applies it to every download at once.
+  (`taskkill /t /f`). A video that is just being moved out at that moment is
+  finished, and its row ends as done. Resume starts the program again, and
+  `yt-dlp` carries on with what is in the work folder; so does a start after
+  the app was closed. A resume is a start like any other and gets the speed
+  limit that holds at that moment, and with it the number of pieces at once;
+  the restarts after a crash (section 9) keep the arguments the job had. So
+  a new speed limit reaches a video that is already running only after pause
+  and resume, where `aria2` applies it to every download at once.
 - Quitting stops the video engine beside `aria2`, and the app waits for
   both: every program of the video engine is ended, the work folders stay,
   and the videos that ran carry on by themselves at the next start, except a
-  "Download later" one outside the schedule's hours, which waits.
+  "Download later" one outside the schedule's hours, which waits. From the
+  quit on, the app puts no copy of `yt-dlp` in place and starts no program
+  of the engine, also when the engine was still starting.
 - Programs left running. When the app is ended from outside while a video
   downloads, `yt-dlp` runs on. The engine notes the process number of every
   job's program in `jobs.json` in its folder, and at its next start ends
-  those that are still a `yt-dlp.exe`, before any video carries on. Known
-  limit: if Windows has given such a number to a `yt-dlp.exe` the owner
-  started themselves, that one is ended.
+  those that are still a `yt-dlp.exe`, before any video carries on. A quit
+  before that is done leaves the note for the start after. Windows' own
+  `taskkill` and `tasklist` are run by their full path in the system folder,
+  for 5 seconds at most. Known limits: if Windows has given such a number to
+  a `yt-dlp.exe` the owner started themselves, that one is ended; and a
+  program that could not be ended in time at a quit is no longer in the
+  note, so the next start does not end it.
 - The weekly check is the self-update: `yt-dlp` cannot only look whether a
   newer version exists. 60 seconds after the app starts and every 6 hours
   the app looks whether a check is due (the last finished one 7 days old,
@@ -572,10 +601,11 @@ The arguments were first checked against `yt-dlp`'s own README. That a live
 stream is known by the line "does not pass filter" only the real program
 showed, while the engine was built. The test against the real programs and
 the rehearsal (section 10) forced no further change. The final review, which
-ran the bundled program again, forced these: the neutral name and the move
-by the engine, the failure at a piece that cannot be fetched, the pieces
-kept until the end, one piece at a time while a speed limit is on, and
-`--no-plugin-dirs`.
+ran the bundled program again, and the work on what it found forced these:
+the neutral name and the move by the engine, a folder's `$` and `%` taken as
+they are, the failure at a piece that cannot be fetched, the pieces kept
+until the end and joined anew by every run that carries on, `--fixup force`,
+one piece at a time while a speed limit is on, and `--no-plugin-dirs`.
 
 ### 7.5 Queue
 
@@ -985,19 +1015,20 @@ As built for video (calls):
   ms counts as busy.
 - A program that ends with an `ERROR:` line fails the row with a plain
   reason; the last `ERROR:` line decides, but one that only says that a
-  piece was not found does not hide an earlier one. The reasons are
-  "Protected video, can't download", "No video found on this page", "That
-  quality is no longer offered. Remove the download and add it again.",
-  "This video is not available in your country", "This video needs a login"
-  (also 401), "Live streams are not supported", "Video not found" (404 and
-  410), "The site refused the download" (403), "The site is limiting
-  requests. Try again later." (429), "The site has a problem. Try again
-  later." (500 to 599), "This video is not available", "Could not reach the
-  site" (also a connection that is refused, reset or dropped), "The disk is
-  full", "Video tools are missing", "Could not turn the video into an MP4
-  file" and "The site's video could not be read. Try "Update video engine"
-  in Settings."; anything else is the line itself, cut to 200 characters.
-  The work folder is kept, so "Retry" carries on.
+  piece was not found does not hide an earlier one. An address in the line
+  plays no part, because it may hold any word. The reasons are "Protected
+  video, can't download", "No video found on this page", "That quality is no
+  longer offered. Remove the download and add it again.", "This video is not
+  available in your country", "This video needs a login" (also 401), "Live
+  streams are not supported", "Video not found" (404 and 410), "The site
+  refused the download" (403), "The site is limiting requests. Try again
+  later." (429), "The site has a problem. Try again later." (500 to 599),
+  "This video is not available", "Could not reach the site" (also a
+  connection that is refused, reset or dropped, and a missing piece without
+  another reason), "The disk is full", "Video tools are missing", "Could not
+  turn the video into an MP4 file" and "The site's video could not be read.
+  Try "Update video engine" in Settings."; anything else is the line itself,
+  cut to 200 characters. The work folder is kept, so "Retry" carries on.
 - A stream of which a piece cannot be fetched fails in the same way and is
   never shown as finished; "Retry" fetches the missing pieces.
 - Another file stands under the row's name when the video is finished: the
@@ -1011,7 +1042,10 @@ As built for video (calls):
   finished video was moved into place, the row counts as unfinished at the
   next start, and "Restart" or removing it leaves that file on the disk.
 - Code 0 and no file: "Live streams are not supported" when `yt-dlp` said
-  the filter left the video out, else "Video download failed".
+  the filter left the video out, else "Video download failed". The latter is
+  also the reason when the finished file cannot be moved out, and when what
+  an earlier run joined cannot be deleted (section 7.4). The work folder is
+  kept then too.
 - A question that takes longer than 60 seconds: "The site took too long to
   answer". An answer that cannot be read: "The site's answer could not be
   read".
@@ -1108,13 +1142,21 @@ What covers the app's half of video, as built:
   passed with `yt-dlp` 2026.12.12, FFmpeg 9.1 and Deno 2.9.10; none was
   skipped and none needed a ruling.
 - What the final review of 2026-12-24 changed in the engine has its cases in
-  these two, the unit tests and the test against the real programs: a line
-  on the program's output that names another file moves nothing; a stream
-  whose server refuses pieces fails, and is whole after another start; a
-  pause at a bad moment loses no piece; a file that already has the video's
-  name is left alone; a title and a folder with `~`, `$`, `%` and `'` in
-  them; one piece at a time while a speed limit is on; the reasons for
-  network trouble, and which reason counts after a refused first request.
+  both. Against the real programs: a page whose address puts a line naming
+  another file into the program's output moves nothing; a stream whose
+  server refuses pieces fails, and a retry brings the whole video; no piece
+  is lost when the program was ended with its note ahead of the file, and
+  none is joined twice when it was ended just before it named the joined
+  file (the finished video's pictures are counted); a stream whose program
+  was ended before the last step still becomes an MP4; a title and a folder
+  that look like variables, with `$`, `%` and `'` in them, are kept exactly;
+  and a stream of eight pieces stays near a speed limit. With stand-ins: a
+  file that has the video's name, also one that takes it between two tries,
+  is left alone; the five more tries; a pause, a removal and a quit while
+  the file is moved out; what is deleted before a run that carries on;
+  nothing started after a quit; `taskkill` and `tasklist` from the system
+  folder; the reasons for network trouble, and which reason counts after a
+  refused first request.
 - A rehearsal on the unpacked build on 2026-12-23, by a script kept outside
   the repository, with a data folder and a download folder of its own and
   media on `127.0.0.1`. Every check passed. It showed:
@@ -1140,8 +1182,10 @@ What covers the app's half of video, as built:
   It did not touch a real site, the real self-update or the installer.
 
 - Not covered by any test: a download folder so deep that the whole path is
-  longer than Windows allows, and a later `yt-dlp` that renames a field of
-  the progress line, which might go unnoticed. (Known limits.)
+  longer than Windows allows; a later `yt-dlp` that renames a field of the
+  progress line, which might go unnoticed; and a real virus scanner that has
+  the finished file open, because the tests make up what Windows answers
+  then. (Known limits.)
 - Measured with the pinned `yt-dlp` 2026.12.12 against a server on
   `127.0.0.1`: the formats of an HLS list naming several sizes come without
   codec fields, and are offered by their height; a page with a plain
@@ -1279,8 +1323,9 @@ Settled while building the app's half of video (sections 5.3, 7.4, 9):
   stands under the final name. The work folder goes when the download is
   done, restarted or removed.
 - A stream of which a piece cannot be fetched fails and is never shown as
-  finished. The fetched pieces are kept until the video is done, at the
-  price of about twice its size on disk (section 7.4).
+  finished. The fetched pieces are kept until the video is done, and joined
+  anew by every run that carries on, at the price of about twice its size on
+  disk (section 7.4).
 - A file that already has the video's name when the video is finished is
   never touched: the row fails and says so. "Retry" finishes the video once
   that file is moved away; "Restart" downloads it again under a free name

@@ -324,8 +324,10 @@ available", "This video is not available in your country", "The site refused the
 site is limiting requests. Try again later.", "The site has a problem. Try again later.", "Could
 not reach the site", "The site took too long to answer" (after 60 seconds), "Could not turn the
 video into an MP4 file", "The disk is full", "The site's video could not be read. Try "Update
-video engine" in Settings.", and "That quality is no longer offered. Remove the download and add
-it again." On a failed row **Retry** tries again and carries on with the parts it has.
+video engine" in Settings.", "That quality is no longer offered. Remove the download and add it
+again.", and "Video download failed" when yt-dlp leaves neither a file nor a reason, or when the
+finished file cannot be moved into place. On a failed row **Retry** tries again and carries on
+with the parts it has.
 
 Good to know:
 
@@ -333,6 +335,8 @@ Good to know:
 - A video is made in a folder of its own inside `.video-parts`, in the folder it will go to, and
   moved out under its name when it is finished, so no half file ever stands under the final name.
   Pause ends the video's program; resume starts it again, and it carries on with the parts it has.
+  The progress of a stream then starts low again and catches up quickly, because the pieces on
+  the disk are joined anew.
 - The folder with the parts goes when the video is done, restarted or removed. Removing an
   unfinished video always removes its parts; the file of a finished one goes only when you choose
   to delete files.
@@ -347,8 +351,9 @@ Good to know:
   disk while it downloads, and a third copy for a moment at the end.
 - The speed limit holds for a video from its start, and each video gets the whole limit to
   itself: it is not shared with the other downloads. While a limit is on, a stream's pieces are
-  fetched one at a time, because yt-dlp counts the limit for each piece. A limit changed while a
-  video runs reaches it after you pause and resume it.
+  fetched one at a time, because yt-dlp counts the limit for each piece; from a slow server a
+  stream may then stay below the limit. A limit changed while a video runs reaches it after you
+  pause and resume it.
 - **Connections per download** is how many pieces of a stream are fetched at once while no speed
   limit is on. A video that is one plain file comes over one connection.
 - When a video's program ends without saying why, the app starts it again after two seconds, up
@@ -430,11 +435,12 @@ again after a change to the video engine:
    MP4 file that plays.
 4. Paste the stream `https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd`. The same.
 5. Pause a video in the middle and resume it. It carries on and finishes, the file plays, and
-   no `.video-parts` folder is left in the Video folder.
+   no `.video-parts` folder is left in the Video folder. The progress of a stream starts low again
+   after the resume; that is no fault.
 6. With the schedule off, tick **Download later** on the quality list. The row waits until you
    resume it.
 7. Switch the speed limit on and add one of the two streams above. Its speed stays near the
-   limit.
+   limit, or below it when the server is slow.
 8. Click **Update video engine** with no video running. It says the engine is up to date or names
    the new version, and the line above shows today's date.
 9. Paste the page of a film on Prime Video. The dialog says "Protected video, can't download", and
@@ -481,9 +487,9 @@ Some tests start the real `aria2c.exe` against a server on this computer. They a
 The tests of the video engine against the real yt-dlp, FFmpeg and Deno make their own short
 videos with `ffmpeg.exe` in a temporary folder and serve them from this computer; they open no
 internet address. They are skipped unless `resources/bin` holds `yt-dlp.exe`, `ffmpeg.exe`,
-`ffprobe.exe` and `deno.exe`, so `npm test` passes without the programs too. With them it takes a
-minute and a half or more instead of about 46 seconds, because every start of `yt-dlp.exe` costs
-about 3 seconds. No test runs yt-dlp's own update.
+`ffprobe.exe` and `deno.exe`, so `npm test` passes without the programs too. With them it takes
+one and a half to two minutes instead of about 46 seconds, because every start of `yt-dlp.exe`
+costs about 3 seconds. No test runs yt-dlp's own update.
 
 ```powershell
 npm run typecheck
