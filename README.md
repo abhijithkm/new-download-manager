@@ -337,9 +337,10 @@ Good to know:
   unfinished video always removes its parts; the file of a finished one goes only when you choose
   to delete files.
 - If another file has the video's name by the time it is finished, the row fails with "Another
-  file has this name now. Move it away, then choose Retry." Neither file is touched, and **Retry**
-  then finishes the video from what is there. **Restart** and **Delete** of an unfinished video
-  leave such a file alone too.
+  file has this name now. Move it away, then choose Retry." Neither file is touched. There are two
+  ways out: move that file away and choose **Retry**, which finishes the video from what is there;
+  or choose **Restart**, which downloads the video again from zero under a free name, for example
+  `name (1).mp4`. **Restart** and **Delete** of an unfinished video leave the other file alone.
 - A stream of which a piece cannot be fetched fails, and is never shown as finished. **Retry**
   carries on.
 - The pieces of a stream are kept until it is finished, so it needs about twice its size on the

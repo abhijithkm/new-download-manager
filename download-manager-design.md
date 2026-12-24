@@ -1002,9 +1002,14 @@ As built for video (calls):
   never shown as finished; "Retry" fetches the missing pieces.
 - Another file stands under the row's name when the video is finished: the
   row fails with "Another file has this name now. Move it away, then choose
-  Retry." Neither file is touched, and "Retry" finishes from what is in the
-  work folder. "Restart" and removing with files leave such a file alone
-  too: an unfinished video has no file of its own under its name.
+  Retry." Neither file is touched. Once that file is moved away, "Retry"
+  finishes from what is in the work folder. "Restart" is the second way out:
+  it leaves that file alone and downloads the video again from zero under a
+  free name, for example `name (1).mp4`. Removing with files leaves such a
+  file alone too: an unfinished video has no file of its own under its name.
+  Known limit: if the app is ended from outside in the moment after a
+  finished video was moved into place, the row counts as unfinished at the
+  next start, and "Restart" or removing it leaves that file on the disk.
 - Code 0 and no file: "Live streams are not supported" when `yt-dlp` said
   the filter left the video out, else "Video download failed".
 - A question that takes longer than 60 seconds: "The site took too long to
@@ -1277,7 +1282,9 @@ Settled while building the app's half of video (sections 5.3, 7.4, 9):
   finished. The fetched pieces are kept until the video is done, at the
   price of about twice its size on disk (section 7.4).
 - A file that already has the video's name when the video is finished is
-  never touched: the row fails and says so (section 9).
+  never touched: the row fails and says so. "Retry" finishes the video once
+  that file is moved away; "Restart" downloads it again under a free name
+  (section 9).
 - Removing an unfinished download always clears what its engine keeps for
   carrying on: for a video its parts, for a plain file `aria2`'s small
   control file. The file itself goes only with "delete files", as before;
