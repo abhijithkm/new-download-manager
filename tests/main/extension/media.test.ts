@@ -134,6 +134,31 @@ describe('a file', () => {
     }
   })
 
+  it('is kept without a size when the size is too large to count exactly', () => {
+    const unknown = { kind: 'file', totalBytes: null }
+    expect(of({ headers: { 'Content-Length': '9223372036854775807' } })).toMatchObject(unknown)
+    expect(
+      of({ status: 206, headers: { 'Content-Range': `bytes 0-1/${'9'.repeat(400)}` } })
+    ).toMatchObject(unknown)
+  })
+
+  it.each([
+    ['of 201 characters', `video/${'x'.repeat(195)}`],
+    ['with a control character', 'video/mp\u00014'],
+    ['with a delete character', 'video/mp\u007f4']
+  ])('counts a type %s as no type', (_, mime) => {
+    const headers = { 'Content-Type': mime }
+    for (const url of [FILE_URL, 'https://cdn.test/watch']) {
+      expect(of({ url, headers })).toEqual({ kind: 'file', url, mime: null, totalBytes: null })
+      expect(of({ url, type: 'main_frame', headers })).toBeNull()
+    }
+  })
+
+  it('keeps a type of 200 characters', () => {
+    const mime = `video/${'x'.repeat(194)}`
+    expect(of({ headers: { 'Content-Type': mime } })?.mime).toBe(mime)
+  })
+
   it('is ignored when it is known to be under 100 KB', () => {
     expect(of({ headers: { 'Content-Length': '102400' } })?.totalBytes).toBe(102400)
     expect(of({ headers: { 'Content-Length': '102399' } })).toBeNull()

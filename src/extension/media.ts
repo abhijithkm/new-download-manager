@@ -29,6 +29,7 @@ export const MEDIA_REQUEST_TYPES = [
 export const MIN_FILE_BYTES = 102400
 
 const MAX_URL = 8192
+const MAX_MIME = 200
 /** The types of a list of stream pieces. */
 const STREAM_TYPES = [
   'application/vnd.apple.mpegurl',
@@ -59,8 +60,18 @@ function header(response: ResponseLike, name: string): string | undefined {
   return response.responseHeaders?.find((entry) => entry.name.toLowerCase() === name)?.value
 }
 
+/** null for anything else than a number that can be counted exactly. */
 function wholeNumber(text: string | undefined): number | null {
-  return text !== undefined && /^\s*\d+\s*$/.test(text) ? Number(text) : null
+  if (text === undefined || !/^\s*\d+\s*$/.test(text)) return null
+  const count = Number(text)
+  return Number.isSafeInteger(count) ? count : null
+}
+
+/** The type the server names, without its parameters. null when it names none the app would take. */
+function mimeOf(response: ResponseLike): string | null {
+  const mime = header(response, 'content-type')?.split(';')[0].trim().toLowerCase()
+  if (!mime || mime.length > MAX_MIME) return null
+  return [...mime].some((char) => char <= '\x1f' || char === '\x7f') ? null : mime
 }
 
 /** How big the whole file is: a part of it (206) names that after the "/". */
@@ -75,7 +86,7 @@ export function mediaIn(response: ResponseLike): MediaFound | null {
   if (statusCode !== 200 && statusCode !== 206) return null
   const path = pathOf(url)
   if (path === null) return null
-  const mime = header(response, 'content-type')?.split(';')[0].trim().toLowerCase() || null
+  const mime = mimeOf(response)
 
   if (
     (mime !== null && STREAM_TYPES.includes(mime)) ||
