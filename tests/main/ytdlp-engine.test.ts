@@ -257,6 +257,22 @@ describe('init', () => {
     expect(s.endTree).not.toHaveBeenCalled()
   })
 
+  it('lets a second init wait until the programs left behind are dealt with', async () => {
+    const s = await setup()
+    await writeFile(path.join(s.dataFolder, 'jobs.json'), JSON.stringify({ pids: [4321] }))
+    let answer: (image: string) => void = () => {}
+    s.imageOf.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const both = [s.engine.init(), s.engine.init()]
+    await until(() => s.imageOf.mock.calls.length === 1)
+    await sleep(20)
+    expect(s.fake.runs).toEqual([])
+    answer('yt-dlp.exe')
+    for (const run of [await s.fake.next(), await s.fake.next()]) run.end(0)
+    await Promise.all(both)
+    expect(s.imageOf).toHaveBeenCalledTimes(1)
+    expect(s.endTree).toHaveBeenCalledTimes(1)
+  })
+
   it('removes the _MEI folders in temp and keeps the rest', async () => {
     const s = await setup()
     const temp = path.join(s.dataFolder, 'temp')
@@ -1240,5 +1256,51 @@ describe('dispose', () => {
     await sleep(20)
     expect(s.events).toHaveLength(before)
     expect(s.engine.busy()).toBe(false)
+  })
+
+  it('starts nothing for an init that comes later', async () => {
+    const s = await setup()
+    await s.engine.dispose()
+    // A program that did start would hold init up: it never ends.
+    void s.engine.init()
+    await sleep(20)
+    expect(s.fake.runs).toEqual([])
+    expect(s.engine.status()).toBe('down')
+    expect(s.events).toEqual([])
+  })
+
+  it('starts nothing for an init that was still looking at the programs left behind', async () => {
+    const s = await setup()
+    await writeFile(path.join(s.dataFolder, 'jobs.json'), JSON.stringify({ pids: [4321, 4322] }))
+    let answer: (image: string) => void = () => {}
+    s.imageOf.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    void s.engine.init()
+    await until(() => s.imageOf.mock.calls.length === 1)
+    await s.engine.dispose()
+    answer('notepad.exe')
+    await sleep(20)
+    expect(s.fake.runs).toEqual([])
+    // The second was not looked at: the next start of the app does it.
+    expect(s.imageOf).toHaveBeenCalledTimes(1)
+    expect(notedPids(s)).toEqual([4321, 4322])
+  })
+
+  it('leaves a note it has not read as it is', async () => {
+    const s = await setup()
+    await writeFile(path.join(s.dataFolder, 'jobs.json'), JSON.stringify({ pids: [4321] }))
+    await s.engine.dispose()
+    expect(notedPids(s)).toEqual([4321])
+  })
+
+  it('runs no update that is asked for later', async () => {
+    const s = await setup()
+    await ready(s)
+    await s.engine.dispose()
+    s.engine.hold()
+    const updated = s.engine.selfUpdate()
+    updated.catch(() => {})
+    await sleep(20)
+    expect(s.fake.runs).toHaveLength(1)
+    await expect(updated).rejects.toThrow()
   })
 })

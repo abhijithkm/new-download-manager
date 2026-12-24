@@ -1,5 +1,6 @@
 /** Starting a program without a shell, reading it line by line, and ending it with everything it started. */
 import { execFile, spawn } from 'node:child_process'
+import { win32 } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 
 export interface ToolRun {
@@ -19,6 +20,8 @@ export interface ToolRun {
 export type StartTool = (exe: string, args: string[], env: NodeJS.ProcessEnv) => ToolRun
 
 const GONE_WAIT_MS = 5000
+/** taskkill and tasklist answer at once, or not at all. */
+const WINDOWS_PROGRAM_MS = 5000
 /** The plan's cap on an answer from yt-dlp. An unfinished line is never held longer than this. */
 const MAX_LINE_CHARS = 52428800
 
@@ -144,10 +147,20 @@ export function collect(
   })
 }
 
+/** A program that comes with Windows, by its full path: no other file of that name is ever run. */
+function windowsProgram(name: string): string {
+  return win32.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', name)
+}
+
 /** taskkill /pid <pid> /t /f. Never rejects. */
 export function endTree(pid: number): Promise<void> {
   return new Promise((resolve) => {
-    execFile('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true }, () => resolve())
+    execFile(
+      windowsProgram('taskkill.exe'),
+      ['/pid', String(pid), '/t', '/f'],
+      { windowsHide: true, timeout: WINDOWS_PROGRAM_MS },
+      () => resolve()
+    )
   })
 }
 
@@ -156,9 +169,9 @@ export function imageOf(pid: number): Promise<string | null> {
   return new Promise((resolve) => {
     if (!Number.isInteger(pid) || pid < 0) return resolve(null)
     execFile(
-      'tasklist',
+      windowsProgram('tasklist.exe'),
       ['/fi', `PID eq ${pid}`, '/fo', 'csv', '/nh'],
-      { windowsHide: true },
+      { windowsHide: true, timeout: WINDOWS_PROGRAM_MS },
       (error, stdout) => {
         const match = error ? null : /^"([^"]+)","(\d+)"/m.exec(stdout)
         resolve(match && Number(match[2]) === pid ? match[1].toLowerCase() : null)

@@ -376,7 +376,10 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
       const file = join(downloads, 'big.mp4')
       expect(isMp4(file)).toBe(true)
       expect((end as EventOf<'done'>).totalBytes).toBe(statSync(file).size)
-      expect(seen.all('progress').some((p) => p.jobId === id && p.doneBytes > 0)).toBe(true)
+      const shown = seen.all('progress').filter((p) => p.jobId === id)
+      expect(shown.some((p) => p.doneBytes > 0)).toBe(true)
+      expect(shown.some((p) => p.totalBytes !== null)).toBe(true)
+      expect(shown.some((p) => p.connections === 4)).toBe(true)
       expect(existsSync(workFolderFor(file))).toBe(false)
     },
     CASE_MS
@@ -395,6 +398,9 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
       const file = join(downloads, 'dash.mp4')
       expect(isMp4(file)).toBe(true)
       expect((await streamsOf(file)).sort()).toEqual(['audio', 'video'])
+      // Both sizes are known by the end, so the row can show how far the pair is.
+      const last = seen.all('progress').findLast((p) => p.jobId === id)
+      expect(last?.totalBytes).toEqual(expect.any(Number))
     },
     CASE_MS
   )

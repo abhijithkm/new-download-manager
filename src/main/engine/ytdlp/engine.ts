@@ -236,6 +236,9 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
   let currentVersion: string | null = null
   let limitBps: number | null = null
   let nextId = 1
+  /** The first look at the programs a previous run of the app left behind. Every init waits for it. */
+  let leftOverPrograms: Promise<void> | null = null
+  /** Whether that is over. Until then jobs.json holds what the previous run wrote. */
   let noteChecked = false
   let disposed = false
   let cleaning: Promise<void> = Promise.resolve()
@@ -267,12 +270,16 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
   /** Ends the yt-dlp programs a previous run of the app left behind. */
   async function endLeftOverPrograms(): Promise<void> {
     for (const pid of new Set(readNote())) {
+      // The app quits: the note stays as it is, for its next start.
+      if (disposed) return
       try {
         if ((await deps.imageOf(pid))?.toLowerCase() === IMAGE) await deps.endTree(pid)
       } catch {
         // A number that cannot be looked at is left alone.
       }
     }
+    if (disposed) return
+    noteChecked = true
     writeNote()
   }
 
@@ -499,14 +506,15 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     kind: 'ytdlp',
 
     async init(): Promise<void> {
+      if (disposed) return
       let found: string | null
       try {
-        if (!noteChecked) {
-          noteChecked = true
-          await endLeftOverPrograms()
-        }
+        leftOverPrograms ??= endLeftOverPrograms()
+        await leftOverPrograms
         await mkdir(tempFolder, { recursive: true })
         if (running.size === 0) await removeUnpackedFolders()
+        // The app may have quit meanwhile: nothing would end a program started now.
+        if (disposed) return
         found = await askVersion()
       } catch {
         found = null
@@ -548,7 +556,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     },
 
     async selfUpdate(): Promise<Collected> {
-      if (!held) throw new Error('The video engine must be held for its update')
+      if (!held || disposed) throw new Error('The video engine must be held for its update')
       return runOnce(UPDATE_ARGS, UPDATE_TIMEOUT_MS, UPDATE_MAX_BYTES)
     },
 
@@ -655,7 +663,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       await Promise.all([...running].map((run) => run.stop()))
       await Promise.all(fileWork.values())
       notedPids.clear()
-      writeNote()
+      if (noteChecked) writeNote()
       await cleaning
       await removeUnpackedFolders()
     }
