@@ -184,7 +184,9 @@ export function wire(api: typeof chrome, browser: BrowserName, userAgent: string
         return null
       case 'video-ask': {
         const src = webAddress(m.src)
-        return appKnown().then(() => video.find(tabInfo(tabId, tab), { frameId, frameUrl, src }))
+        const player = m.player === 'several' ? 'several' : 'one'
+        const from = { frameId, frameUrl, src, player } as const
+        return appKnown().then(() => video.find(tabInfo(tabId, tab), from))
       }
       case 'video-pick':
         return pick(m, tabId)

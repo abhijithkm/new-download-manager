@@ -415,7 +415,27 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
         path === '/watch' ? { status: 200, headers: { 'Content-Type': 'text/html' }, body } : null
       )
       const { engine } = await ready()
-      expect(await choicesAt(engine, own.url + 'watch')).toMatchObject({ generic: true })
+      expect(await choicesAt(engine, own.url + 'watch')).toMatchObject({
+        generic: true,
+        several: false
+      })
+    },
+    CASE_MS
+  )
+
+  it(
+    'tells that a page has more than the one video it is asked about',
+    async () => {
+      const videos = [1, 2, 3].map((n) => `<video src="/clip-${n}.mp4"></video>`)
+      const body = `<!DOCTYPE html>\n<html><body>${videos.join('\n')}</body></html>\n`
+      const own = await serverAnswering((path) =>
+        path === '/feed' ? { status: 200, headers: { 'Content-Type': 'text/html' }, body } : null
+      )
+      const { engine } = await ready()
+      expect(await choicesAt(engine, own.url + 'feed')).toMatchObject({
+        generic: true,
+        several: true
+      })
     },
     CASE_MS
   )

@@ -148,9 +148,10 @@ function createVideoTalk(
     video: NonNullable<CaptureDeps['video']>,
     m: VideoMessage
   ): Promise<TabOffer> {
-    const { tab, title, pages, media, here, userAgent, login } = m
+    const { tab, title, pages, media, here, player, userAgent } = m
+    const cookies = m.login ?? []
     try {
-      return await video.find({ tab, title, pages, media, here, userAgent, cookies: login ?? [] })
+      return await video.find({ tab, title, pages, media, here, player, userAgent, cookies })
     } catch {
       return { ok: false, message: NO_VIDEO, protected: false }
     }

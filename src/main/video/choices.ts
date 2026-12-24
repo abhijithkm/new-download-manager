@@ -11,6 +11,8 @@ export interface Found {
    * What it found there can still be a known site's video.
    */
   generic: boolean
+  /** true when this is the first video of a list that holds more, or of which nobody can tell. */
+  several: boolean
   choices: VideoChoice[]
 }
 
@@ -158,9 +160,8 @@ function readGenerally(answer: Raw): boolean {
 export function foundIn(answer: unknown): Found | null {
   if (!isRaw(answer)) return null
   let video: unknown = answer
-  if (answer._type === 'playlist') {
-    video = Array.isArray(answer.entries) ? answer.entries[0] : null
-  }
+  const isList = answer._type === 'playlist'
+  if (isList) video = Array.isArray(answer.entries) ? answer.entries[0] : null
   if (!isRaw(video) || !Array.isArray(video.formats)) return null
   const choices = choicesOf(video.formats.filter(usable))
   if (choices.length === 0) return null
@@ -172,6 +173,9 @@ export function foundIn(answer: unknown): Found | null {
       video.live_status === 'is_live' ||
       video.live_status === 'is_upcoming',
     generic: readGenerally(answer) || readGenerally(video),
+    // Only the first entry is asked for, so n_entries is always 1. This is null where a site gives
+    // its list page by page: yt-dlp has not looked how many there are.
+    several: isList && answer.playlist_count !== 1,
     choices
   }
 }

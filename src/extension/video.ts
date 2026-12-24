@@ -3,6 +3,7 @@ import {
   VIDEO_ADD_MS,
   VIDEO_ANSWER_MS,
   type AppMessage,
+  type ClickedPlayer,
   type ExtensionMessage,
   type SiteCookie,
   type SniffedMedia,
@@ -27,6 +28,7 @@ export type AskedFrom =
       frameUrl: string | null
       /** The address the player plays, when it is a web address. */
       src: string | null
+      player: ClickedPlayer
     }
   | 'popup'
 
@@ -341,6 +343,7 @@ export function createVideoFlow(env: VideoFlowEnv): VideoFlow {
           pages,
           media,
           here,
+          player: from === 'popup' ? null : from.player,
           userAgent: env.userAgent,
           login
         },

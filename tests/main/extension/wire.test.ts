@@ -920,6 +920,7 @@ describe("a message about video from the extension's script in a page", () => {
         }
       ],
       here: 0,
+      player: 'one',
       userAgent: 'UA/1',
       login: null
     })
@@ -931,6 +932,23 @@ describe("a message about video from the extension's script in a page", () => {
       [{ ok: false, message: 'no', protected: false, hint: null }]
     ])
   })
+
+  it.each<[unknown, string]>([
+    ['one', 'one'],
+    ['several', 'several'],
+    [undefined, 'one'],
+    [null, 'one'],
+    ['many', 'one'],
+    [['several'], 'one']
+  ])(
+    'says of the player what the page says, else that it is the only one: %j',
+    async (said, player) => {
+      const b = connected(VIDEO_STATE)
+      void answers(b, { type: 'video-ask', src: null, player: said }, PLAYER)
+      await flush()
+      expect(videoAsk(b)).toMatchObject({ player })
+    }
+  )
 
   it('from a frame names the frame first, and its own address only', async () => {
     const b = connected(VIDEO_STATE)

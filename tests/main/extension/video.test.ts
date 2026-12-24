@@ -43,7 +43,7 @@ const FILE: MediaNote = {
   old: false
 }
 /** The button in the page itself, over a player that plays no web address. */
-const TOP: AskedFrom = { frameId: 0, frameUrl: TAB_URL, src: null }
+const TOP: AskedFrom = { frameId: 0, frameUrl: TAB_URL, src: null, player: 'one' }
 const ROWS: VideoRow[] = [
   { line: '1080p · MP4', media: null },
   { line: "This player's file · 5 MB", media: 1 },
@@ -262,9 +262,18 @@ describe('the question about a tab', () => {
         { kind: 'file', url: FILE.url, mime: 'video/mp4', totalBytes: 5242880, from: EMBED }
       ],
       here: null,
+      player: 'one',
       userAgent: 'UA 1',
       login: null
     })
+  })
+
+  it.each<[string, AskedFrom, string | null]>([
+    ['the only one', TOP, 'one'],
+    ['one of several', { ...TOP, player: 'several' }, 'several'],
+    ['none, for the popup', 'popup', null]
+  ])('says that the clicked player is %s', async (_name, from, player) => {
+    expect((await asked(rig(), from)).message.player).toBe(player)
   })
 
   it.each<[string, Partial<MediaNote>, string | null]>([
@@ -286,14 +295,18 @@ describe('the question about a tab', () => {
   it.each<[string, AskedFrom, string[]]>([
     ['the top frame', TOP, [TAB_URL]],
     ['the top frame under an older address', { ...TOP, frameUrl: EMBED }, [TAB_URL]],
-    ['a frame', { frameId: 3, frameUrl: EMBED, src: null }, [EMBED, TAB_URL]],
+    ['a frame', { frameId: 3, frameUrl: EMBED, src: null, player: 'one' }, [EMBED, TAB_URL]],
     [
       'a frame without a web address',
-      { frameId: 3, frameUrl: 'about:blank', src: null },
+      { frameId: 3, frameUrl: 'about:blank', src: null, player: 'one' },
       [TAB_URL]
     ],
-    ['a frame nobody names', { frameId: 3, frameUrl: null, src: null }, [TAB_URL]],
-    ["a frame at the tab's address", { frameId: 3, frameUrl: TAB_URL, src: null }, [TAB_URL]],
+    ['a frame nobody names', { frameId: 3, frameUrl: null, src: null, player: 'one' }, [TAB_URL]],
+    [
+      "a frame at the tab's address",
+      { frameId: 3, frameUrl: TAB_URL, src: null, player: 'one' },
+      [TAB_URL]
+    ],
     ['the popup', 'popup', [TAB_URL, EMBED]]
   ])('from %s names the right pages', async (_name, from, pages) => {
     const r = rig()
@@ -304,7 +317,7 @@ describe('the question about a tab', () => {
   it('never names a page twice, also not in two ways of writing it', async () => {
     const tab = { ...TAB, url: 'https://WWW.video.test:443/a/../watch?v=1' }
     const r = rig()
-    const inFrame = await asked(r, { frameId: 3, frameUrl: TAB_URL, src: null }, tab)
+    const inFrame = await asked(r, { frameId: 3, frameUrl: TAB_URL, src: null, player: 'one' }, tab)
     expect(inFrame.message).toMatchObject({ tab: TAB_URL, pages: [TAB_URL] })
     r.state.players = { 3: TAB_URL }
     expect((await asked(r, 'popup', tab)).message.pages).toEqual([TAB_URL])
@@ -325,7 +338,12 @@ describe('the question about a tab', () => {
       { ...FILE, frameId: 3, initiator: null }
     ]
     r.state.players = { 3: addressOf(9000) }
-    const from: AskedFrom = { frameId: 3, frameUrl: addressOf(9000), src: addressOf(9000) }
+    const from: AskedFrom = {
+      frameId: 3,
+      frameUrl: addressOf(9000),
+      src: addressOf(9000),
+      player: 'one'
+    }
     const { message } = await asked(r, from)
     expect(message.pages).toEqual([TAB_URL])
     expect(message.media.map((one) => [one.kind, one.from])).toEqual([
@@ -342,7 +360,7 @@ describe('the question about a tab', () => {
     const url = `https://long.test/${'ก'.repeat(1000)}`
     r.state.notes = [{ ...FILE, url }]
     r.state.players = { 3: url }
-    const { message } = await asked(r, { frameId: 3, frameUrl: url, src: url })
+    const { message } = await asked(r, { frameId: 3, frameUrl: url, src: url, player: 'one' })
     expect(message).toMatchObject({ pages: [TAB_URL], media: [], here: null })
   })
 
@@ -369,7 +387,7 @@ describe('the question about a tab', () => {
       )
     r.cookies = { [longest(200)]: cookies(200), [longest(201)]: cookies(201) }
     const tab = { ...TAB, url: longest(200), title: '"'.repeat(400) }
-    const from: AskedFrom = { frameId: 1, frameUrl: longest(201), src: longest(202) }
+    const from: AskedFrom = { frameId: 1, frameUrl: longest(201), src: longest(202), player: 'one' }
     const { message } = await asked(r, from, tab)
     // The size is looked at where the message goes out, in rig().
     expect(message).toMatchObject({ pages: [longest(201), longest(200)], here: 0 })
@@ -380,7 +398,7 @@ describe('the question about a tab', () => {
 
 describe("what the button's own player plays", () => {
   function playing(src: string | null, frameId = 0, frameUrl: string | null = TAB_URL): AskedFrom {
-    return { frameId, frameUrl, src }
+    return { frameId, frameUrl, src, player: 'one' }
   }
 
   it.each<[string, string | null, number | null]>([
@@ -539,7 +557,7 @@ describe("what the button's own player plays", () => {
 
 describe('the login', () => {
   const HOST_ONLY = cookie({ domain: 'www.video.test', hostOnly: true, name: 'own' })
-  const FROM_EMBED: AskedFrom = { frameId: 3, frameUrl: EMBED, src: null }
+  const FROM_EMBED: AskedFrom = { frameId: 3, frameUrl: EMBED, src: null, player: 'one' }
 
   it('is every cookie of the page, when its site is on the list', async () => {
     const r = rig()
@@ -580,7 +598,7 @@ describe('the login', () => {
     const deep = cookie({ path: '/frame' })
     const other = cookie({ name: 'other' })
     r.cookies = { [frame]: [cookie(), wide, own, deep], [TAB_URL]: [other, own, wide, cookie()] }
-    const { message } = await asked(r, { frameId: 3, frameUrl: frame, src: null })
+    const { message } = await asked(r, { frameId: 3, frameUrl: frame, src: null, player: 'one' })
     expect(message.login).toEqual([cookie(), wide, own, deep, other].map(siteCookie))
   })
 

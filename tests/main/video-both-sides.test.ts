@@ -13,9 +13,12 @@ import type { Peer } from '../../src/main/capture/messages'
 import { createCapture } from '../../src/main/capture/service'
 import { defaultSettings } from '../../src/main/settings/settings'
 import { createTabSearch } from '../../src/main/video/tab'
+import type { ClickedPlayer } from '../../src/shared/capture'
 
 const TAB_ID = 5
 const NO_VIDEO = 'No video found on this page'
+const SEVERAL =
+  'This page has several videos. Open the one you want on its own page and press the button there.'
 
 function asJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
@@ -37,8 +40,8 @@ interface World {
   file(url: string, frameId?: number): Promise<void>
   /** Somebody presses the button of a player, or opens the popup. */
   find(from: AskedFrom, title?: string): Promise<VideoList>
-  /** Picks the row chosen first, or another one, and says which address is downloaded. */
-  pick(list: VideoList, choice?: number): Promise<string>
+  /** Picks the row that is chosen first, and says which address is downloaded. */
+  pick(list: VideoList, by?: 'popup'): Promise<string>
   /** The addresses the engine was asked about. */
   asked: string[]
 }
@@ -125,10 +128,9 @@ function world(address: string, engine: Engine): World {
     stream: (url, frameId = 0) => seen(url, frameId, 'xmlhttprequest', 'application/x-mpegurl'),
     file: (url, frameId = 0) => seen(url, frameId, 'media', 'video/mp4'),
     find: (from, title = 'The page') => find({ id: TAB_ID, url: tabUrl, title }, from),
-    async pick(list, choice) {
+    async pick(list, by = TAB_ID) {
       if (!list.ok) throw new Error(`nothing to pick: ${list.message}`)
-      const by = TAB_ID
-      const answer = await pick(list.askId, choice ?? list.preferred, by)
+      const answer = await pick(list.askId, list.preferred, by)
       expect(answer.ok).toBe(true)
       return downloads.at(-1) ?? 'nothing'
     },
@@ -136,9 +138,14 @@ function world(address: string, engine: Engine): World {
   }
 }
 
-/** The button over a player in the page itself. */
-function over(frameUrl: string, src: string | null, frameId = 0): AskedFrom {
-  return { frameId, frameUrl, src }
+/** The button over a player, in the page itself when no frame is named. */
+function over(
+  frameUrl: string,
+  src: string | null,
+  frameId = 0,
+  player: ClickedPlayer = 'one'
+): AskedFrom {
+  return { frameId, frameUrl, src, player }
 }
 
 function linesOf(list: VideoList): string[] {
@@ -237,6 +244,54 @@ describe('one of several players', () => {
 
     expect(list).toMatchObject({ title: 'Film 7', lines: ['1080p · MP4'] })
     expect(await w.pick(list)).toBe(FILM)
+  })
+})
+
+describe('a page whose videos nobody can tell apart', () => {
+  it('gives no stream of a feed that a script feeds, but the popup the first', async () => {
+    const FEED = 'https://feed.test/home'
+    const streams = [1, 2, 3].map((n) => `https://cdn.test/${n}/master.m3u8`)
+    const w = world(FEED, Object.fromEntries(streams.map((url) => [url, video(720)])))
+    await w.media.loaded(TAB_ID, FEED)
+    for (const url of streams) await w.stream(url)
+    await w.file('https://cdn.test/click.mp4')
+
+    expect(await w.find(over(FEED, null, 0, 'several'))).toMatchObject({
+      ok: false,
+      message: SEVERAL
+    })
+    expect(linesOf(await w.find('popup'))).toEqual(['720p · MP4', 'click.mp4 · MP4'])
+  })
+
+  const CHANNEL = 'https://video.test/@some/videos'
+  const NEWEST = 'https://video.test/watch?v=newest'
+
+  function channel(count: number): World {
+    const entry = video(1080, {
+      extractor_key: 'Video',
+      title: 'The newest upload',
+      webpage_url: NEWEST
+    })
+    const list = { _type: 'playlist', extractor_key: 'VideoTab', playlist_count: count }
+    return world(CHANNEL, { [CHANNEL]: { ...list, entries: [entry] } })
+  }
+
+  it('does not give the newest video of a channel for a preview on its page', async () => {
+    const w = channel(30)
+    await w.media.loaded(TAB_ID, CHANNEL)
+
+    expect(await w.find(over(CHANNEL, null))).toMatchObject({ ok: false, message: SEVERAL })
+    expect(await w.pick(await w.find('popup'), 'popup')).toBe(NEWEST)
+  })
+
+  it('gives the video of a list that has only that one', async () => {
+    const w = channel(1)
+    await w.media.loaded(TAB_ID, CHANNEL)
+
+    const list = await w.find(over(CHANNEL, null))
+
+    expect(list).toMatchObject({ title: 'The newest upload', lines: ['1080p · MP4'] })
+    expect(await w.pick(list)).toBe(NEWEST)
   })
 })
 

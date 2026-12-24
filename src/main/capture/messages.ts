@@ -142,13 +142,15 @@ function videoMessage(m: Fields): VideoMessage | null {
   if (pages === null || pages.length === 0 || new Set(pages).size < pages.length) return null
   if (media === null) return null
   if (m.here !== null && (here === null || here >= media.length)) return null
+  const { player } = m
+  if (player !== null && player !== 'one' && player !== 'several') return null
   let login: SiteCookie[] | null = null
   if (m.login !== null) {
     if (!Array.isArray(m.login) || m.login.length > MAX_SITE_COOKIES) return null
     const hosts = [tab, ...pages].flatMap((address) => siteOf(address) ?? [])
     login = m.login.flatMap((entry) => siteCookie(entry, hosts) ?? [])
   }
-  return { type: 'video', askId, tab, title, pages, media, here, userAgent, login }
+  return { type: 'video', askId, tab, title, pages, media, here, player, userAgent, login }
 }
 
 /**

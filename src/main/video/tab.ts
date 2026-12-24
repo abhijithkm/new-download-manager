@@ -1,5 +1,11 @@
 /** What can be downloaded from a browser's tab, as one list of qualities and files. */
-import { endingOf, type SiteCookie, type SniffedMedia, type VideoRow } from '../../shared/capture'
+import {
+  endingOf,
+  type ClickedPlayer,
+  type SiteCookie,
+  type SniffedMedia,
+  type VideoRow
+} from '../../shared/capture'
 import { choiceLine, formatBytes, SEPARATOR } from '../../shared/format'
 import type { VideoChoice, VideoQuality } from '../../shared/types'
 import {
@@ -23,6 +29,8 @@ export interface TabAsk {
   media: SniffedMedia[]
   /** The place in media of the file or the stream the clicked player plays. */
   here: number | null
+  /** What is known of the clicked player; null when the popup asks. */
+  player: ClickedPlayer | null
   userAgent: string
   /** Empty when the browser sent no login. */
   cookies: SiteCookie[]
@@ -54,6 +62,8 @@ export interface TabSearch {
 const PROTECTED = "Protected video, can't download"
 const NO_VIDEO = 'No video found on this page'
 const LIVE = 'Live streams are not supported'
+const SEVERAL =
+  'This page has several videos. Open the one you want on its own page and press the button there.'
 const HERE = "This player's file"
 
 const MAX_STREAMS = 2
@@ -178,7 +188,8 @@ function streamQuestion(stream: SniffedMedia, userAgent: string): Omit<Question,
 
 /**
  * The pages, then the first streams, before them the one the clicked player plays. A page that is
- * a file has that file as its row already.
+ * a file has that file as its row already. Of several players nobody can tell whose a stream is:
+ * then none is asked about.
  */
 function questionsFor(ask: TabAsk): Question[] {
   const files = ask.media.filter((m) => m.kind === 'file').map((m) => withoutHash(m.url))
@@ -190,9 +201,15 @@ function questionsFor(ask: TabAsk): Question[] {
   return [
     ...pages.map((url) => ({ url, isPage: true, isHere: false })),
     ...streams
-      .slice(0, MAX_STREAMS)
+      .slice(0, ask.player === 'several' ? 0 : MAX_STREAMS)
       .map(({ media, isHere }) => ({ ...streamQuestion(media, ask.userAgent), isHere }))
   ]
+}
+
+/** Whether what was found in a page can be another video of it than the clicked player's. */
+function canBeAnothers(player: TabAsk['player'], { generic, several }: Found): boolean {
+  if (player === null) return false
+  return generic ? player === 'several' : several
 }
 
 /** One row of the list and what it stands for. */
@@ -325,12 +342,18 @@ export function createTabSearch(deps: {
       let otherReason: string | null = null
       let isProtected = false
       let isLive = false
+      // Whether something is left out because it can be another video's than the clicked player's.
+      let leftOut = ask.player === 'several' && ask.media.some(({ kind }) => kind === 'stream')
       const played = questions.findIndex((question) => question.isHere)
       // In the order of the questions, whichever is answered first. Those after the best are left.
       for (const [i, question] of questions.entries()) {
         // Found already. Only the clicked player's own stream, or a site known by name, is surer.
         if (best !== null && i > played) break
         const heard = await answers[i]
+        if (question.isPage && heard.found !== null && canBeAnothers(ask.player, heard.found)) {
+          leftOut = true
+          continue
+        }
         if (heard.found !== null && !heard.found.live) {
           const isSure = i === played || (question.isPage && !heard.found.generic)
           if (best === null || isSure) best = { question, found: heard.found }
@@ -346,6 +369,10 @@ export function createTabSearch(deps: {
       }
 
       const files = fileEntries(ask)
+      // The other files of the page are no more the clicked player's than what was left out.
+      if (best === null && leftOut && (ask.here === null || files.length === 0)) {
+        return { ok: false, message: SEVERAL, protected: false }
+      }
       if (best === null && files.length === 0) {
         if (isProtected) return { ok: false, message: PROTECTED, protected: true }
         const message = firstPageReason ?? (isLive ? LIVE : (otherReason ?? NO_VIDEO))

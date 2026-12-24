@@ -1033,7 +1033,38 @@ describe('the list', () => {
   ])('asks about the player that plays "%s"', async (currentSrc, src) => {
     const sent = await openList({ 'video-ask': () => new Promise(() => undefined) }, { currentSrc })
     expect(note()).toBe('Looking for video…')
-    expect(sent.at(-1)).toEqual({ type: 'video-ask', src })
+    expect(sent.at(-1)).toEqual({ type: 'video-ask', src, player: 'one' })
+  })
+
+  const FED = { currentSrc: 'blob:https://a.test/1' }
+  const BELOW: Look = { left: 0, top: 5000, currentSrc: 'blob:https://a.test/2' }
+
+  it.each<[string, Look, Look, string]>([
+    ['two fed by a script', FED, BELOW, 'several'],
+    ['two of which the other has no address yet', FED, { ...BELOW, currentSrc: '' }, 'several'],
+    ['one that plays a file, and one fed by a script', {}, BELOW, 'one'],
+    ['one fed by a script, and one that plays a file', FED, { ...BELOW, currentSrc: SRC }, 'one'],
+    ['one and a small preview', FED, { ...BELOW, width: 180, height: 100 }, 'one'],
+    ['one and a video without data', FED, { ...BELOW, readyState: 0 }, 'one']
+  ])(
+    'says whether the clicked player is one of several: %s',
+    async (_name, look, other, player) => {
+      const { sent } = await showButton({ 'video-ask': () => new Promise(() => undefined) }, look)
+      loadVideo(other)
+      click(button())
+      expect(sent.at(-1)).toMatchObject({ type: 'video-ask', player })
+    }
+  )
+
+  it('counts the players that are there at the press', async () => {
+    const { sent } = await showButton({ 'video-ask': () => CHOICES }, FED)
+    const other = loadVideo(BELOW)
+    click(button())
+    await pass(0)
+    other.remove()
+    click(button())
+    const asks = sent.filter(({ type }) => type === 'video-ask')
+    expect(asks.map(({ player }) => player)).toEqual(['several', 'one'])
   })
 
   it('asks once for two quick clicks', async () => {

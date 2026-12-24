@@ -52,6 +52,11 @@ function askAnswerOf(answer: unknown): AskAnswer | null {
   return isList || isReason ? (a as AskAnswer) : null
 }
 
+/** The address a video plays, or null when it is no web address: a script feeds it, or nothing does. */
+function webSrc({ currentSrc }: HTMLVideoElement): string | null {
+  return /^https?:\/\//.test(currentSrc) ? currentSrc : null
+}
+
 /** What the list says after a row was picked, and whether that is a download. */
 function pickAnswerOf(answer: unknown): { started: boolean; note: string } {
   const { ok, message } = fieldsOf(answer)
@@ -313,8 +318,16 @@ export function startVideoButton(
   async function askForList(event: Event): Promise<void> {
     if (!trusted(event) || player === null || protectedVideos.has(player) || waiting) return
     const video = player
-    const src = /^https?:\/\//.test(video.currentSrc) ? video.currentSrc : null
-    const asked = await askWorker(LOOKING, { type: 'video-ask', src })
+    const src = webSrc(video)
+    // Fed by a script, like another player here: then nobody can tell which stream is whose.
+    const isOneOfSeveral =
+      src === null &&
+      videos().some((other) => other !== video && isPlayer(other) && webSrc(other) === null)
+    const asked = await askWorker(LOOKING, {
+      type: 'video-ask',
+      src,
+      player: isOneOfSeveral ? 'several' : 'one'
+    })
     if (asked === null) return
     const answer = askAnswerOf(asked.answer)
     if (answer === null) {

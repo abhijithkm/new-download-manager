@@ -44,6 +44,7 @@ const VIDEO = {
     }
   ],
   here: 1,
+  player: 'one',
   userAgent: 'UA 1',
   login: [
     {
@@ -327,7 +328,9 @@ describe("a question about a tab's video", () => {
     ['a file without a type', { media: [{ ...FILE, mime: null }], here: 0 }],
     ['an empty file', { media: [{ ...FILE, totalBytes: 0 }], here: 0 }],
     ['a player that plays a stream', { here: 0 }],
-    ['no player', { here: null }],
+    ['a player that plays no web address', { here: null }],
+    ['a player that is one of several', { here: null, player: 'several' }],
+    ['the popup asking', { here: null, player: null }],
     ['the first ask id', { askId: 0 }],
     ['no browser name', { userAgent: '' }],
     ['the login switch off', { login: null }],
@@ -375,7 +378,12 @@ describe("a question about a tab's video", () => {
     ['a player of a list without any', { media: [], here: 0 }],
     ['a player before the first entry', { here: -1 }],
     ['a player that is a word every list knows', { here: 'constructor' }],
-    ['no word about the player', { here: undefined }],
+    ['no word about what the player plays', { here: undefined }],
+    ['no word about the player', { player: undefined }],
+    ['a word about the player nobody knows', { player: 'many' }],
+    ['a word about the player that every object knows', { player: 'constructor' }],
+    ['a number of players', { player: 2 }],
+    ['a list of words about the player', { player: ['one'] }],
     ['a browser name holding a line break', { userAgent: 'UA 1\nX-Evil: 1' }],
     ['a browser name of 1025 characters', { userAgent: 'x'.repeat(1025) }],
     ['a login that is text', { login: 'x' }],

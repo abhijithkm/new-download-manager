@@ -162,6 +162,12 @@ export interface SiteCookie {
   value: string
 }
 
+/**
+ * What is known of the player whose button was pressed. several: it plays no web address, and
+ * its document holds another such player, so nobody can tell whose a stream is. one: any other.
+ */
+export type ClickedPlayer = 'one' | 'several'
+
 /** One row of the list a browser shows for a tab's video. */
 export interface VideoRow {
   /** "1080p · MP4 · 58 MB" */
@@ -205,6 +211,8 @@ export type ExtensionMessage =
       media: SniffedMedia[]
       /** The place in media of the file or the stream the clicked player plays. */
       here: number | null
+      /** null: the popup asks, where no player was clicked. */
+      player: ClickedPlayer | null
       userAgent: string
       /** null: the login switch is off for these sites. */
       login: SiteCookie[] | null

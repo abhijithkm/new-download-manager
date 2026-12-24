@@ -77,6 +77,7 @@ const VIDEO = {
     }
   ],
   here: 1,
+  player: 'one',
   userAgent: 'UA 1',
   login: [{ ...LOGIN, domain: '.Video.Test' }]
 }
@@ -626,7 +627,7 @@ describe("a question about a tab's video", () => {
     r.capture.message(p, VIDEO)
     const { tab, title, pages, media } = VIDEO
     expect(r.finds.given).toEqual([
-      { tab, title, pages, media, here: 1, userAgent: 'UA 1', cookies: [LOGIN] }
+      { tab, title, pages, media, here: 1, player: 'one', userAgent: 'UA 1', cookies: [LOGIN] }
     ])
     // Only a look: a shut-down countdown goes on, and nothing is said before there is an answer.
     expect(r.log).toEqual(['find'])

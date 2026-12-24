@@ -24,6 +24,7 @@ describe('foundIn', () => {
       pageUrl: 'https://video.test/watch?v=abc',
       live: false,
       generic: false,
+      several: false,
       choices: [
         { format: '313+140', label: '2160p', height: 2160, totalBytes: null, approximate: false },
         {
@@ -85,6 +86,18 @@ describe('foundIn', () => {
     expect(foundIn({ _type: 'playlist', entries: [] })).toBeNull()
     expect(foundIn({ _type: 'playlist' })).toBeNull()
     expect(foundIn({ _type: 'playlist', entries: [null] })).toBeNull()
+  })
+
+  // What yt-dlp 2026.12.12 says when it is asked for the first entry only: n_entries is 1 then.
+  it.each<[string, Raw, boolean]>([
+    ['of two', { playlist_count: 2, requested_entries: [1] }, true],
+    ['of one', { playlist_count: 1 }, false],
+    ['of a site that does not say how many', { playlist_count: null }, true],
+    ['that does not say it at all', {}, true],
+    ['of something that is no number', { playlist_count: '1' }, true]
+  ])('tells whether a list can hold more than one video: %s', (_name, over, several) => {
+    const entries = [answer([pic('a', 720)], { n_entries: 1, playlist_index: 1 })]
+    expect(foundIn({ _type: 'playlist', entries, ...over })?.several).toBe(several)
   })
 
   it('leaves out protected formats', () => {

@@ -46,6 +46,8 @@ const STREAM_HEADERS = { Referer: 'https://site.test/', 'User-Agent': 'UA 1' }
 const PROTECTED = "Protected video, can't download"
 const NO_VIDEO = 'No video found on this page'
 const LIVE = 'Live streams are not supported'
+const SEVERAL =
+  'This page has several videos. Open the one you want on its own page and press the button there.'
 /** A Malayalam and a Persian word and a family, each held together by joiners. */
 const JOINED =
   '\u0d28\u0d28\u0d4d\u200d\u0d2e \u0645\u06cc\u200c\u0631\u0648\u0645 👨\u200d👩\u200d👧'
@@ -95,6 +97,7 @@ function after(ms: number, answer: Asked): () => Promise<Asked> {
   return () => pause(ms).then(() => answer)
 }
 
+/** An ask of the popup; of the button when it says what the clicked player plays. */
 function tabAsk(over: Partial<TabAsk> = {}): TabAsk {
   return {
     tab: PAGE,
@@ -102,6 +105,7 @@ function tabAsk(over: Partial<TabAsk> = {}): TabAsk {
     pages: [PAGE],
     media: [STREAM, FILE],
     here: null,
+    player: typeof over.here === 'number' ? 'one' : null,
     userAgent: 'UA 1',
     cookies: [],
     ...over
@@ -571,6 +575,99 @@ describe('a clicked player that plays a stream', () => {
   it('is no file: nothing of the list itself is offered', async () => {
     const offer = await rig({}).find({ media: [STREAM], here: 0 })
     expect(offer).toEqual({ ok: false, message: NO_VIDEO, protected: false })
+  })
+})
+
+describe('a page with several videos', () => {
+  const NONE = { ok: false, message: SEVERAL, protected: false }
+
+  /** What the engine says about a page with a list of videos: its first one, and how many. */
+  function listed(count: number | null, reader = 'Youtube', over = {}): Asked {
+    const first = video([1080, 720], { extractor_key: reader, title: 'Newest', webpage_url: FRAME })
+    const entry = first.ok ? { ...(first.answer as object), ...over } : null
+    const extractor_key = reader === 'Generic' ? reader : `${reader}Tab`
+    return {
+      ok: true,
+      answer: { _type: 'playlist', extractor_key, playlist_count: count, entries: [entry] }
+    }
+  }
+
+  describe('that a known site lists', () => {
+    it.each<[string, Asked]>([
+      ['two', listed(2)],
+      ['nobody knows how many', listed(null)],
+      ['some, the first of them live', listed(9, 'Youtube', { is_live: true })]
+    ])('gives the button none of them: %s', async (_name, page) => {
+      const r = rig({ [PAGE]: page })
+      expect(await r.find({ player: 'one', media: [] })).toEqual(NONE)
+      // Somebody else's file says nothing about the clicked player either.
+      expect(await r.find({ player: 'one' })).toEqual(NONE)
+    })
+
+    it('gives the one there is when it is a list of one', async () => {
+      const offer = offered(await rig({ [PAGE]: listed(1) }).find({ player: 'one' }))
+      expect(offer.title).toBe('Newest')
+      expect(offer.rows.map(({ line }) => line)).toEqual(['1080p · MP4', '720p · MP4', FILE_LINE])
+    })
+
+    it('gives the popup the first one', async () => {
+      const offer = offered(await rig({ [PAGE]: listed(2) }).find({ player: null }))
+      expect(offer.title).toBe('Newest')
+    })
+
+    it('leaves the clicked player what is its own: its file, its stream, its frame', async () => {
+      const r = rig({ [PAGE]: listed(2), [STREAM.url]: video([480]) })
+      expect(linesOf(await r.find({ here: 1, media: [STREAM_2, FILE] }))).toEqual([HERE_LINE])
+      expect(linesOf(await r.find({ here: 0, media: [STREAM] }))).toEqual(['480p · MP4'])
+      expect(linesOf(await r.find({ player: 'one', media: [STREAM] }))).toEqual(['480p · MP4'])
+      const inFrame = rig({ [PAGE]: listed(2), [FRAME]: YOUTUBE })
+      const offer = await inFrame.find({ player: 'one', pages: [FRAME, PAGE], media: [] })
+      expect(offered(offer).title).toBe('Site video')
+    })
+  })
+
+  describe('that has several players fed by a script', () => {
+    it.each<[string, Answers, Partial<TabAsk>]>([
+      ['what was only found in the page', { [PAGE]: GENERIC }, { media: [] }],
+      ['the first of what was only found in it', { [PAGE]: listed(3, 'Generic') }, { media: [] }],
+      ['a stream, whosever it is', { [STREAM.url]: video([720]) }, { media: [STREAM, STREAM_2] }],
+      ['files, whosever they are', { [PAGE]: GENERIC }, { media: [FILE] }],
+      [
+        'the reason of the second page',
+        { [FRAME]: GENERIC, [PAGE]: LOGIN },
+        { pages: [FRAME, PAGE], media: [] }
+      ],
+      ['what is live', { [PAGE]: video([720], { extractor_key: 'Generic', is_live: true }) }, {}]
+    ])('does not offer %s', async (_name, answers, over) => {
+      expect(await rig(answers).find({ player: 'several', ...over })).toEqual(NONE)
+    })
+
+    it('starts no program for its streams', async () => {
+      const r = rig()
+      await r.find({ player: 'several', media: [STREAM, STREAM_2, FILE] })
+      expect(r.ask.mock.calls.map(([url]) => url)).toEqual([PAGE])
+    })
+
+    it.each<[string, Partial<TabAsk>]>([
+      ['the page', {}],
+      ['the frame', { pages: [FRAME, PAGE] }]
+    ])('still gives the one video a known site has: %s', async (_name, over) => {
+      const r = rig({ [over.pages?.[0] ?? PAGE]: YOUTUBE, [PAGE]: YOUTUBE })
+      expect(offered(await r.find({ player: 'several', ...over })).title).toBe('Site video')
+    })
+
+    it.each<[string, Asked, string]>([
+      ['nothing', NOT_FOUND, NO_VIDEO],
+      ['a reason', LOGIN, 'This video needs a login']
+    ])('says what the page came to when nothing was left out: %s', async (_name, page, message) => {
+      const offer = await rig({ [PAGE]: page }).find({ player: 'several', media: [] })
+      expect(offer).toEqual({ ok: false, message, protected: false })
+    })
+
+    it('says first that the page is protected', async () => {
+      const offer = await rig({ [PAGE]: GUARDED }).find({ player: 'several' })
+      expect(offer).toEqual({ ok: false, message: PROTECTED, protected: true })
+    })
   })
 })
 
