@@ -3,7 +3,8 @@ import {
   type AppMessage,
   type BrowserName,
   type CaptureRules,
-  type ExtensionMessage
+  type ExtensionMessage,
+  type VideoRow
 } from '../shared/capture'
 import type { LinkStatus } from './decide'
 
@@ -25,6 +26,8 @@ export interface Link {
   status(): LinkStatus
   /** The rules of the app, while the link is connected. */
   rules(): CaptureRules | null
+  /** The link is connected, and its app can be asked about a tab's video. */
+  video(): boolean
   /** false: the link is not connected, and nothing was sent. */
   send(message: ExtensionMessage): boolean
   /** Over once it is known whether the app is there, and after ms at the latest. */
@@ -36,7 +39,7 @@ export interface LinkEnv {
   /** The browser's last error. It can be read only while a listener of the port runs. */
   lastError(): string | undefined
   browser: BrowserName
-  /** The app's answer to an offer. */
+  /** The app's answer to an offer, or to a question about a tab's video. */
   onApp(message: AppMessage): void
   /** The status or the rules are others now. */
   onChange(): void
@@ -62,10 +65,45 @@ function rulesIn(message: Record<string, unknown>): CaptureRules | null {
   return { capture, blockedTypes, minBytes, offSites }
 }
 
+/** The rows of a video list. null when it is no list, or a row has another shape. */
+function rowsIn(value: unknown): VideoRow[] | null {
+  if (!Array.isArray(value)) return null
+  const rows: VideoRow[] = []
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) return null
+    const { line, media } = entry as Record<string, unknown>
+    if (typeof line !== 'string' || (media !== null && typeof media !== 'number')) return null
+    rows.push({ line, media })
+  }
+  return rows
+}
+
+/** What the app says about a tab's video. null when a field has another type. */
+function videoAnswerIn(m: Record<string, unknown>): AppMessage | null {
+  const { askId, message } = m
+  if (typeof askId !== 'number') return null
+  if (m.type === 'videoOffer') {
+    const { title, preferred } = m
+    const rows = rowsIn(m.rows)
+    if (typeof title !== 'string' || rows === null || typeof preferred !== 'number') return null
+    return { type: 'videoOffer', askId, title, rows, preferred }
+  }
+  if (typeof message !== 'string') return null
+  if (m.type === 'videoNone' && typeof m.protected === 'boolean') {
+    return { type: 'videoNone', askId, message, protected: m.protected }
+  }
+  if (m.type === 'videoAdded' && typeof m.ok === 'boolean') {
+    return { type: 'videoAdded', askId, ok: m.ok, message }
+  }
+  return null
+}
+
 export function createLink(env: LinkEnv): Link {
   let port: PortLike | null = null
   let status: LinkStatus = 'app-not-running'
   let rules: CaptureRules | null = null
+  /** The last "state" said the app has video. It counts only while the link is connected. */
+  let video = false
   /** It is known whether the app is there: its rules came, the relay said no, or the port went. */
   let settled = false
   /** Everybody ready() keeps waiting. */
@@ -105,6 +143,8 @@ export function createLink(env: LinkEnv): Link {
         return
       case 'state': {
         const told = rulesIn(m)
+        // Before set(): whoever hears of the change asks for this too.
+        video = m.video === true
         set(told === null ? 'app-not-running' : 'connected', told)
         settle()
         return
@@ -113,6 +153,13 @@ export function createLink(env: LinkEnv): Link {
       case 'declined':
         if (typeof m.offerId === 'number') env.onApp({ type: m.type, offerId: m.offerId })
         return
+      case 'videoOffer':
+      case 'videoNone':
+      case 'videoAdded': {
+        const answer = videoAnswerIn(m)
+        if (answer !== null) env.onApp(answer)
+        return
+      }
       // Anything else is from a newer app: no notice is taken of it.
     }
   }
@@ -159,6 +206,7 @@ export function createLink(env: LinkEnv): Link {
     ensure: open,
     status: () => status,
     rules: () => rules,
+    video: () => status === 'connected' && video,
 
     send(message) {
       if (status !== 'connected' || port === null) return false

@@ -124,6 +124,7 @@ describe('hello', () => {
       {
         type: 'state',
         protocol: 1,
+        video: false,
         capture: true,
         blockedTypes: ['pdf'],
         minBytes: 102400,
@@ -465,7 +466,7 @@ describe('a change of the settings', () => {
     r.peers = [a, b]
     r.change(patch)
     expect(a.sent).toHaveLength(1)
-    expect(a.sent[0]).toMatchObject({ type: 'state', protocol: 1 })
+    expect(a.sent[0]).toMatchObject({ type: 'state', protocol: 1, video: false })
     expect(b.sent).toEqual(a.sent)
   })
 
@@ -478,6 +479,7 @@ describe('a change of the settings', () => {
       {
         type: 'state',
         protocol: 1,
+        video: false,
         capture: true,
         blockedTypes: ['pdf'],
         minBytes: null,

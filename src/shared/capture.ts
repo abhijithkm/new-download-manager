@@ -38,6 +38,12 @@ export const ALT_WINDOW_MS = 5000
 /** A download that started longer ago than this is not a new one. */
 export const NEW_DOWNLOAD_MS = 30000
 
+/** How long a browser waits for the list after it asked about a tab's video. */
+export const VIDEO_ANSWER_MS = 90000
+
+/** How long it waits to hear that a chosen row was added. */
+export const VIDEO_ADD_MS = 20000
+
 export type BrowserName = 'chrome' | 'edge' | 'brave' | 'other'
 /** The browsers the app registers itself with. */
 export type LinkedBrowser = Exclude<BrowserName, 'other'>
@@ -128,6 +134,41 @@ export function ruleAgainst(subject: Subject, rules: CaptureRules): Why | null {
   return null
 }
 
+/** A media answer a browser saw in a tab. */
+export interface SniffedMedia {
+  /** stream: a list of stream pieces (HLS or DASH). file: one whole media file. */
+  kind: 'stream' | 'file'
+  url: string
+  /** In small letters, without parameters. null when the server named none. */
+  mime: string | null
+  totalBytes: number | null
+  /** The page or frame that asked for it. It decides the Referer. */
+  from: string | null
+}
+
+/** One cookie of a site, as the browser holds it. */
+export interface SiteCookie {
+  /** In small letters, without a dot in front. */
+  domain: string
+  /** true: only this very host gets it. */
+  hostOnly: boolean
+  path: string
+  secure: boolean
+  httpOnly: boolean
+  /** Whole seconds since 1970. null: it goes when the browser closes. */
+  expires: number | null
+  name: string
+  value: string
+}
+
+/** One row of the list a browser shows for a tab's video. */
+export interface VideoRow {
+  /** "1080p · MP4 · 58 MB" */
+  line: string
+  /** The row's place in the ask's media list when it is a file the browser saw; null for a quality. */
+  media: number | null
+}
+
 /** From the extension to the app. */
 export type ExtensionMessage =
   | { type: 'hello'; protocol: number; browser: BrowserName }
@@ -151,12 +192,40 @@ export type ExtensionMessage =
   | { type: 'withdraw'; offerId: number }
   | { type: 'later'; url: string; referrer: string | null; cookie: string; userAgent: string }
   | { type: 'site'; host: string; capture: boolean }
+  | {
+      type: 'video'
+      askId: number
+      /** The tab's own address. */
+      tab: string
+      /** The tab's title. */
+      title: string
+      /** What to ask the video engine about, the most likely first. */
+      pages: string[]
+      media: SniffedMedia[]
+      /** The place in media of the file the clicked player plays. */
+      here: number | null
+      userAgent: string
+      /** null: the login switch is off for these sites. */
+      login: SiteCookie[] | null
+    }
+  | {
+      type: 'videoPick'
+      askId: number
+      /** The row's place in the list. */
+      choice: number
+      /** The browser's cookies for the row's file; '' for a quality. */
+      cookie: string
+    }
 
 /** From the app to the extension. */
 export type AppMessage =
-  | ({ type: 'state'; protocol: number } & CaptureRules)
+  /** video: whether this app can be asked about a tab's video. An older app does not say. */
+  | ({ type: 'state'; protocol: number; video: boolean } & CaptureRules)
   | { type: 'accepted'; offerId: number }
   | { type: 'declined'; offerId: number }
+  | { type: 'videoOffer'; askId: number; title: string; rows: VideoRow[]; preferred: number }
+  | { type: 'videoNone'; askId: number; message: string; protected: boolean }
+  | { type: 'videoAdded'; askId: number; ok: boolean; message: string }
 
 /** From the relay to the extension. */
 export type RelayMessage = { type: 'app'; running: boolean }

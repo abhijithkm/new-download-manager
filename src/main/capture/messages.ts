@@ -1,8 +1,11 @@
 import {
   siteName,
+  siteOf,
   type AppMessage,
   type BrowserName,
-  type ExtensionMessage
+  type ExtensionMessage,
+  type SiteCookie,
+  type SniffedMedia
 } from '../../shared/capture'
 
 /** One browser on the other end of the link. */
@@ -17,9 +20,18 @@ const MAX_FILE_NAME = 512
 const MAX_MIME = 200
 const MAX_USER_AGENT = 1024
 const MAX_COOKIE = 65536
+const MAX_TITLE = 300
+const MAX_PAGES = 2
+const MAX_MEDIA = 20
+const MAX_SITE_COOKIES = 300
+/** Of a site's cookie: its name and its value, each. */
+const MAX_COOKIE_TEXT = 4096
+const MAX_COOKIE_PATH = 1024
+const COOKIE_DOMAIN = /^[a-z0-9.-]{1,253}$/
 const BROWSERS: readonly string[] = ['chrome', 'edge', 'brave', 'other']
 
 type Fields = Record<string, unknown>
+type VideoMessage = Extract<ExtensionMessage, { type: 'video' }>
 
 function fieldsOf(raw: unknown): Fields | null {
   return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Fields) : null
@@ -56,6 +68,85 @@ function webAddress(value: unknown): string | null {
     return null
   }
   return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null
+}
+
+/** A list of at most max entries, each as check gives it back. null when check refuses one. */
+function listOf<T>(value: unknown, max: number, check: (entry: unknown) => T | null): T[] | null {
+  if (!Array.isArray(value) || value.length > max) return null
+  const checked: T[] = []
+  for (const entry of value) {
+    const one = check(entry)
+    if (one === null) return null
+    checked.push(one)
+  }
+  return checked
+}
+
+function sniffedMedia(raw: unknown): SniffedMedia | null {
+  const m = fieldsOf(raw)
+  if (m === null || (m.kind !== 'stream' && m.kind !== 'file')) return null
+  const url = webAddress(m.url)
+  const mime = m.mime === null ? null : plainText(m.mime, MAX_MIME)
+  const totalBytes = m.totalBytes === null ? null : count(m.totalBytes)
+  const from = m.from === null ? null : webAddress(m.from)
+  if (url === null) return null
+  if (m.mime !== null && mime === null) return null
+  if (m.totalBytes !== null && totalBytes === null) return null
+  if (m.from !== null && from === null) return null
+  return { kind: m.kind, url, mime: mime === null ? null : mime.toLowerCase(), totalBytes, from }
+}
+
+/** Whether a browser would send a cookie of this domain to this host. */
+function reaches(host: string, domain: string, hostOnly: boolean): boolean {
+  if (hostOnly) return host === domain
+  // A dot inside: a cookie for everything under "com" is no site's cookie.
+  return /[^.]\.[^.]/.test(domain) && (host === domain || host.endsWith(`.${domain}`))
+}
+
+/**
+ * A cookie that one of these hosts would get, else null. It ends up as a line in a file
+ * whose fields are parted by tabs: a control character in it could write a line of its own.
+ */
+function siteCookie(raw: unknown, hosts: string[]): SiteCookie | null {
+  const m = fieldsOf(raw)
+  if (m === null) return null
+  const { hostOnly, secure, httpOnly } = m
+  if (typeof hostOnly !== 'boolean') return null
+  if (typeof secure !== 'boolean' || typeof httpOnly !== 'boolean') return null
+  if (typeof m.domain !== 'string') return null
+  const domain = m.domain.replace(/^\./, '').toLowerCase()
+  if (!COOKIE_DOMAIN.test(domain)) return null
+  if (!hosts.some((host) => reaches(host, domain, hostOnly))) return null
+  const path = plainText(m.path, MAX_COOKIE_PATH)
+  const name = plainText(m.name, MAX_COOKIE_TEXT)
+  const value = plainText(m.value, MAX_COOKIE_TEXT)
+  const expires = typeof m.expires === 'number' ? count(Math.floor(m.expires)) : null
+  if (path === null || !path.startsWith('/')) return null
+  if (name === null || name === '' || value === null) return null
+  if (m.expires !== null && expires === null) return null
+  return { domain, hostOnly, path, secure, httpOnly, expires, name, value }
+}
+
+/** A question about a tab's video. Only a cookie may be left out of it; the rest is right or refused. */
+function videoMessage(m: Fields): VideoMessage | null {
+  const askId = count(m.askId)
+  const tab = webAddress(m.tab)
+  const title = plainText(m.title, MAX_TITLE)
+  const pages = listOf(m.pages, MAX_PAGES, webAddress)
+  const media = listOf(m.media, MAX_MEDIA, sniffedMedia)
+  const here = m.here === null ? null : count(m.here)
+  const userAgent = plainText(m.userAgent, MAX_USER_AGENT)
+  if (askId === null || tab === null || title === null || userAgent === null) return null
+  if (pages === null || pages.length === 0 || new Set(pages).size < pages.length) return null
+  if (media === null) return null
+  if (m.here !== null && (here === null || media[here]?.kind !== 'file')) return null
+  let login: SiteCookie[] | null = null
+  if (m.login !== null) {
+    if (!Array.isArray(m.login) || m.login.length > MAX_SITE_COOKIES) return null
+    const hosts = [tab, ...pages].flatMap((address) => siteOf(address) ?? [])
+    login = m.login.flatMap((entry) => siteCookie(entry, hosts) ?? [])
+  }
+  return { type: 'video', askId, tab, title, pages, media, here, userAgent, login }
 }
 
 /**
@@ -116,6 +207,15 @@ export function parseMessage(raw: unknown): ExtensionMessage | null {
       if (host === null || typeof m.capture !== 'boolean') return null
       return { type: 'site', host, capture: m.capture }
     }
+    case 'video':
+      return videoMessage(m)
+    case 'videoPick': {
+      const askId = count(m.askId)
+      const choice = count(m.choice)
+      const cookie = plainText(m.cookie, MAX_COOKIE)
+      if (askId === null || choice === null || cookie === null) return null
+      return { type: 'videoPick', askId, choice, cookie }
+    }
     default:
       return null
   }
@@ -128,4 +228,15 @@ export function parseMessage(raw: unknown): ExtensionMessage | null {
 export function offerIdOf(raw: unknown): number | null {
   const m = fieldsOf(raw)
   return m !== null && m.type === 'offer' ? count(m.offerId) : null
+}
+
+/**
+ * What a message about a tab's video was about, also one parseMessage refuses. The
+ * browser waits for an answer to it, so a refused one is answered too.
+ */
+export function askOf(raw: unknown): { type: 'video' | 'videoPick'; askId: number } | null {
+  const m = fieldsOf(raw)
+  if (m === null || (m.type !== 'video' && m.type !== 'videoPick')) return null
+  const askId = count(m.askId)
+  return askId === null ? null : { type: m.type, askId }
 }

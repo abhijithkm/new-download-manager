@@ -79,7 +79,7 @@ export function createCapture(deps: CaptureDeps): Capture {
   }
 
   function state(): AppMessage {
-    return { type: 'state', protocol: PROTOCOL, ...captureRules(deps.settings()) }
+    return { type: 'state', protocol: PROTOCOL, video: false, ...captureRules(deps.settings()) }
   }
 
   function drop(id: number): void {

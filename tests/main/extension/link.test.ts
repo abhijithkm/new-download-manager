@@ -27,6 +27,8 @@ interface Rig {
   port(): FakePort
   toApp: AppMessage[]
   changes: number
+  /** Set: called at every change, while it is told. */
+  onChange?: () => void
   /** Set: connect() fails. */
   refuse: boolean
 }
@@ -78,7 +80,10 @@ function rig(): Rig {
     lastError: () => lastError,
     browser: 'edge',
     onApp: (message) => void r.toApp.push(message),
-    onChange: () => r.changes++,
+    onChange: () => {
+      r.changes++
+      r.onChange?.()
+    },
     setTimeout: (cb, ms) => setTimeout(cb, ms),
     clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>)
   })
@@ -190,6 +195,65 @@ describe('opening the port', () => {
     r.port().say(STATE)
     expect(r.link.status()).toBe('connected')
     expect(r.ports).toHaveLength(1)
+  })
+})
+
+describe('video()', () => {
+  it('is true once the app has said it has video', () => {
+    const r = rig()
+    expect(r.link.video()).toBe(false)
+    r.link.ensure()
+    r.port().say(RUNNING)
+    expect(r.link.video()).toBe(false)
+    r.port().say({ ...STATE, video: true })
+    expect(r.link.video()).toBe(true)
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['says it has none', { ...STATE, video: false }],
+    ['says so in words', { ...STATE, video: 'yes' }],
+    ['is older and says nothing about it', STATE],
+    ['speaks another protocol', { ...STATE, protocol: 2, video: true }]
+  ])('is false when the app %s', (_name, state) => {
+    const r = rig()
+    r.link.ensure()
+    r.port().say(RUNNING)
+    r.port().say(state)
+    expect(r.link.video()).toBe(false)
+  })
+
+  it('is what the last rules said, also when those say it is gone', () => {
+    const r = connected()
+    r.port().say({ ...STATE, video: true })
+    r.port().say(STATE)
+    expect(r.link.video()).toBe(false)
+  })
+
+  it('is false again once the relay says the app went away, until the app says it anew', () => {
+    const r = connected()
+    r.port().say({ ...STATE, video: true })
+    r.port().say(AWAY)
+    expect(r.link.video()).toBe(false)
+    r.port().say(RUNNING)
+    expect(r.link.video()).toBe(false)
+    r.port().say(STATE)
+    expect(r.link.video()).toBe(false)
+  })
+
+  it('is false once the port has gone', () => {
+    const r = connected()
+    r.port().say({ ...STATE, video: true })
+    r.port().drop(EXITED)
+    expect(r.link.video()).toBe(false)
+  })
+
+  it('is already the new one when the change is told', () => {
+    const r = connected()
+    const seen: boolean[] = []
+    r.onChange = () => seen.push(r.link.video())
+    r.port().say({ ...STATE, video: true })
+    r.port().say(AWAY)
+    expect(seen).toEqual([true, false])
   })
 })
 
@@ -432,6 +496,69 @@ describe('what the app says', () => {
       { type: 'accepted', offerId: 3 },
       { type: 'declined', offerId: 4 }
     ])
+  })
+
+  it("hands on what it says about a tab's video", () => {
+    const r = connected()
+    const offer = {
+      type: 'videoOffer',
+      askId: 7,
+      title: 'My clip',
+      rows: [
+        { line: "This player's file · MP4 · 5 MB", media: 1 },
+        { line: '1080p · MP4 · 58 MB', media: null }
+      ],
+      preferred: 0
+    }
+    const none = {
+      type: 'videoNone',
+      askId: 8,
+      message: 'No video found on this page',
+      protected: false
+    }
+    const added = { type: 'videoAdded', askId: 7, ok: true, message: '' }
+    for (const message of [offer, none, added]) r.port().say(message)
+    expect(r.toApp).toEqual([offer, none, added])
+  })
+
+  it('hands on nothing the app was not asked for', () => {
+    const r = connected()
+    const offer = { type: 'videoOffer', askId: 7, title: '', rows: [], preferred: 0 }
+    r.port().say({ ...offer, extra: 1, rows: [{ line: 'x', media: null, extra: 1 }] })
+    expect(r.toApp).toEqual([{ ...offer, rows: [{ line: 'x', media: null }] }])
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['whose rows are no list', { rows: 'x' }],
+    ['with a row that is nothing', { rows: [null] }],
+    ['with a row without a line', { rows: [{ media: null }] }],
+    ['with a row that names its place in words', { rows: [{ line: 'x', media: '1' }] }],
+    ['with a row that does not say what it is', { rows: [{ line: 'x' }] }],
+    ['without an ask id', { askId: undefined }],
+    ['without a title', { title: undefined }],
+    ['without a first choice', { preferred: undefined }]
+  ])('takes no notice of a list %s', (_name, over) => {
+    const r = connected()
+    const offer = { type: 'videoOffer', askId: 7, title: 'x', rows: [], preferred: 0 }
+    expect(() => r.port().say({ ...offer, ...over })).not.toThrow()
+    expect(r.toApp).toEqual([])
+    expect(r.link.status()).toBe('connected')
+  })
+
+  it.each<[string, unknown]>([
+    ['a "no video" without a message', { type: 'videoNone', askId: 7, protected: false }],
+    ['a "no video" without an ask id', { type: 'videoNone', message: 'x', protected: false }],
+    [
+      'a "no video" that is 1 protected',
+      { type: 'videoNone', askId: 7, message: '', protected: 1 }
+    ],
+    ['an "added" that is 1 ok', { type: 'videoAdded', askId: 7, ok: 1, message: '' }],
+    ['an "added" without a message', { type: 'videoAdded', askId: 7, ok: true }],
+    ['an "added" whose ask id is text', { type: 'videoAdded', askId: '7', ok: true, message: '' }]
+  ])('takes no notice of %s', (_name, message) => {
+    const r = connected()
+    expect(() => r.port().say(message)).not.toThrow()
+    expect(r.toApp).toEqual([])
   })
 
   it('keeps the rules and the notices of the relay to itself', () => {
