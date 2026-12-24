@@ -20,6 +20,10 @@ declare namespace chrome {
       id?: string
       /** The address of the page or frame that sent it. The browser sets it, not the page. */
       url?: string
+      /** The tab that page is in. Not there for the popup. */
+      tab?: tabs.Tab
+      /** Which frame of the tab it is: 0 is the page itself. */
+      frameId?: number
     }
 
     /** This extension's own ID. */
@@ -79,7 +83,16 @@ declare namespace chrome {
     interface Cookie {
       name: string
       value: string
+      /** With a dot in front, unless only this very host gets it. */
+      domain: string
+      hostOnly: boolean
       path: string
+      secure: boolean
+      httpOnly: boolean
+      /** It goes when the browser closes, and has no expirationDate. */
+      session: boolean
+      /** Seconds since 1970, with a fraction. */
+      expirationDate?: number
     }
 
     function getAll(details: { url: string }): Promise<Cookie[]>
@@ -103,10 +116,66 @@ declare namespace chrome {
 
   namespace tabs {
     interface Tab {
+      id?: number
       url?: string
+      title?: string
     }
 
     function query(query: { active: boolean; currentWindow: boolean }): Promise<Tab[]>
+    /** Rejects when there is no such tab. */
+    function get(tabId: number): Promise<Tab>
+
+    const onRemoved: Event<(tabId: number) => void>
+    const onReplaced: Event<(addedTabId: number, removedTabId: number) => void>
+  }
+
+  namespace webRequest {
+    interface ResponseDetails {
+      /** -1 for a request of no tab. */
+      tabId: number
+      frameId: number
+      /** The origin that asked. */
+      initiator?: string
+      url: string
+      type: string
+      statusCode: number
+      /** Only with the extra 'responseHeaders'. */
+      responseHeaders?: { name: string; value?: string }[]
+    }
+
+    const onResponseStarted: {
+      addListener(
+        listener: (details: ResponseDetails) => void,
+        filter: { urls: string[]; types: string[] },
+        extras: string[]
+      ): void
+    }
+  }
+
+  namespace webNavigation {
+    interface NavigationDetails {
+      tabId: number
+      /** 0 is the page itself. */
+      frameId: number
+      url: string
+    }
+
+    const onCommitted: Event<(details: NavigationDetails) => void>
+    const onHistoryStateUpdated: Event<(details: NavigationDetails) => void>
+    const onReferenceFragmentUpdated: Event<(details: NavigationDetails) => void>
+  }
+
+  namespace storage {
+    interface StorageArea {
+      /** An object with the key in it, when something is kept under it. */
+      get(key: string): Promise<Record<string, unknown>>
+      set(items: Record<string, unknown>): Promise<void>
+      remove(key: string): Promise<void>
+    }
+
+    /** Outlives the worker, and goes when the browser closes. */
+    const session: StorageArea
+    const local: StorageArea
   }
 }
 

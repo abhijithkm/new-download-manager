@@ -8,6 +8,8 @@ const RUNNING = { type: 'app', running: true }
 const AWAY = { type: 'app', running: false }
 const RULES = { capture: true, blockedTypes: [], minBytes: null, offSites: [] }
 const STATE = { type: 'state', protocol: 1, ...RULES }
+/** An app that can be asked about a tab's video says so. */
+const VIDEO_STATE = { ...STATE, video: true }
 const HELLO = { type: 'hello', protocol: 1, browser: 'edge' }
 const MENU = { id: 'later', title: 'Download later', contexts: ['link'], enabled: false }
 const LINK = {
@@ -25,12 +27,44 @@ interface Sender {
   url?: string
   /** Set when that page is in a tab: a web page with the extension's script in it, or the popup opened as a page. */
   tab?: object
+  /** Which frame of the tab it is; 0 is the page itself. */
+  frameId?: number
 }
 
 /** The extension's own popup. */
 const POPUP: Sender = { id: SELF, url: `chrome-extension://${SELF}/popup.html` }
 /** The extension's script inside a web page. */
 const PAGE: Sender = { id: SELF, tab: {}, url: 'https://page.test/dl' }
+
+const WATCH = 'https://www.video.test/watch?v=1'
+/** A tab with a video in it, as the browser describes it. */
+const VIDEO_TAB = { id: 5, url: WATCH, title: 'My clip' }
+/** The extension's script in that tab's page. */
+const PLAYER: Sender = { id: SELF, tab: VIDEO_TAB, frameId: 0, url: WATCH }
+/** The popup, opened as a page in a tab of its own. */
+const POPUP_TAB: Sender = { ...POPUP, tab: { id: 9, url: POPUP.url, title: 'Popup' }, frameId: 0 }
+/** The browser starts to get the list of a stream for that tab. */
+const STREAM = {
+  tabId: 5,
+  frameId: 0,
+  initiator: 'https://www.video.test',
+  url: 'https://cdn.test/master.m3u8',
+  type: 'xmlhttprequest',
+  statusCode: 200,
+  responseHeaders: [{ name: 'Content-Type', value: 'application/x-mpegurl' }]
+}
+const STREAM_NOTE = {
+  kind: 'stream',
+  url: 'https://cdn.test/master.m3u8',
+  mime: 'application/x-mpegurl',
+  totalBytes: null,
+  frameId: 0,
+  initiator: 'https://www.video.test'
+}
+const OUT_OF_DATE = {
+  ok: false,
+  message: 'That list is out of date. Press the button again.'
+}
 
 interface FakePort {
   posted: unknown[]
@@ -42,6 +76,25 @@ interface FakePort {
   say(message: unknown): void
   /** The port goes, with this as the browser's last error. */
   drop(error?: string): void
+}
+
+type TabEvent =
+  | 'onResponseStarted'
+  | 'onCommitted'
+  | 'onHistoryStateUpdated'
+  | 'onReferenceFragmentUpdated'
+  | 'onRemoved'
+  | 'onReplaced'
+
+/** One part of the browser's storage. */
+function storageArea(kept: Map<string, unknown>): object {
+  return {
+    get: async (key: string) => (kept.has(key) ? { [key]: kept.get(key) } : {}),
+    set: async (items: object) => {
+      for (const [key, value] of Object.entries(items)) kept.set(key, value)
+    },
+    remove: async (key: string) => void kept.delete(key)
+  }
 }
 
 /** A hand-made browser: it records what the extension asks of it, and fires its events. */
@@ -58,10 +111,21 @@ interface Browser {
   menuError: string | undefined
   /** Errors of the browser nobody read. The browser reports those. */
   unchecked: string[]
-  cookies: { name: string; value: string; path: string }[]
+  cookies: { name: string; value: string; path: string; [more: string]: unknown }[]
   cookiesAskedFor: string[]
   cancelled: number[]
   erased: unknown[]
+  /** What the storage holds: gone with the browser, and kept. */
+  session: Map<string, unknown>
+  local: Map<string, unknown>
+  /** What tabs.get finds, by the tab's number. */
+  tabs: Record<number, object>
+  /** What the listener for responses was registered with. */
+  watching: unknown[][]
+  /** How many listeners each event of a tab has. */
+  listeners(): Record<TabEvent, number>
+  /** An event of a tab. */
+  fire(event: TabEvent, ...args: unknown[]): void
   startup(): void
   installed(): void
   download(item: unknown, suggest: Suggest): unknown
@@ -79,6 +143,17 @@ function fakeBrowser(): Browser {
     click: [] as ((info: unknown) => void)[],
     message: [] as ((message: unknown, sender: Sender, respond: Respond) => unknown)[]
   }
+  const onTab: Record<TabEvent, ((...args: unknown[]) => void)[]> = {
+    onResponseStarted: [],
+    onCommitted: [],
+    onHistoryStateUpdated: [],
+    onReferenceFragmentUpdated: [],
+    onRemoved: [],
+    onReplaced: []
+  }
+  const tabEvent = (name: TabEvent): object => ({
+    addListener: (cb: (...args: unknown[]) => void) => void onTab[name].push(cb)
+  })
 
   function fakePort(): FakePort {
     const heard: ((message: unknown) => void)[] = []
@@ -124,6 +199,15 @@ function fakeBrowser(): Browser {
     cookiesAskedFor: [],
     cancelled: [],
     erased: [],
+    session: new Map(),
+    local: new Map(),
+    tabs: { 5: VIDEO_TAB },
+    watching: [],
+    listeners: () =>
+      Object.fromEntries(
+        Object.entries(onTab).map(([name, listeners]) => [name, listeners.length])
+      ) as Record<TabEvent, number>,
+    fire: (event, ...args) => onTab[event].forEach((cb) => cb(...args)),
     startup: () => on.startup.forEach((cb) => cb()),
     installed: () => on.installed.forEach((cb) => cb()),
     download: (item, suggest) => on.download.map((cb) => cb(item, suggest))[0],
@@ -179,7 +263,29 @@ function fakeBrowser(): Browser {
         menuDone('update', callback)
       },
       onClicked: { addListener: (cb: (info: unknown) => void) => void on.click.push(cb) }
-    }
+    },
+    tabs: {
+      async get(id: number) {
+        if (!b.tabs[id]) throw new Error(`No tab with id: ${id}.`)
+        return b.tabs[id]
+      },
+      onRemoved: tabEvent('onRemoved'),
+      onReplaced: tabEvent('onReplaced')
+    },
+    webNavigation: {
+      onCommitted: tabEvent('onCommitted'),
+      onHistoryStateUpdated: tabEvent('onHistoryStateUpdated'),
+      onReferenceFragmentUpdated: tabEvent('onReferenceFragmentUpdated')
+    },
+    webRequest: {
+      onResponseStarted: {
+        addListener(cb: (...args: unknown[]) => void, ...rest: unknown[]) {
+          onTab.onResponseStarted.push(cb)
+          b.watching.push(rest)
+        }
+      }
+    },
+    storage: { session: storageArea(b.session), local: storageArea(b.local) }
   } as unknown as typeof chrome
   return b
 }
@@ -192,11 +298,11 @@ function start(): Browser {
 }
 
 /** A browser whose link to the app stands. */
-function connected(): Browser {
+function connected(state: object = STATE): Browser {
   const b = start()
   b.startup()
   b.port().say(RUNNING)
-  b.port().say(STATE)
+  b.port().say(state)
   return b
 }
 
@@ -219,7 +325,39 @@ function item(over: Record<string, unknown> = {}): Record<string, unknown> {
 
 /** Lets what waits on an answer of the browser run. Timers are fake, so nothing here waits on one. */
 async function flush(): Promise<void> {
-  for (let i = 0; i < 20; i++) await Promise.resolve()
+  for (let i = 0; i < 40; i++) await Promise.resolve()
+}
+
+/** Sends a message and gives back everything it is answered with. */
+async function answers(b: Browser, message: unknown, sender: Sender): Promise<unknown[]> {
+  const respond = vi.fn()
+  const later = b.message(message, sender, respond)
+  await flush()
+  // Only an answer that was announced reaches whoever asked.
+  if (respond.mock.calls.length > 0) expect(later).toBe(true)
+  return respond.mock.calls.map((call) => call[0])
+}
+
+/** The newest question about a tab's video that went out. */
+function videoAsk(b: Browser): Record<string, unknown> & { askId: number } {
+  const asks = b.port().posted.filter((m) => (m as { type: string }).type === 'video')
+  if (asks.length === 0) throw new Error('no question went out')
+  return asks.at(-1) as Record<string, unknown> & { askId: number }
+}
+
+/** Asks for the list of a tab's video, which the app gives. Returns the number of the ask. */
+async function listed(b: Browser, message: unknown, sender: Sender): Promise<number> {
+  const respond = vi.fn()
+  b.message(message, sender, respond)
+  await flush()
+  const { askId } = videoAsk(b)
+  const rows = [{ line: '1080p · MP4', media: null }]
+  b.port().say({ type: 'videoOffer', askId, title: 'My clip', rows, preferred: 0 })
+  await flush()
+  expect(respond.mock.calls).toEqual([
+    [{ ok: true, askId, title: 'My clip', lines: ['1080p · MP4'], preferred: 0 }]
+  ])
+  return askId
 }
 
 /** The id of the offer that went out on the newest port. */
@@ -458,7 +596,7 @@ describe("a message from the extension's own popup", () => {
     expect(respond).not.toHaveBeenCalled()
     b.port().drop(NOT_FOUND)
     await flush()
-    expect(respond.mock.calls).toEqual([[{ status: 'not-linked', rules: null }]])
+    expect(respond.mock.calls).toEqual([[{ status: 'not-linked', rules: null, video: false }]])
   })
 
   it('asking for the status of a connected link is answered with the rules of the app', async () => {
@@ -466,7 +604,14 @@ describe("a message from the extension's own popup", () => {
     const respond = vi.fn()
     b.message({ type: 'status' }, POPUP, respond)
     await flush()
-    expect(respond.mock.calls).toEqual([[{ status: 'connected', rules: RULES }]])
+    expect(respond.mock.calls).toEqual([[{ status: 'connected', rules: RULES, video: false }]])
+  })
+
+  it('asking for the status also hears whether the app has video', async () => {
+    const b = connected(VIDEO_STATE)
+    expect(await answers(b, { type: 'status' }, POPUP)).toEqual([
+      { status: 'connected', rules: RULES, video: true }
+    ])
   })
 
   it('asking for the status is answered as well when the popup is open in a tab', async () => {
@@ -474,7 +619,7 @@ describe("a message from the extension's own popup", () => {
     const respond = vi.fn()
     expect(b.message({ type: 'status' }, { ...POPUP, tab: {} }, respond)).toBe(true)
     await flush()
-    expect(respond.mock.calls).toEqual([[{ status: 'connected', rules: RULES }]])
+    expect(respond.mock.calls).toEqual([[{ status: 'connected', rules: RULES, video: false }]])
   })
 
   it('switching capture for a site goes on to the app', () => {
@@ -541,5 +686,418 @@ describe('a message from anybody else', () => {
     await flush()
     expect(suggest).not.toHaveBeenCalled()
     expect(b.port().posted[1]).toMatchObject({ type: 'offer' })
+  })
+})
+
+describe('what a tab is answered', () => {
+  const LONG = `${WATCH}&x=${'x'.repeat(9000)}`
+
+  /** The notes in the browser's session storage for tab 5. */
+  function notes(b: Browser): unknown {
+    return (b.session.get('tab:5') as { notes: unknown } | undefined)?.notes
+  }
+
+  it('is listened to from the moment the worker starts, and only for what can be media', () => {
+    const b = start()
+    expect(b.watching).toEqual([
+      [
+        {
+          urls: ['http://*/*', 'https://*/*'],
+          types: ['main_frame', 'sub_frame', 'object', 'xmlhttprequest', 'media', 'other']
+        },
+        ['responseHeaders']
+      ]
+    ])
+    expect(b.listeners()).toEqual({
+      onResponseStarted: 1,
+      onCommitted: 1,
+      onHistoryStateUpdated: 1,
+      onReferenceFragmentUpdated: 1,
+      onRemoved: 1,
+      onReplaced: 1
+    })
+  })
+
+  it('is noted in the session storage when it is media', async () => {
+    const b = start()
+    b.fire('onResponseStarted', STREAM)
+    b.fire('onResponseStarted', { ...STREAM, tabId: -1 })
+    b.fire('onResponseStarted', { ...STREAM, tabId: 6, responseHeaders: [], url: WATCH })
+    await flush()
+    expect(notes(b)).toEqual([STREAM_NOTE])
+    expect([...b.session.keys()]).toEqual(['tab:5'])
+    // Nothing of this needs the app.
+    expect(b.hosts).toEqual([])
+  })
+
+  it.each<[string, TabEvent, unknown[], number]>([
+    ['goes when a page is loaded', 'onCommitted', [{ tabId: 5, frameId: 0, url: WATCH }], 0],
+    [
+      'goes when the page has too long an address',
+      'onCommitted',
+      [{ tabId: 5, frameId: 0, url: LONG }],
+      0
+    ],
+    [
+      'stays when a frame is loaded',
+      'onCommitted',
+      [{ tabId: 5, frameId: 3, url: 'https://a.test/' }],
+      1
+    ],
+    [
+      'stays when another tab loads a page',
+      'onCommitted',
+      [{ tabId: 6, frameId: 0, url: WATCH }],
+      1
+    ],
+    [
+      'goes when a page moves on to another path',
+      'onHistoryStateUpdated',
+      [{ tabId: 5, frameId: 0, url: 'https://www.video.test/other' }],
+      0
+    ],
+    [
+      'stays when a frame moves on',
+      'onHistoryStateUpdated',
+      [{ tabId: 5, frameId: 3, url: 'https://www.video.test/other' }],
+      1
+    ],
+    [
+      'stays when only the part after the # changes',
+      'onReferenceFragmentUpdated',
+      [{ tabId: 5, frameId: 0, url: `${WATCH}#t=5` }],
+      1
+    ],
+    [
+      'stays when a frame changes the part after its #',
+      'onReferenceFragmentUpdated',
+      [{ tabId: 5, frameId: 3, url: 'https://a.test/#1' }],
+      1
+    ]
+  ])('%s', async (_name, event, args, left) => {
+    const b = start()
+    b.fire('onCommitted', { tabId: 5, frameId: 0, url: WATCH })
+    b.fire('onResponseStarted', STREAM)
+    await flush()
+    b.fire(event, ...args)
+    await flush()
+    expect(notes(b)).toHaveLength(left)
+    expect(JSON.stringify([...b.session])).not.toContain('xxxxxxxxxx')
+  })
+
+  it('is forgotten when the tab is closed', async () => {
+    const b = start()
+    b.fire('onResponseStarted', STREAM)
+    await flush()
+    b.fire('onRemoved', 5, { windowId: 1, isWindowClosing: false })
+    await flush()
+    expect(b.session.size).toBe(0)
+  })
+
+  it('is forgotten when another tab takes the place of the tab', async () => {
+    const b = start()
+    b.fire('onResponseStarted', STREAM)
+    b.fire('onResponseStarted', { ...STREAM, tabId: 8 })
+    await flush()
+    b.fire('onReplaced', 8, 5)
+    await flush()
+    expect([...b.session.keys()]).toEqual(['tab:8'])
+  })
+
+  it('is still known to a worker that was ended and started again', async () => {
+    const b = connected(VIDEO_STATE)
+    b.session.set('tab:5', {
+      address: WATCH,
+      notes: [STREAM_NOTE],
+      players: {},
+      protectedFrames: []
+    })
+    void answers(b, { type: 'video-ask', src: null }, PLAYER)
+    await flush()
+    expect(videoAsk(b).media).toMatchObject([{ url: STREAM.url, from: WATCH }])
+  })
+})
+
+describe("a message about video from the extension's script in a page", () => {
+  it('asking for the button is answered, once it is known whether the app is there', async () => {
+    const b = start()
+    const respond = vi.fn()
+    expect(b.message({ type: 'video-here' }, PLAYER, respond)).toBe(true)
+    await flush()
+    expect(b.hosts).toEqual([HOST_NAME])
+    expect(respond).not.toHaveBeenCalled()
+    b.port().say(RUNNING)
+    b.port().say(VIDEO_STATE)
+    await flush()
+    expect(respond.mock.calls).toEqual([[{ button: true }]])
+    expect(b.session.get('tab:5')).toMatchObject({ players: { 0: WATCH } })
+  })
+
+  it('asking for the button of an app without video hears no', async () => {
+    expect(await answers(connected(), { type: 'video-here' }, PLAYER)).toEqual([{ button: false }])
+  })
+
+  it.each<[string, Sender]>([
+    ['without a tab', { id: SELF, url: WATCH }],
+    ['from a tab without a number', { ...PLAYER, tab: { url: WATCH } }],
+    ['from no frame', { ...PLAYER, frameId: undefined }],
+    ['from another extension', { ...PLAYER, id: 'somebodyelse' }],
+    ["from the extension's own page", POPUP_TAB]
+  ])('%s is not answered', async (_name, sender) => {
+    const b = connected(VIDEO_STATE)
+    for (const message of [
+      { type: 'video-here' },
+      { type: 'video-ask', src: null },
+      { type: 'video-protected', on: true }
+    ]) {
+      expect(await answers(b, message, sender)).toEqual([])
+    }
+    expect(b.port().posted).toEqual([HELLO])
+    expect(b.session.size).toBe(0)
+  })
+
+  it('that a player is protected is noted, and taken back', async () => {
+    const b = connected(VIDEO_STATE)
+    const frames = (): unknown =>
+      (b.session.get('tab:5') as { protectedFrames: unknown }).protectedFrames
+    expect(await answers(b, { type: 'video-protected', on: true }, PLAYER)).toEqual([])
+    expect(frames()).toEqual([0])
+    await answers(b, { type: 'video-protected', on: 'no' }, PLAYER)
+    expect(frames()).toEqual([0])
+    await answers(b, { type: 'video-protected', on: false }, PLAYER)
+    expect(frames()).toEqual([])
+  })
+
+  it('asking for the list goes to the app with what the browser says about the tab', async () => {
+    const b = connected(VIDEO_STATE)
+    const respond = vi.fn()
+    const message = {
+      type: 'video-ask',
+      src: 'https://cdn.test/own.mp4',
+      tab: 'https://evil.test/',
+      url: 'https://evil.test/',
+      title: 'evil',
+      pages: ['https://evil.test/'],
+      frameId: 9
+    }
+    expect(b.message(message, PLAYER, respond)).toBe(true)
+    await flush()
+    const ask = videoAsk(b)
+    expect(ask).toEqual({
+      type: 'video',
+      askId: ask.askId,
+      tab: WATCH,
+      title: 'My clip',
+      pages: [WATCH],
+      media: [
+        {
+          kind: 'file',
+          url: 'https://cdn.test/own.mp4',
+          mime: null,
+          totalBytes: null,
+          from: WATCH
+        }
+      ],
+      here: 0,
+      userAgent: 'UA/1',
+      login: null
+    })
+    expect(b.cookiesAskedFor).toEqual([])
+    expect(respond).not.toHaveBeenCalled()
+    b.port().say({ type: 'videoNone', askId: ask.askId, message: 'no', protected: false })
+    await flush()
+    expect(respond.mock.calls).toEqual([
+      [{ ok: false, message: 'no', protected: false, hint: null }]
+    ])
+  })
+
+  it('from a frame names the frame first, and its own address only', async () => {
+    const b = connected(VIDEO_STATE)
+    const frame = { ...PLAYER, frameId: 3, url: 'https://embed.test/p/9' }
+    void answers(b, { type: 'video-ask', src: null }, frame)
+    await flush()
+    expect(videoAsk(b)).toMatchObject({ tab: WATCH, pages: ['https://embed.test/p/9', WATCH] })
+  })
+
+  it.each<[string, unknown]>([
+    ['a script', 'javascript:alert(1)'],
+    ['a file of this PC', 'file:///C:/secret.mp4'],
+    ['no address', 'http://'],
+    ['a text too long', `https://cdn.test/${'secret'.repeat(1500)}`],
+    ['one that only a browser makes short', `https://cdn.test/${'a/../'.repeat(2000)}secret.mp4`],
+    ['a list', ['https://secret.test/']],
+    ['nothing', undefined]
+  ])('names no file when the player is said to play %s', async (_name, src) => {
+    const b = connected(VIDEO_STATE)
+    void answers(b, { type: 'video-ask', src }, PLAYER)
+    await flush()
+    expect(videoAsk(b)).toMatchObject({ here: null, media: [] })
+    expect(JSON.stringify(videoAsk(b))).not.toMatch(/alert|secret/)
+  })
+
+  it('picking a row of its list is passed on, and answered with what the app says', async () => {
+    const b = connected(VIDEO_STATE)
+    const askId = await listed(b, { type: 'video-ask', src: null }, PLAYER)
+    const respond = vi.fn()
+    expect(b.message({ type: 'video-pick', askId, choice: 0 }, PLAYER, respond)).toBe(true)
+    await flush()
+    expect(b.port().posted.at(-1)).toEqual({ type: 'videoPick', askId, choice: 0, cookie: '' })
+    b.port().say({ type: 'videoAdded', askId, ok: true, message: 'Download started' })
+    await flush()
+    expect(respond.mock.calls).toEqual([[{ ok: true, message: 'Download started' }]])
+  })
+
+  it("picking a row of another tab's list gets the words for an old list", async () => {
+    const b = connected(VIDEO_STATE)
+    const askId = await listed(b, { type: 'video-ask', src: null }, PLAYER)
+    const pick = { type: 'video-pick', askId, choice: 0 }
+    const other = { ...PLAYER, tab: { ...VIDEO_TAB, id: 6 } }
+    expect(await answers(b, pick, other)).toEqual([OUT_OF_DATE])
+    expect(await answers(b, pick, POPUP)).toEqual([OUT_OF_DATE])
+    expect(b.port().posted.at(-1)).toMatchObject({ type: 'video' })
+  })
+
+  it('picking a row of a list from before the worker was started again gets the same words', async () => {
+    const before = connected(VIDEO_STATE)
+    const old = await listed(before, { type: 'video-ask', src: null }, PLAYER)
+    await vi.advanceTimersByTimeAsync(1000)
+    const b = connected(VIDEO_STATE)
+    const now = await listed(b, { type: 'video-ask', src: null }, PLAYER)
+    expect(now).not.toBe(old)
+    const pick = { type: 'video-pick', askId: old, choice: 0 }
+    expect(await answers(b, pick, PLAYER)).toEqual([OUT_OF_DATE])
+  })
+
+  it.each<[string, unknown]>([
+    ['a pick that names no list', { type: 'video-pick', choice: 0 }],
+    ['a pick whose row is no number', { type: 'video-pick', askId: NOW, choice: '0' }],
+    ["the popup's question about a tab", { type: 'video-find', tabId: 5 }],
+    ['switching the login on', { type: 'login', host: 'www.video.test', on: true }],
+    ['asking whether the login is on', { type: 'login', host: 'www.video.test' }]
+  ])('takes no notice of %s', async (_name, message) => {
+    const b = connected(VIDEO_STATE)
+    await listed(b, { type: 'video-ask', src: null }, PLAYER)
+    const sent = b.port().posted.length
+    expect(await answers(b, message, PLAYER)).toEqual([])
+    expect(b.port().posted).toHaveLength(sent)
+    expect(b.local.size).toBe(0)
+  })
+
+  it('is answered that the app is not running when it goes away meanwhile', async () => {
+    const b = connected(VIDEO_STATE)
+    const respond = vi.fn()
+    b.message({ type: 'video-ask', src: null }, PLAYER, respond)
+    await flush()
+    b.port().say(AWAY)
+    await flush()
+    expect(respond.mock.calls).toEqual([
+      [{ ok: false, message: 'Download Manager is not running', protected: false, hint: null }]
+    ])
+  })
+
+  it('leaves no error behind when its page has gone before the answer', async () => {
+    // An error nobody caught would fail this test.
+    const b = connected(VIDEO_STATE)
+    const respond = vi.fn(() => {
+      throw new Error('The message port closed before a response was received.')
+    })
+    b.message({ type: 'video-here' }, PLAYER, respond)
+    b.message({ type: 'status' }, POPUP, respond)
+    await flush()
+    expect(respond).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe("a message about video from the extension's own popup", () => {
+  it.each<[string, Sender]>([
+    ['the popup', POPUP],
+    ['the popup open in a tab', POPUP_TAB]
+  ])('asks about the tab the browser names, from %s', async (_name, sender) => {
+    const b = connected(VIDEO_STATE)
+    const askId = await listed(b, { type: 'video-find', tabId: 5 }, sender)
+    expect(videoAsk(b)).toMatchObject({ tab: WATCH, title: 'My clip', pages: [WATCH], here: null })
+    void answers(b, { type: 'video-pick', askId, choice: 0 }, sender)
+    await flush()
+    expect(b.port().posted.at(-1)).toEqual({ type: 'videoPick', askId, choice: 0, cookie: '' })
+  })
+
+  it.each<[string, number]>([
+    ['has gone', 77],
+    ['has an address the browser does not name', 6]
+  ])('finds no video in a tab that %s', async (_name, tabId) => {
+    const b = connected(VIDEO_STATE)
+    b.tabs[6] = { id: 6 }
+    expect(await answers(b, { type: 'video-find', tabId }, POPUP)).toEqual([
+      { ok: false, message: 'No video found on this page', protected: false, hint: null }
+    ])
+    expect(b.port().posted).toEqual([HELLO])
+  })
+
+  it('switches the login of a site on and off, and says how it stands', async () => {
+    const b = connected(VIDEO_STATE)
+    b.local.set('loginSites', ['other.test'])
+    const login = (host: string, on?: unknown): Promise<unknown[]> =>
+      answers(b, { type: 'login', host, on }, POPUP)
+    expect(await login('www.video.test')).toEqual([{ on: false }])
+    expect(b.local.get('loginSites')).toEqual(['other.test'])
+    expect(await login('WWW.video.test', true)).toEqual([{ on: true }])
+    expect(await login('www.video.test', true)).toEqual([{ on: true }])
+    expect(b.local.get('loginSites')).toEqual(['other.test', 'www.video.test'])
+    expect(await login('www.video.test')).toEqual([{ on: true }])
+    expect(await login('www.video.test', 'no')).toEqual([{ on: true }])
+    expect(await login('www.video.test', false)).toEqual([{ on: false }])
+    expect(await login('www.video.test', 'yes')).toEqual([{ on: false }])
+    expect(b.local.get('loginSites')).toEqual(['other.test'])
+  })
+
+  it.each<[string, unknown]>([
+    ['nothing', undefined],
+    ['no list', 'www.video.test'],
+    ['a list with other things in it', [5, null]]
+  ])('takes a store that holds %s for an empty list', async (_name, kept) => {
+    const b = connected(VIDEO_STATE)
+    if (kept !== undefined) b.local.set('loginSites', kept)
+    expect(await answers(b, { type: 'login', host: 'www.video.test' }, POPUP)).toEqual([
+      { on: false }
+    ])
+  })
+
+  it('changes nothing for a host that is no site name', async () => {
+    const b = connected(VIDEO_STATE)
+    expect(await answers(b, { type: 'login', host: 'a b', on: true }, POPUP)).toEqual([
+      { on: false }
+    ])
+    expect(b.local.size).toBe(0)
+  })
+
+  it("sends a site's cookies with the next question once its login is on", async () => {
+    const b = connected(VIDEO_STATE)
+    b.cookies = [
+      {
+        domain: '.video.test',
+        hostOnly: false,
+        path: '/',
+        secure: true,
+        httpOnly: true,
+        session: true,
+        name: 'sid',
+        value: '1'
+      }
+    ]
+    await answers(b, { type: 'login', host: 'www.video.test', on: true }, POPUP)
+    void answers(b, { type: 'video-find', tabId: 5 }, POPUP)
+    await flush()
+    expect(b.cookiesAskedFor).toEqual([WATCH])
+    expect(videoAsk(b).login).toMatchObject([{ domain: 'video.test', name: 'sid', expires: null }])
+  })
+
+  it.each<[string, unknown]>([
+    ['a tab that is no number', { type: 'video-find', tabId: '5' }],
+    ['a host that is no text', { type: 'login', host: 5, on: true }]
+  ])('takes no notice of %s', async (_name, message) => {
+    const b = connected(VIDEO_STATE)
+    expect(await answers(b, message, POPUP)).toEqual([])
+    expect(b.port().posted).toEqual([HELLO])
+    expect(b.local.size).toBe(0)
   })
 })

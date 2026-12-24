@@ -14,9 +14,19 @@ export function manifest(version: string): Record<string, unknown> {
     // From this version on a worker stays awake while its native port is open.
     minimum_chrome_version: '116',
     background: { service_worker: 'service-worker.js', type: 'module' },
-    permissions: ['contextMenus', 'cookies', 'downloads', 'nativeMessaging'],
-    // Cookies are read for the address of a download, wherever it is.
+    permissions: [
+      'contextMenus',
+      'cookies',
+      'downloads',
+      'nativeMessaging',
+      'storage',
+      'webNavigation',
+      'webRequest'
+    ],
+    // Cookies are read for the address of a download, wherever it is. Media is noted in every tab.
     host_permissions: ['<all_urls>'],
+    // An answer to a private window is not marked as one, and its cookies are kept elsewhere.
+    incognito: 'not_allowed',
     content_scripts: [
       {
         matches: ['<all_urls>'],

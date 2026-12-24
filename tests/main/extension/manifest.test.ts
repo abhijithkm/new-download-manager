@@ -23,8 +23,20 @@ it('starts one worker, as a module', () => {
 })
 
 it('asks for exactly what it uses', () => {
-  expect(m.permissions).toEqual(['contextMenus', 'cookies', 'downloads', 'nativeMessaging'])
+  expect(m.permissions).toEqual([
+    'contextMenus',
+    'cookies',
+    'downloads',
+    'nativeMessaging',
+    'storage',
+    'webNavigation',
+    'webRequest'
+  ])
   expect(m.host_permissions).toEqual(['<all_urls>'])
+})
+
+it('stays out of private windows', () => {
+  expect(m.incognito).toBe('not_allowed')
 })
 
 it('puts one script into every page and frame, before the page runs', () => {
@@ -52,6 +64,7 @@ it('holds these fields and no others', () => {
     'description',
     'host_permissions',
     'icons',
+    'incognito',
     'key',
     'manifest_version',
     'minimum_chrome_version',
