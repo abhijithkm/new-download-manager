@@ -235,6 +235,13 @@ describe('the overlay', () => {
     expect(host().style.zIndex).toBe('2147483647')
   })
 
+  it('has its style from a style sheet made in script, which no page can refuse', () => {
+    createOverlay(document)
+    expect(root().adoptedStyleSheets).toHaveLength(1)
+    expect(root().adoptedStyleSheets[0].cssRules.length).toBeGreaterThan(5)
+    expect(root().querySelector('style')).toBeNull()
+  })
+
   it('has its style where the browser cannot make a style sheet in script', () => {
     vi.stubGlobal('CSSStyleSheet', undefined)
     createOverlay(document)
@@ -254,6 +261,33 @@ describe('the overlay', () => {
       expect(heard).toHaveBeenCalledTimes(1)
     }
   )
+
+  // What a press does by itself is to take the focus: Space would then press the button.
+  const pressTakesFocus = (on: EventTarget): boolean =>
+    on.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, composed: true, cancelable: true })
+    )
+
+  it('leaves the keyboard to the player when it is pressed', () => {
+    const overlay = createOverlay(document)
+    overlay.showAt(box)
+    overlay.setList({ title: 'My clip', lines: ['720p'], preferred: 0 })
+    expect(pressTakesFocus(button())).toBe(false)
+    expect(pressTakesFocus(rows()[0])).toBe(false)
+    expect(pressTakesFocus(document.body)).toBe(true)
+  })
+
+  it('does so also while the button is switched off, and hears no press itself', () => {
+    const overlay = createOverlay(document)
+    overlay.showAt(box)
+    overlay.setButton(PROTECTED, false)
+    const holder = button().parentElement!
+    expect(getComputedStyle(button()).pointerEvents).toBe('none')
+    expect(getComputedStyle(holder).pointerEvents).toBe('auto')
+    expect(pressTakesFocus(holder)).toBe(false)
+    overlay.setButton(DOWNLOAD, true)
+    expect(getComputedStyle(button()).pointerEvents).toBe('auto')
+  })
 
   it('knows its own events', () => {
     const overlay = createOverlay(document)
@@ -298,6 +332,7 @@ describe('showing the button', () => {
     const before = sent.length
     await pass(20000)
     expect(sent.length).toBe(before)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('takes it away when the worker says no later on', async () => {
@@ -559,7 +594,50 @@ describe('a protected video', () => {
     const { sent, video } = await showButton()
     sent.length = 0
     fire(video, 'emptied')
+    video.remove()
+    loadVideo()
+    await moveTo(201, 201)
     expect(sent).toEqual([])
+  })
+
+  // A page that takes its player out unloads it where the document hears nothing of it.
+  it('is taken back when the player is gone and another one loads', async () => {
+    const { sent, video } = await showButton()
+    fire(video, 'encrypted')
+    sent.length = 0
+    video.remove()
+    fire(video, 'emptied')
+    expect(sent).toEqual([])
+    loadVideo()
+    expect(sent).toEqual([{ type: 'video-protected', on: false }])
+    loadVideo()
+    expect(sent).toHaveLength(1)
+  })
+
+  it('is taken back at the next look when the player is gone', async () => {
+    const { sent, video } = await showButton()
+    fire(video, 'encrypted')
+    sent.length = 0
+    await moveTo(201, 201)
+    expect(sent).toEqual([])
+    video.remove()
+    await moveTo(202, 202)
+    expect(sent).toEqual([{ type: 'video-protected', on: false }])
+  })
+
+  it('is not what an event says that the page made itself', async () => {
+    let real = false
+    const { sent, video } = await showButton({}, {}, { trusted: () => real })
+    sent.length = 0
+    fire(video, 'encrypted')
+    expect(sent).toEqual([])
+    expect(button().textContent).toBe(DOWNLOAD)
+    real = true
+    fire(video, 'encrypted')
+    real = false
+    fire(video, 'emptied')
+    expect(sent).toEqual([{ type: 'video-protected', on: true }])
+    expect(button().textContent).toBe(PROTECTED)
   })
 })
 
@@ -616,6 +694,15 @@ describe('the list', () => {
     await pass(1)
     expect(listOpen()).toBe(false)
     expect(shown()).toBe(true)
+  })
+
+  it('says that the download started also when the answer has no words for it', async () => {
+    await openList({ 'video-ask': () => CHOICES, 'video-pick': () => ({ ok: true }) })
+    click(rows()[0])
+    await pass(0)
+    expect(note()).toBe('Download started')
+    await pass(1500)
+    expect(listOpen()).toBe(false)
   })
 
   it.each<[string, () => unknown, string]>([
@@ -687,6 +774,32 @@ describe('the list', () => {
     pointer('pointerdown', 200, 300)
     expect(listOpen()).toBe(false)
     expect(shown()).toBe(true)
+  })
+
+  it('keeps the press of Escape that closed it from the page, and no other', async () => {
+    const heard: string[] = []
+    // A page listens on the way down or on the way up, to the press or to its end.
+    const hear = (event: Event): number => heard.push(event.type)
+    const press = (type: string, more: KeyboardEventInit = {}): void => {
+      document.body.dispatchEvent(
+        new KeyboardEvent(type, { key: 'Escape', bubbles: true, composed: true, ...more })
+      )
+    }
+    await openList({ 'video-ask': () => CHOICES })
+    document.addEventListener('keydown', hear, true)
+    document.addEventListener('keydown', hear)
+    document.addEventListener('keyup', hear)
+    press('keydown', { key: 'a' })
+    expect(heard).toEqual(['keydown', 'keydown'])
+    heard.length = 0
+    press('keydown')
+    expect(listOpen()).toBe(false)
+    press('keydown', { repeat: true })
+    press('keyup')
+    expect(heard).toEqual([])
+    press('keydown')
+    press('keyup')
+    expect(heard).toEqual(['keydown', 'keydown', 'keyup'])
   })
 
   it('stays open while the pointer is away', async () => {

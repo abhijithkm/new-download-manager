@@ -70,8 +70,14 @@ button:focus-visible {
   pointer-events: auto;
 }
 
-.button {
+.holder {
+  display: flex;
   flex: none;
+  cursor: default;
+  pointer-events: auto;
+}
+
+.button {
   padding: 5px 12px;
   font-weight: 600;
   white-space: nowrap;
@@ -83,7 +89,7 @@ button:focus-visible {
 
 .button:disabled {
   color: #d5dae5;
-  cursor: default;
+  pointer-events: none;
 }
 
 .list {
@@ -170,13 +176,20 @@ export function createOverlay(doc: Document): Overlay {
   place('pointer-events', 'none')
   place('display', 'none')
   for (const type of KEPT) host.addEventListener(type, (event) => event.stopPropagation())
+  // A press takes the focus, and with it the keys: Space would press the button again
+  // where it paused the video before.
+  host.addEventListener('mousedown', (event) => event.preventDefault())
 
   const root = host.attachShadow({ mode: 'closed' })
   addStyle(doc, root)
   const frame = make('div', 'frame')
   const button = make('button', 'button') as HTMLButtonElement
   button.type = 'button'
-  frame.append(button)
+  // A switched-off button hears no press, and the press takes the focus all the same.
+  // What holds the button hears it in its place.
+  const holder = make('div', 'holder')
+  holder.append(button)
+  frame.append(holder)
   root.append(frame)
 
   let list: HTMLElement | null = null

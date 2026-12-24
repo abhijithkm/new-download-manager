@@ -54,9 +54,9 @@ function askAnswerOf(answer: unknown): AskAnswer | null {
 /** What the list says after a row was picked, and whether that is a download. */
 function pickAnswerOf(answer: unknown): { started: boolean; note: string } {
   const { ok, message } = fieldsOf(answer)
-  if (typeof message !== 'string' || message === '') return { started: false, note: NO_ANSWER }
   if (ok === true) return { started: true, note: STARTED }
-  return { started: false, note: ok === false ? message : NO_ANSWER }
+  const reason = ok === false && typeof message === 'string' ? message : ''
+  return { started: false, note: reason || NO_ANSWER }
 }
 
 /**
@@ -67,7 +67,8 @@ function pickAnswerOf(answer: unknown): { started: boolean; note: string } {
  * It runs in every page. Until the first video loads it only listens for that. It never
  * throws: a worker that cannot be reached is one that did not answer.
  *
- * trusted decides whether a click counts as the owner's; left out, event.isTrusted does.
+ * trusted decides whether a click counts as the owner's, and word of a protected video as
+ * the browser's; left out, event.isTrusted does.
  */
 export function startVideoButton(
   win: Window,
@@ -149,6 +150,17 @@ export function startVideoButton(
   }
 
   /**
+   * Lets the worker know, once, that the document has no protected video any more. A page
+   * that takes its player out and unloads it then does so where nobody hears of it, so
+   * this is asked again whenever a video loads or the pointer is looked at.
+   */
+  function takeBackProtected(): void {
+    if (!protectedTold || videos().some((video) => protectedVideos.has(video))) return
+    protectedTold = false
+    void call({ type: 'video-protected', on: false })
+  }
+
+  /**
    * Works out what the pointer is on, and shows, moves or hides the button accordingly.
    * Returns the player the worker is to be asked about.
    */
@@ -190,6 +202,7 @@ export function startVideoButton(
       wantLook()
     }, LOOK_MS)
     announce()
+    takeBackProtected()
     if (look() !== null) askWhetherToShow()
   }
 
@@ -305,13 +318,18 @@ export function startVideoButton(
     }
     doc.addEventListener('scroll', moved, { capture: true, passive: true })
     win.addEventListener('resize', moved)
-    doc.addEventListener(
-      'keydown',
-      (event) => {
-        if (event.key === 'Escape') closeList()
-      },
-      true
-    )
+    // A press of Escape that closed the list is not the page's as well, from its start to
+    // its end: what lies around the player, such as a lightbox, would close with the list.
+    let pressTaken = false
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      if (event.type === 'keydown' && (listOpen || !event.repeat)) pressTaken = listOpen
+      if (!pressTaken) return
+      event.stopImmediatePropagation()
+      closeList()
+    }
+    doc.addEventListener('keydown', escape, true)
+    doc.addEventListener('keyup', escape, true)
     doc.addEventListener(
       'pointerdown',
       (event) => {
@@ -349,7 +367,7 @@ export function startVideoButton(
   }
 
   /** Listens for something that happens to a video. These events do not climb: they are caught. */
-  function onVideo(type: string, then: (video: HTMLVideoElement) => void): void {
+  function onVideo(type: string, then: (video: HTMLVideoElement, event: Event) => void): void {
     doc.addEventListener(
       type,
       (event) => {
@@ -357,26 +375,30 @@ export function startVideoButton(
         if (!(video instanceof HTMLVideoElement)) return
         seen.add(video)
         watchPointer()
-        then(video)
+        then(video, event)
       },
       true
     )
   }
 
-  onVideo('loadedmetadata', announce)
+  onVideo('loadedmetadata', () => {
+    announce()
+    takeBackProtected()
+  })
   onVideo('playing', announce)
-  onVideo('encrypted', (video) => {
-    if (protectedVideos.has(video)) return
+  // These two count from the browser only: a page could make up any number of them, and
+  // each is a message to the worker.
+  onVideo('encrypted', (video, event) => {
+    if (!trusted(event) || protectedVideos.has(video)) return
     protectedVideos.add(video)
     protectedTold = true
     void call({ type: 'video-protected', on: true })
     drawButton()
   })
-  onVideo('emptied', (video) => {
+  onVideo('emptied', (video, event) => {
+    if (!trusted(event)) return
     protectedVideos.delete(video)
     drawButton()
-    if (!protectedTold || videos().some((other) => protectedVideos.has(other))) return
-    protectedTold = false
-    void call({ type: 'video-protected', on: false })
+    takeBackProtected()
   })
 }
