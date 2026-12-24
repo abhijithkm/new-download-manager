@@ -78,6 +78,8 @@ interface Remembered {
  * so that a choice can be made from one later.
  */
 export function createVideoService(deps: {
+  /** Settles when the engine can be asked, or when it is known that it cannot. */
+  up(): Promise<void>
   ask(url: string): Promise<Asked>
   quality(): VideoQuality
   now(): Date
@@ -92,6 +94,11 @@ export function createVideoService(deps: {
   }
 
   async function question(url: string): Promise<Inspection> {
+    try {
+      await deps.up()
+    } catch {
+      // Asked all the same: the engine's own answer says what is wrong.
+    }
     let asked: Asked
     try {
       asked = await deps.ask(url)

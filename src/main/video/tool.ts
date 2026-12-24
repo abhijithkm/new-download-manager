@@ -25,6 +25,8 @@ export interface VideoToolDeps {
 export interface VideoTool {
   /** Puts a copy that runs in place and brings the engine up. Never rejects. */
   start(): Promise<void>
+  /** Settles when the first start() has ended, however it ended. Until then "down" only means "still starting". Never rejects. */
+  started(): Promise<void>
   status(): VideoEngineStatus
   /** Rejects with the reason to show. */
   update(): Promise<VideoUpdateResult>
@@ -98,6 +100,10 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
   const listeners = new Set<(status: VideoEngineStatus) => void>()
   let check: CheckNote = { checkedAt: null, triedAt: null }
   let updating: Promise<VideoUpdateResult> | null = null
+  /** The start that runs now. */
+  let starting: Promise<void> | null = null
+  let firstStartEnded: () => void = () => {}
+  const firstStart = new Promise<void>((resolve) => (firstStartEnded = resolve))
   let lastReported = ''
 
   function loadCheck(): CheckNote {
@@ -130,9 +136,10 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
     for (const cb of listeners) cb(now)
   }
 
-  // While an update runs, the engine's own changes are part of it: its end reports them.
+  // While a start or an update runs, the engine's own changes are part of it: its end reports them.
+  // So "down" is never heard of an engine that is still starting.
   deps.engine.on((event) => {
-    if (event.type === 'status' && updating === null) report()
+    if (event.type === 'status' && updating === null && starting === null) report()
   })
 
   function sameNote(note: unknown, info: BundledNote): boolean {
@@ -229,29 +236,43 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
     return updating
   }
 
-  return {
-    async start(): Promise<void> {
-      let copied = false
-      let info: BundledNote | null = null
-      try {
-        await mkdir(deps.dataFolder, { recursive: true })
-        loadCheck()
-        info = await bundledInfo(deps.bundledExe)
-        if (info !== null) copied = await placeBundled(info)
-      } catch {
-        // The engine is still brought up with whatever copy there is.
-      }
-      try {
+  /** Puts a copy that runs in place and runs init on it. Never rejects. */
+  async function runStart(): Promise<void> {
+    let copied = false
+    let info: BundledNote | null = null
+    try {
+      await mkdir(deps.dataFolder, { recursive: true })
+      loadCheck()
+      info = await bundledInfo(deps.bundledExe)
+      if (info !== null) copied = await placeBundled(info)
+    } catch {
+      // The engine is still brought up with whatever copy there is.
+    }
+    try {
+      await deps.engine.init()
+      if (deps.engine.status() === 'down' && info !== null && !copied) {
+        await copyFile(deps.bundledExe, working)
         await deps.engine.init()
-        if (deps.engine.status() === 'down' && info !== null && !copied) {
-          await copyFile(deps.bundledExe, working)
-          await deps.engine.init()
-        }
-      } catch {
-        // The status says down.
       }
+    } catch {
+      // The status says down.
+    }
+  }
+
+  /** A second call while one runs waits for the same start. */
+  function start(): Promise<void> {
+    starting ??= runStart().finally(() => {
+      starting = null
+      firstStartEnded()
       report()
-    },
+    })
+    return starting
+  }
+
+  return {
+    start,
+
+    started: () => firstStart,
 
     status,
 

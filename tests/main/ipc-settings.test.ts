@@ -114,6 +114,7 @@ describe('settings and update channels', () => {
     registerVideoIpc({
       ipcMain,
       tool: {
+        started: async () => {},
         status: () => ({ state: 'ready', version: null, checkedAt: null }),
         update: async () => ({ updated: false, version: '2026.12.12' }),
         onStatus: () => () => {}

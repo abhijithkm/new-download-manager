@@ -276,6 +276,8 @@ async function startApp(): Promise<void> {
     now: () => new Date()
   })
   const videoService = createVideoService({
+    // The app may have been started with a page address: its question waits for the engine.
+    up: () => videoTool.started(),
     ask: (url) => ytdlp.ask(url),
     quality: () => settings.get().videoQuality,
     now: () => new Date()
@@ -458,7 +460,8 @@ async function startApp(): Promise<void> {
   // window back for as long as a server takes to answer.
   void manager.start().catch(() => {})
   // The video engine comes up beside the rest: putting its copy in place may take a few
-  // seconds, and video rows wait for it while it does. This is its only start.
+  // seconds, and video rows and questions about an address wait for it while it does.
+  // This is its only start.
   void videoTool.start()
   videoChecks.first = setTimeout(() => void videoTool.checkIfDue(), FIRST_VIDEO_CHECK_MS).unref()
   videoChecks.every = setInterval(() => void videoTool.checkIfDue(), VIDEO_CHECK_EVERY_MS).unref()

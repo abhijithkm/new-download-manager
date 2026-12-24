@@ -48,6 +48,8 @@ function fakeEngine(dataFolder: string): {
   release: ReturnType<typeof vi.fn<() => void>>
   selfUpdate: ReturnType<typeof vi.fn<() => Promise<Collected>>>
   setBusy(value: boolean): void
+  /** Every init from now on waits for this before it looks. */
+  waitFor(gate: Promise<void>): void
   isHeld(): boolean
   /** The calls in order; an init names the version it found. */
   calls: string[]
@@ -56,12 +58,14 @@ function fakeEngine(dataFolder: string): {
   let version: string | null = null
   let busy = false
   let held = false
+  let gate: Promise<void> | null = null
   const calls: string[] = []
   const listeners = new Set<(e: EngineEvent) => void>()
   const emit = (): void => {
     for (const cb of listeners) cb({ type: 'status', status: held ? 'restarting' : state })
   }
   const init = vi.fn<() => Promise<void>>(async () => {
+    if (gate !== null) await gate
     version = await versionIn(workingExe(dataFolder))
     state = version !== null ? 'ready' : 'down'
     calls.push(`init ${version}`)
@@ -102,6 +106,9 @@ function fakeEngine(dataFolder: string): {
     selfUpdate,
     setBusy: (value) => {
       busy = value
+    },
+    waitFor: (until) => {
+      gate = until
     },
     isHeld: () => held,
     calls
@@ -183,6 +190,13 @@ async function writeCheck(
 
 function working(s: Setup): string {
   return readFileSync(s.working, 'utf8')
+}
+
+/** Makes every init of the engine wait. The answer lets them go on. */
+function holdInit(s: Setup): () => void {
+  let release: () => void = () => {}
+  s.fake.waitFor(new Promise((resolve) => (release = resolve)))
+  return release
 }
 
 describe('workingExe', () => {
@@ -293,6 +307,50 @@ describe('start', () => {
       version: null,
       checkedAt: null
     })
+  })
+})
+
+describe('while the engine starts', () => {
+  it('started() waits for the end of the first start, also when it was asked before', async () => {
+    const s = await setup()
+    await writeFile(s.working, OLD)
+    const release = holdInit(s)
+    let ended = false
+    const waiting = s.tool.started().then(() => {
+      ended = true
+    })
+    const start = s.tool.start()
+    await vi.waitFor(() => expect(s.fake.init).toHaveBeenCalled())
+    expect(ended).toBe(false)
+    release()
+    await waiting
+    expect(s.tool.status().state).toBe('ready')
+    await start
+    await expect(s.tool.started()).resolves.toBeUndefined()
+  })
+
+  it('started() settles when the engine stays down', async () => {
+    const s = await setup()
+    const waiting = s.tool.started()
+    void s.tool.start()
+    await expect(waiting).resolves.toBeUndefined()
+    expect(s.tool.status().state).toBe('down')
+  })
+
+  it.each([
+    ['ready', OLD, { state: 'ready', version: '2026.12.12', checkedAt: null }],
+    ['down', BROKEN, { state: 'down', version: null, checkedAt: null }]
+  ])('tells the listeners once, at the end, that the engine is %s', async (_, bundled, status) => {
+    const s = await setup()
+    await writeBundled(s, bundled, new Date('2026-12-12T00:00:00Z'))
+    await noteBundled(s)
+    // The copy does not run: the engine speaks twice, before and after the bundled file is put in place.
+    await writeFile(s.working, BROKEN)
+    const toldBefore: number[] = []
+    s.fake.engine.on(() => toldBefore.push(s.statuses.length))
+    await s.tool.start()
+    expect(toldBefore).toEqual([0, 0])
+    expect(s.statuses).toEqual([status])
   })
 })
 

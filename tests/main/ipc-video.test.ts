@@ -1,6 +1,7 @@
 import { registerVideoIpc } from '../../src/main/ipc-video'
 import { CHANNELS } from '../../src/shared/api'
 import type { VideoEngineStatus, VideoUpdateResult } from '../../src/shared/types'
+import { pause } from '../helpers/wait'
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown
 
@@ -11,6 +12,8 @@ const READY: VideoEngineStatus = {
 }
 
 function rig(): {
+  /** Settles when the tool's first start has ended. */
+  started: Promise<void>
   status: VideoEngineStatus
   update: ReturnType<typeof vi.fn<() => Promise<VideoUpdateResult>>>
   send: ReturnType<typeof vi.fn>
@@ -21,6 +24,7 @@ function rig(): {
   const handlers = new Map<string, Handler>()
   const listeners = new Set<(status: VideoEngineStatus) => void>()
   const r = {
+    started: Promise.resolve(),
     status: READY,
     update: vi.fn<() => Promise<VideoUpdateResult>>(async () => ({
       updated: false,
@@ -40,6 +44,7 @@ function rig(): {
       handle: (channel: string, handler: Handler): void => void handlers.set(channel, handler)
     },
     tool: {
+      started: () => r.started,
       status: () => r.status,
       update: r.update,
       onStatus: (cb) => {
@@ -69,6 +74,22 @@ it('video:status answers what the tool says', async () => {
   expect(await r.ask('video:status')).toEqual(READY)
   r.status = { state: 'down', version: null, checkedAt: null }
   expect(await r.ask('video:status')).toEqual({ state: 'down', version: null, checkedAt: null })
+})
+
+it('video:status answers once the first start has ended, with what holds then', async () => {
+  const r = rig()
+  let end: () => void = () => {}
+  r.started = new Promise((resolve) => (end = resolve))
+  r.status = { state: 'down', version: null, checkedAt: null }
+  let answered = false
+  const answer = r.ask('video:status').finally(() => {
+    answered = true
+  })
+  await pause(20)
+  expect(answered).toBe(false)
+  r.status = READY
+  end()
+  expect(await answer).toEqual(READY)
 })
 
 it('video:update answers what the update gives', async () => {

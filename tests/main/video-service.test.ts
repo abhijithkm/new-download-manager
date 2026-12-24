@@ -3,6 +3,7 @@ import type { ProbeResult } from '../../src/main/net/probe'
 import { createVideoService, isPageOrStream } from '../../src/main/video/service'
 import type { VideoQuality } from '../../src/shared/types'
 import { firstAnswer } from '../helpers/video-answer'
+import { pause } from '../helpers/wait'
 
 const PAGE = 'https://video.test/watch?v=abc'
 const OUT_OF_DATE = 'That list is out of date. Add the address again.'
@@ -37,6 +38,7 @@ describe('isPageOrStream', () => {
 interface Rig {
   service: ReturnType<typeof createVideoService>
   ask: ReturnType<typeof vi.fn<(url: string) => Promise<Asked>>>
+  up: ReturnType<typeof vi.fn<() => Promise<void>>>
   /** Moves the clock on. */
   later(ms: number): void
 }
@@ -47,10 +49,12 @@ function rig(
 ): Rig {
   let at = Date.parse('2026-12-23T10:00:00.000Z')
   const ask = vi.fn<(url: string) => Promise<Asked>>(async () => answer())
-  const service = createVideoService({ ask, quality: () => quality, now: () => new Date(at) })
+  const up = vi.fn<() => Promise<void>>(async () => {})
+  const service = createVideoService({ up, ask, quality: () => quality, now: () => new Date(at) })
   return {
     service,
     ask,
+    up,
     later(ms) {
       at += ms
     }
@@ -105,6 +109,29 @@ describe('inspect', () => {
     const second = r.service.inspect(PAGE)
     release()
     expect(await first).toEqual(await second)
+    expect(r.ask).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for the engine to be up before it asks, and asks once for two questions', async () => {
+    const r = rig()
+    let release!: () => void
+    r.up.mockReturnValue(new Promise<void>((resolve) => (release = resolve)))
+    const first = r.service.inspect(PAGE)
+    const second = r.service.inspect(PAGE)
+    await pause(20)
+    expect(r.ask).not.toHaveBeenCalled()
+    release()
+    expect(await first).toMatchObject({ ok: true, offer: { id: 1 } })
+    expect(await second).toEqual(await first)
+    expect(r.ask).toHaveBeenCalledTimes(1)
+    expect(r.up).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks all the same when waiting for the engine fails', async () => {
+    const r = rig()
+    r.up.mockRejectedValue(new Error('boom'))
+    expect(await r.service.inspect(PAGE)).toMatchObject({ ok: true, offer: { id: 1 } })
+    expect(r.up).toHaveBeenCalledTimes(1)
     expect(r.ask).toHaveBeenCalledTimes(1)
   })
 
