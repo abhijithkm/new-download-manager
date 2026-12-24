@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { win32 as path } from 'node:path'
@@ -51,6 +51,8 @@ function fakeEngine(dataFolder: string): {
   setBusy(value: boolean): void
   /** Every init from now on waits for this before it looks. */
   waitFor(gate: Promise<void>): void
+  /** As the real engine after dispose: it says down, and an init changes nothing. */
+  dispose(): void
   isHeld(): boolean
   /** The calls in order; an init names the version it found. */
   calls: string[]
@@ -60,6 +62,7 @@ function fakeEngine(dataFolder: string): {
   let busy = false
   let held = false
   let gate: Promise<void> | null = null
+  let disposed = false
   const calls: string[] = []
   const listeners = new Set<(e: EngineEvent) => void>()
   const emit = (): void => {
@@ -67,6 +70,7 @@ function fakeEngine(dataFolder: string): {
   }
   const init = vi.fn<() => Promise<void>>(async () => {
     if (gate !== null) await gate
+    if (disposed) return
     version = await versionIn(workingExe(dataFolder))
     state = version !== null ? 'ready' : 'down'
     calls.push(`init ${version}`)
@@ -110,6 +114,11 @@ function fakeEngine(dataFolder: string): {
     },
     waitFor: (until) => {
       gate = until
+    },
+    dispose: () => {
+      disposed = true
+      state = 'down'
+      held = false
     },
     isHeld: () => held,
     calls
@@ -726,5 +735,118 @@ describe('checkIfDue', () => {
     await expect(s.tool.checkIfDue()).resolves.toBeUndefined()
     expect(s.fake.selfUpdate).toHaveBeenCalledTimes(1)
     expect(readCheck(s).triedAt).toBe(NOW.toISOString())
+  })
+})
+
+describe('stop', () => {
+  it('leaves the copy alone when the app quits while the engine starts', async () => {
+    const s = await setup()
+    await writeBundled(s, OLD, new Date('2026-12-12T00:00:00Z'))
+    await noteBundled(s)
+    // A copy that updated itself is newer than the bundled file.
+    await writeFile(s.working, NEW)
+    const release = holdInit(s)
+    const start = s.tool.start()
+    await vi.waitFor(() => expect(s.fake.init).toHaveBeenCalled())
+    s.tool.stop()
+    s.fake.dispose()
+    release()
+    await start
+    await expect(s.tool.started()).resolves.toBeUndefined()
+    expect(working(s)).toBe(NEW)
+    expect(s.fake.init).toHaveBeenCalledTimes(1)
+    expect(s.statuses).toEqual([])
+  })
+
+  it('copies, notes and runs nothing more once the version run it was in has ended', async () => {
+    const s = await setup()
+    await writeFile(s.working, OLD)
+    await writeBundled(s, NEW, new Date('2026-12-20T00:00:00Z'))
+    s.versionOf.mockImplementationOnce(async (exe) => {
+      s.tool.stop()
+      return versionIn(exe)
+    })
+    await s.tool.start()
+    expect(working(s)).toBe(OLD)
+    expect(readdirSync(s.dataFolder)).toEqual(['yt-dlp.exe'])
+    expect(s.versionOf).toHaveBeenCalledTimes(1)
+    expect(s.fake.init).not.toHaveBeenCalled()
+  })
+
+  it.each(['start', 'bringUp', 'checkIfDue'] as const)(
+    '%s does nothing afterwards',
+    async (call) => {
+      const s = await downSetup()
+      await writeBundled(s, OLD, new Date('2026-12-12T00:00:00Z'))
+      await writeFile(s.working, BROKEN)
+      s.tool.stop()
+      await expect(s.tool[call]()).resolves.toBeUndefined()
+      expect(working(s)).toBe(BROKEN)
+      expect(readdirSync(s.dataFolder)).toEqual(['yt-dlp.exe'])
+      expect(s.versionOf).not.toHaveBeenCalled()
+      expect(s.fake.init).not.toHaveBeenCalled()
+      expect(s.statuses).toEqual([])
+    }
+  )
+
+  it('lets go of whoever waits for a first start that never comes', async () => {
+    const s = await setup()
+    const waiting = Promise.all([s.tool.started(), s.tool.bringUp(), s.tool.checkIfDue()])
+    s.tool.stop()
+    await waiting
+    expect(s.fake.init).not.toHaveBeenCalled()
+  }, 1000)
+
+  it('tries no update afterwards, though one is due', async () => {
+    const s = await readySetup()
+    s.tool.stop()
+    await s.tool.checkIfDue()
+    await expect(s.tool.update()).rejects.toThrow('Video engine could not start')
+    expect(s.fake.hold).not.toHaveBeenCalled()
+    expect(readdirSync(s.dataFolder)).toEqual(['yt-dlp.exe'])
+    expect(s.statuses).toEqual([])
+  })
+
+  it('does not run the update when the app quits while the current copy is kept', async () => {
+    const s = await readySetup()
+    const update = s.tool.update()
+    s.tool.stop()
+    await expect(update).rejects.toThrow(
+      /^Could not update the video engine: the update did not finish$/
+    )
+    expect(s.fake.selfUpdate).not.toHaveBeenCalled()
+    expect(working(s)).toBe(OLD)
+    expect(existsSync(path.join(s.dataFolder, 'update-check.json'))).toBe(false)
+  })
+
+  it.each([
+    ['ended half-way', BROKEN, collected({ code: null })],
+    ['done, but not looked at yet', NEW, collected()]
+  ])('keeps the previous copy beside an update that is %s', async (_, bytes, result) => {
+    const s = await readySetup()
+    s.fake.init.mockClear()
+    s.fake.selfUpdate.mockImplementation(async () => {
+      await writeFile(s.working, bytes)
+      s.tool.stop()
+      s.fake.dispose()
+      return result
+    })
+    await expect(s.tool.update()).rejects.toThrow(
+      /^Could not update the video engine: the update did not finish$/
+    )
+    expect(working(s)).toBe(bytes)
+    expect(readFileSync(path.join(s.dataFolder, 'yt-dlp.previous.exe'), 'utf8')).toBe(OLD)
+    expect(readdirSync(s.dataFolder)).toEqual(['yt-dlp.exe', 'yt-dlp.previous.exe'])
+    expect(s.fake.init).not.toHaveBeenCalled()
+    expect(s.fake.isHeld()).toBe(false)
+    expect(s.statuses.map((status) => status.state)).toEqual(['updating'])
+  })
+
+  it('reports nothing afterwards that the engine says on its own', async () => {
+    const s = await readySetup()
+    s.tool.stop()
+    await writeFile(s.working, BROKEN)
+    await s.fake.engine.init()
+    expect(s.statuses).toEqual([])
   })
 })

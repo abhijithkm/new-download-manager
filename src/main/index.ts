@@ -449,6 +449,8 @@ async function startApp(): Promise<void> {
     capture.stop()
     clearTimeout(videoChecks.first)
     clearInterval(videoChecks.every)
+    // Before the engine is disposed: from then on it says "down", like one whose copy does not run.
+    videoTool.stop()
     void Promise.allSettled([link.stop(), engine.dispose(), ytdlp.dispose()]).then(() => {
       store.close()
       app.quit()

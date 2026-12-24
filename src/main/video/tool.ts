@@ -40,6 +40,11 @@ export interface VideoTool {
    * is ready and nothing runs. Never rejects.
    */
   checkIfDue(): Promise<void>
+  /**
+   * For quitting: from now on no file is copied, no note written, no program run and nothing
+   * reported. What is under way ends with the step it is in, and whoever waits for it is let go.
+   */
+  stop(): void
   onStatus(cb: (status: VideoEngineStatus) => void): () => void
 }
 
@@ -112,7 +117,17 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
   let starting: Promise<void> | null = null
   let firstStartEnded: () => void = () => {}
   const firstStart = new Promise<void>((resolve) => (firstStartEnded = resolve))
+  let stopped = false
   let lastReported = ''
+
+  /**
+   * Every file copied, note written and program run goes through here: none begins once the tool
+   * is stopped. An engine that is being closed says "down", and its copy would be taken for a
+   * broken one and replaced.
+   */
+  function step<T>(run: () => Promise<T>): Promise<T> {
+    return stopped ? Promise.reject(new Error('The app is quitting')) : run()
+  }
 
   function loadCheck(): CheckNote {
     const data = readJson(checkNotePath) as Partial<CheckNote> | null
@@ -123,7 +138,7 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
   /** Never rejects: a note that cannot be written does not change an answer. */
   async function saveCheck(change: Partial<CheckNote>): Promise<void> {
     check = { ...loadCheck(), ...change }
-    await writeFile(checkNotePath, JSON.stringify(check)).catch(() => {})
+    await step(() => writeFile(checkNotePath, JSON.stringify(check))).catch(() => {})
   }
 
   function status(): VideoEngineStatus {
@@ -137,6 +152,7 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
 
   /** Tells the listeners when the status is not what they heard last. */
   function report(): void {
+    if (stopped) return
     const now = status()
     const text = JSON.stringify(now)
     if (text === lastReported) return
@@ -158,9 +174,9 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
   /** The copy is replaced when it is missing, gives no version, or is older than the bundled file. */
   async function bundledIsBetter(): Promise<boolean> {
     if (!existsSync(working)) return true
-    const mine = await deps.versionOf(working)
+    const mine = await step(() => deps.versionOf(working))
     if (mine === null) return true
-    const theirs = await deps.versionOf(deps.bundledExe)
+    const theirs = await step(() => deps.versionOf(deps.bundledExe))
     return theirs !== null && isNewer(theirs, mine)
   }
 
@@ -168,8 +184,8 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
   async function placeBundled(info: BundledNote): Promise<boolean> {
     if (existsSync(working) && sameNote(readJson(bundledNotePath), info)) return false
     const copy = await bundledIsBetter()
-    if (copy) await copyFile(deps.bundledExe, working)
-    await writeFile(bundledNotePath, JSON.stringify(info))
+    if (copy) await step(() => copyFile(deps.bundledExe, working))
+    await step(() => writeFile(bundledNotePath, JSON.stringify(info)))
     if (copy) await saveCheck({ checkedAt: deps.now().toISOString() })
     return copy
   }
@@ -177,7 +193,7 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
   async function runUpdate(): Promise<VideoUpdateResult> {
     const before = deps.engine.version()
     try {
-      await copyFile(working, previous)
+      await step(() => copyFile(working, previous))
     } catch {
       throw new Error(`${COULD_NOT_UPDATE}: ${NOT_KEPT}`)
     }
@@ -193,11 +209,13 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
     // Held until the copy in place is known to run, so no job starts on an unchecked copy.
     try {
       // A rejection is said below as an update that did not finish.
-      result = await deps.engine.selfUpdate().catch(() => null)
+      result = await step(() => deps.engine.selfUpdate()).catch(() => null)
       newRuns = await runsOrPutBack()
     } finally {
       release()
     }
+    // Whether the copy in place runs may not be known yet. The previous one stays beside it.
+    if (stopped) throw new Error(`${COULD_NOT_UPDATE}: ${NOT_FINISHED}`)
     const now = deps.now().toISOString()
     if (result === null || result.code !== 0) {
       await saveCheck({ triedAt: now })
@@ -220,21 +238,23 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
     await initEngine()
     if (deps.engine.version() !== null) return true
     // When the previous copy cannot be put back, the status says what runs now.
-    await copyFile(previous, working).catch(() => {})
+    await step(() => copyFile(previous, working)).catch(() => {})
     await initEngine()
     return false
   }
 
   /** The engine's init, which never rejects; a throw only leaves its status as it is. */
   async function initEngine(): Promise<void> {
-    await deps.engine.init().catch(() => {})
+    await step(() => deps.engine.init()).catch(() => {})
   }
 
   /** A second call while one runs gets the same answer. */
   function update(): Promise<VideoUpdateResult> {
     if (updating !== null) return updating
     if (deps.engine.busy()) return Promise.reject(new Error(BUSY))
-    if (deps.engine.status() !== 'ready') return Promise.reject(new Error(COULD_NOT_START))
+    if (stopped || deps.engine.status() !== 'ready') {
+      return Promise.reject(new Error(COULD_NOT_START))
+    }
     const run = runUpdate()
     updating = run.finally(() => {
       updating = null
@@ -249,7 +269,7 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
     let copied = false
     let info: BundledNote | null = null
     try {
-      await mkdir(deps.dataFolder, { recursive: true })
+      await step(() => mkdir(deps.dataFolder, { recursive: true }))
       loadCheck()
       info = await bundledInfo(deps.bundledExe)
       if (info !== null) copied = await placeBundled(info)
@@ -257,10 +277,10 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
       // The engine is still brought up with whatever copy there is.
     }
     try {
-      await deps.engine.init()
+      await step(() => deps.engine.init())
       if (deps.engine.status() === 'down' && info !== null && !copied) {
-        await copyFile(deps.bundledExe, working)
-        await deps.engine.init()
+        await step(() => copyFile(deps.bundledExe, working))
+        await step(() => deps.engine.init())
       }
     } catch {
       // The status says down.
@@ -307,6 +327,12 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
       } catch {
         // A failed check is noted by update and tried again later.
       }
+    },
+
+    stop(): void {
+      stopped = true
+      // A start that runs settles this at its end. One that never comes keeps nobody waiting.
+      if (starting === null) firstStartEnded()
     },
 
     onStatus(cb): () => void {
