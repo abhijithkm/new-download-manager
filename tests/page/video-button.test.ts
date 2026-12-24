@@ -641,6 +641,7 @@ describe("keeping off the page's own controls", () => {
     '<div role="checkbox"></div>',
     '<div role="switch"></div>',
     '<div contenteditable></div>',
+    '<iframe></iframe>',
     '<a href="/login"><b><i>Sign in</i></b></a>'
   ])('leaves its first place to %s', async (html) => {
     const outer = put(html)
@@ -732,6 +733,15 @@ describe("keeping off the page's own controls", () => {
     // Another control over the sheet is one all the same.
     put('<button>Cast</button>')
     await moveTo(402, 300)
+    expect(spot()).toBe(TOP_LEFT)
+  })
+
+  it('does not mind a frame over the whole player, as adverts use, but a small one on it', async () => {
+    put('<iframe></iframe>', { left: 100, top: 100, width: 640, height: 360 })
+    await hover()
+    expect(spot()).toBe(TOP_RIGHT)
+    put('<iframe></iframe>')
+    await moveTo(401, 300)
     expect(spot()).toBe(TOP_LEFT)
   })
 

@@ -1,6 +1,7 @@
-/** What takes a click in a page. */
+/** What takes a click in a page. A frame counts as one: what is in it cannot be seen from here. */
 const CONTROLS = [
   ':any-link',
+  'iframe',
   'button',
   'input',
   'select',
