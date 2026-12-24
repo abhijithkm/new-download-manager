@@ -2,12 +2,29 @@
 export type ListView =
   { title: string; lines: string[]; preferred: number } | { note: string; hint?: string | null }
 
+/** A place for the button in a player. */
+export interface Place {
+  side: 'right' | 'left'
+  /** How far down it is, as a part of the player's height. */
+  down: number
+}
+
+/** The places the button can have, in the order they are tried. */
+export const PLACES: readonly Place[] = [
+  { side: 'right', down: 0 },
+  { side: 'left', down: 0 },
+  { side: 'right', down: 1 / 3 },
+  { side: 'left', down: 1 / 3 }
+]
+
 /** The button over a player and the list under it. */
 export interface Overlay {
   /** The page cannot reach it: the root is closed. The script and its tests read it here. */
   root: ShadowRoot
-  /** Puts the button 8 px inside the top right corner of a box, and inside the window. */
-  showAt(box: DOMRect): void
+  /** Puts the button at a place in a player's box, 8 px inside its edges and the window's. */
+  showAt(box: DOMRect, place: Place): void
+  /** Where the button is in the window, once it was put somewhere. */
+  buttonBox(): DOMRect
   hide(): void
   /** Whether an event came from the button or its list. */
   owns(event: Event): boolean
@@ -20,7 +37,7 @@ export interface Overlay {
 
 const HTML = 'http://www.w3.org/1999/xhtml'
 
-/** How far the button stays from the corner of the player and from the edge of the window. */
+/** How far the button stays from the edges of the player and of the window. */
 const GAP = 8
 
 /** What the page does not hear when it happens on the button: the player under it would act on it. */
@@ -29,16 +46,15 @@ const KEPT = ['click', 'dblclick', 'pointerdown', 'pointerup', 'mousedown', 'mou
 /**
  * The panel is dark with a light edge, so that it stands out on a dark picture as well as
  * on a bright one. Only the button and the list take the pointer: what is beside them
- * belongs to the player.
+ * belongs to the player. --room is the width the window has for them; showAt sets it.
  */
 const STYLE = `
 .frame {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
   gap: 6px;
   box-sizing: border-box;
-  max-width: calc(100vw - 16px);
+  max-width: var(--room);
   color: #ffffff;
   color-scheme: dark;
   direction: ltr;
@@ -94,8 +110,8 @@ button:focus-visible {
 
 .list {
   box-sizing: border-box;
-  min-width: 200px;
-  max-width: min(360px, 100%);
+  min-width: min(200px, var(--room));
+  max-width: min(360px, var(--room));
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -218,16 +234,23 @@ export function createOverlay(doc: Document): Overlay {
 
   return {
     root,
-    showAt(box) {
-      const top = Math.max(GAP, box.top + GAP)
+    showAt(box, { side, down }) {
+      const width = widthOf(doc)
+      const top = Math.max(GAP, box.top + Math.max(GAP, box.height * down))
+      const beside = Math.max(GAP, (side === 'left' ? box.left : width - box.right) + GAP)
       place('top', `${top}px`)
-      place('right', `${Math.max(GAP, widthOf(doc) - box.right + GAP)}px`)
-      // The list scrolls inside itself when it is taller than the room that is left.
+      place('right', side === 'right' ? `${beside}px` : 'auto')
+      place('left', side === 'left' ? `${beside}px` : 'auto')
+      // The list begins at the same edge as the button and goes on into the window. It is no
+      // wider than the room there, and scrolls inside itself when it is taller.
+      frame.style.alignItems = side === 'left' ? 'flex-start' : 'flex-end'
+      frame.style.setProperty('--room', `${width - beside - GAP}px`)
       frame.style.maxHeight = `calc(100vh - ${top + GAP}px)`
       place('display', 'block')
       // Not to the body: pages replace that one. A page that took the element out gets it again.
       if (host.parentNode !== doc.documentElement) doc.documentElement.append(host)
     },
+    buttonBox: () => button.getBoundingClientRect(),
     hide: () => place('display', 'none'),
     owns: (event) => event.composedPath().includes(host),
     setButton(text, enabled) {

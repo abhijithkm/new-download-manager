@@ -1,5 +1,5 @@
 import type { Overlay } from '../../src/extension/page/overlay'
-import { createOverlay } from '../../src/extension/page/overlay'
+import { createOverlay, PLACES } from '../../src/extension/page/overlay'
 import { isPlayer, playerAt } from '../../src/extension/page/players'
 import { startVideoButton } from '../../src/extension/page/video-button'
 
@@ -13,11 +13,23 @@ vi.mock('../../src/extension/page/overlay', async (original) => {
     ...real,
     createOverlay: (doc: Document): Overlay => {
       const made = real.createOverlay(doc)
+      layOut(made)
       overlays.push(made)
       return made
     }
   }
 })
+
+/** jsdom has no layout: the button is 130 by 30, at the place its overlay was given. */
+function layOut({ root }: Overlay): void {
+  const { style } = root.host as HTMLElement
+  root.querySelector('button')!.getBoundingClientRect = () => {
+    const left = style.left.endsWith('px')
+      ? parseFloat(style.left)
+      : window.innerWidth - parseFloat(style.right) - 130
+    return new DOMRect(left, parseFloat(style.top), 130, 30)
+  }
+}
 
 type Message = { type: string } & Record<string, unknown>
 type Replies = Record<string, (message: Message) => unknown>
@@ -39,7 +51,25 @@ const YES: Replies = { 'video-here': () => ({ button: true }) }
 /** Everything the script listens to, so that one test's script is not still there in the next. */
 let listening: { target: EventTarget; args: Parameters<EventTarget['addEventListener']> }[] = []
 
+/** What a test put over the videos of the page, the topmost last. */
+let things: Element[] = []
+
+/** jsdom has no elementsFromPoint. As the browser's: the topmost first, and nothing outside the window. */
+function elementsAt(x: number, y: number): Element[] {
+  if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return []
+  const under = (element: Element): boolean => {
+    const box = element.getBoundingClientRect()
+    return x >= box.left && x < box.right && y >= box.top && y < box.bottom
+  }
+  const own = shown() && under(button()) ? [host()] : []
+  const videos = [...document.querySelectorAll('video')].reverse()
+  const page = [document.body, document.documentElement]
+  return [...own, ...things.toReversed().filter(under), ...videos.filter(under), ...page]
+}
+
 beforeEach(() => {
+  things = []
+  document.elementsFromPoint = elementsAt
   vi.useFakeTimers()
   for (const target of [document, window]) {
     const add = target.addEventListener.bind(target)
@@ -93,6 +123,8 @@ interface Look {
   readyState?: number
   currentSrc?: string
   srcObject?: unknown
+  /** What the browser says when it is asked. Left out, it cannot be asked: jsdom has no such thing. */
+  visible?: boolean
 }
 
 function boxOf({ left = 100, top = 100, width = 640, height = 360 }: Look): DOMRect {
@@ -108,8 +140,27 @@ function addVideo(look: Look = {}): HTMLVideoElement {
   give('readyState', look.readyState ?? 1)
   give('currentSrc', look.currentSrc ?? SRC)
   give('srcObject', look.srcObject ?? null)
+  if (look.visible !== undefined) give('checkVisibility', () => look.visible)
   document.body.append(video)
   return video
+}
+
+/** Puts an element over the videos: over the top right place, when nothing else is said. */
+function put(html: string, look: Look = {}): HTMLElement {
+  const holder = document.createElement('div')
+  holder.innerHTML = html
+  const element = holder.firstElementChild as HTMLElement
+  const box = boxOf({ left: 700, top: 100, width: 40, height: 40, ...look })
+  element.getBoundingClientRect = () => box
+  document.body.append(element)
+  things.push(element)
+  return element
+}
+
+/** Takes such an element away again. */
+function take(element: Element): void {
+  element.remove()
+  things = things.filter((thing) => thing !== element)
 }
 
 function fire(video: HTMLVideoElement, type: string): void {
@@ -148,6 +199,15 @@ const listOpen = (): boolean => note() !== null || rows().length > 0
 function shown(): boolean {
   if (overlays.length === 0) return false
   return host().isConnected && host().style.display !== 'none'
+}
+
+/** Where the button is: its edge of the player, and how far down in the window. */
+function spot(): string | null {
+  if (!shown()) return null
+  const { left, right, top } = host().style
+  // The edge that does not count is off, or both would stretch the element.
+  expect([left, right].filter((value) => value === 'auto')).toHaveLength(1)
+  return `${left === 'auto' ? 'right' : 'left'} ${top}`
 }
 
 function click(on: HTMLElement): void {
@@ -196,6 +256,17 @@ describe('which video gets the button', () => {
     expect(isPlayer(addVideo({ srcObject: new MediaStream() }))).toBe(false)
   })
 
+  it.each([true, false])('one the page shows, as the browser says: %s', (visible) => {
+    const video = addVideo()
+    const checkVisibility = vi.fn(() => visible)
+    video.checkVisibility = checkVisibility
+    expect(isPlayer(video)).toBe(visible)
+    expect(checkVisibility).toHaveBeenCalledWith({
+      opacityProperty: true,
+      visibilityProperty: true
+    })
+  })
+
   it('finds the player under a point, the smallest one of several', () => {
     const big = addVideo()
     const small = addVideo({ left: 400, top: 200, width: 240, height: 135 })
@@ -210,25 +281,64 @@ describe('which video gets the button', () => {
 describe('the overlay', () => {
   const box = boxOf({})
 
+  it('has four places, 8 px inside the player or a third of its height down', () => {
+    const overlay = createOverlay(document)
+    const spots = PLACES.map((place) => {
+      overlay.showAt(box, place)
+      const { left, right, top } = host().style
+      return { left, right, top }
+    })
+    expect(spots).toEqual([
+      { left: 'auto', right: '292px', top: '108px' },
+      { left: '108px', right: 'auto', top: '108px' },
+      { left: 'auto', right: '292px', top: '220px' },
+      { left: '108px', right: 'auto', top: '220px' }
+    ])
+  })
+
   it('goes no nearer to the edge of the window than 8 px', () => {
     const overlay = createOverlay(document)
-    overlay.showAt(new DOMRect(-200, -300, 1500, 900))
+    const wide = new DOMRect(-200, -300, 1500, 900)
+    overlay.showAt(wide, PLACES[0])
     expect(host().style.top).toBe('8px')
     expect(host().style.right).toBe('8px')
+    overlay.showAt(wide, PLACES[3])
+    expect(host().style.top).toBe('8px')
+    expect(host().style.left).toBe('8px')
+  })
+
+  it("opens its list under the button's outer edge, in the room the window has there", () => {
+    const overlay = createOverlay(document)
+    overlay.setList({ title: 'My clip', lines: ['720p'], preferred: 0 })
+    const frame = button().parentElement!.parentElement!
+    const list = frame.lastElementChild!
+    const layoutAt = (index: number): string[] => {
+      overlay.showAt(box, PLACES[index])
+      const { alignItems, maxHeight } = frame.style
+      // What the height of the window is made less by.
+      const [less] = /[\d.]+px/.exec(maxHeight)!
+      return [alignItems, frame.style.getPropertyValue('--room'), less]
+    }
+    // The window is 1024 wide; 8 px stay free at its other edge.
+    expect(layoutAt(0)).toEqual(['flex-end', '724px', '116px'])
+    expect(layoutAt(1)).toEqual(['flex-start', '908px', '116px'])
+    expect(layoutAt(2)).toEqual(['flex-end', '724px', '228px'])
+    expect(layoutAt(3)).toEqual(['flex-start', '908px', '228px'])
+    expect(getComputedStyle(list).overflowY).toBe('auto')
   })
 
   it('comes back when the page threw its element out', () => {
     const overlay = createOverlay(document)
-    overlay.showAt(box)
+    overlay.showAt(box, PLACES[0])
     host().remove()
-    overlay.showAt(box)
+    overlay.showAt(box, PLACES[0])
     expect(host().parentNode).toBe(document.documentElement)
   })
 
   it('cannot be hidden or moved by a style sheet of the page', () => {
     const overlay = createOverlay(document)
-    overlay.showAt(box)
-    for (const name of ['display', 'position', 'top', 'right', 'z-index']) {
+    overlay.showAt(box, PLACES[0])
+    for (const name of ['display', 'position', 'top', 'right', 'left', 'z-index']) {
       expect(host().style.getPropertyPriority(name)).toBe('important')
     }
     expect(host().style.position).toBe('fixed')
@@ -252,7 +362,7 @@ describe('the overlay', () => {
     'keeps a %s from the page',
     (type) => {
       const overlay = createOverlay(document)
-      overlay.showAt(box)
+      overlay.showAt(box, PLACES[0])
       const heard = vi.fn()
       document.addEventListener(type, heard)
       pointer(type, 700, 120, button())
@@ -270,7 +380,7 @@ describe('the overlay', () => {
 
   it('leaves the keyboard to the player when it is pressed', () => {
     const overlay = createOverlay(document)
-    overlay.showAt(box)
+    overlay.showAt(box, PLACES[0])
     overlay.setList({ title: 'My clip', lines: ['720p'], preferred: 0 })
     expect(pressTakesFocus(button())).toBe(false)
     expect(pressTakesFocus(rows()[0])).toBe(false)
@@ -279,7 +389,7 @@ describe('the overlay', () => {
 
   it('does so also while the button is switched off, and hears no press itself', () => {
     const overlay = createOverlay(document)
-    overlay.showAt(box)
+    overlay.showAt(box, PLACES[0])
     overlay.setButton(PROTECTED, false)
     const holder = button().parentElement!
     expect(getComputedStyle(button()).pointerEvents).toBe('none')
@@ -291,7 +401,7 @@ describe('the overlay', () => {
 
   it('knows its own events', () => {
     const overlay = createOverlay(document)
-    overlay.showAt(box)
+    overlay.showAt(box, PLACES[0])
     const owned: boolean[] = []
     document.addEventListener('pointermove', (event) => owned.push(overlay.owns(event)), true)
     pointer('pointermove', 700, 120, button())
@@ -354,7 +464,8 @@ describe('showing the button', () => {
         vi.stubGlobal('MediaStream', MediaStream)
         return { srcObject: new MediaStream() }
       }
-    ]
+    ],
+    ['not shown by the page', () => ({ visible: false })]
   ])('says nothing to the worker about a video that is %s', async (_, look) => {
     const sent = start()
     loadVideo(look())
@@ -495,6 +606,268 @@ describe('showing the button', () => {
     await pass(100)
     expect(overlays).toEqual([])
     expect(doc.documentElement.childElementCount).toBe(1)
+  })
+})
+
+describe("keeping off the page's own controls", () => {
+  const TOP_RIGHT = 'right 108px'
+  const TOP_LEFT = 'left 108px'
+  const THIRD_RIGHT = 'right 220px'
+  const THIRD_LEFT = 'left 220px'
+  /** Over each of the four places, in their order. */
+  const OVER: Look[] = [{}, { left: 100 }, { left: 700, top: 210 }, { left: 100, top: 210 }]
+
+  /** The script and a player with the pointer on it, whether a button shows or not. */
+  async function hover(look: Look = {}): Promise<HTMLVideoElement> {
+    start()
+    const video = loadVideo(look)
+    await moveTo(400, 300)
+    return video
+  }
+
+  it.each([
+    '<a href="/login">Sign in</a>',
+    '<svg><a href="/login"></a></svg>',
+    '<button>Sign in</button>',
+    '<input>',
+    '<select></select>',
+    '<textarea></textarea>',
+    '<label>Dark</label>',
+    '<summary>More</summary>',
+    '<div role="button"></div>',
+    '<div role="link"></div>',
+    '<div role="menuitem"></div>',
+    '<div role="tab"></div>',
+    '<div role="checkbox"></div>',
+    '<div role="switch"></div>',
+    '<div contenteditable></div>',
+    '<a href="/login"><b><i>Sign in</i></b></a>'
+  ])('leaves its first place to %s', async (html) => {
+    const outer = put(html)
+    // The browser names the innermost element.
+    let inner: Element = outer
+    while (inner.firstElementChild) inner = inner.firstElementChild
+    const box = outer.getBoundingClientRect()
+    inner.getBoundingClientRect = () => box
+    things = [inner]
+    await hover()
+    expect(spot()).toBe(TOP_LEFT)
+  })
+
+  it.each([
+    '<div>Words</div>',
+    '<a>No address</a>',
+    '<div role="img"></div>',
+    '<div contenteditable="false"></div>'
+  ])('does not mind %s', async (html) => {
+    put(html)
+    await hover()
+    expect(spot()).toBe(TOP_RIGHT)
+  })
+
+  it('sees a small control between its corners', async () => {
+    put('<button></button>', { left: 692, top: 112, width: 24, height: 24 })
+    await hover()
+    expect(spot()).toBe(TOP_LEFT)
+  })
+
+  it('sees a control inside a web component, and one that holds what is put into it', async () => {
+    const component = put('<site-menu><span>Sign in</span></site-menu>')
+    const inside = component.attachShadow({ mode: 'open' })
+    inside.innerHTML = '<nav><button><slot></slot></button></nav>'
+    inside.elementsFromPoint = () => [component, inside.querySelector('button')!, component]
+    await hover()
+    expect(spot()).toBe(TOP_LEFT)
+    things = [component.firstElementChild!]
+    things[0].getBoundingClientRect = () => component.getBoundingClientRect()
+    await moveTo(10, 10)
+    await pass(1000)
+    expect(spot()).toBeNull()
+    await moveTo(400, 300)
+    expect(spot()).toBe(TOP_LEFT)
+  })
+
+  it('sees that a web component is a control itself, whatever it is made of', async () => {
+    const component = put('<site-button role="button"></site-button>')
+    const inside = component.attachShadow({ mode: 'open' })
+    inside.innerHTML = '<span>Sign in</span>'
+    inside.elementsFromPoint = () => [inside.firstElementChild!, component]
+    await hover()
+    expect(spot()).toBe(TOP_LEFT)
+  })
+
+  it('does not mind a link that lies under the player, where no click reaches it', async () => {
+    const video = await hover()
+    const link = put('<a href="/more">More</a>')
+    document.elementsFromPoint = () => [video, link, document.body, document.documentElement]
+    await moveTo(401, 300)
+    expect(spot()).toBe(TOP_RIGHT)
+  })
+
+  it('does not mind a link around the whole player', async () => {
+    const link = put('<a href="/film"></a>', { left: 100, top: 100, width: 640, height: 20 })
+    const badge = put('<span>4K</span>')
+    link.append(badge)
+    // The picture lies over its own link, and the badge over the picture.
+    things = [badge]
+    start()
+    const video = addVideo()
+    link.append(video)
+    fire(video, 'loadedmetadata')
+    await moveTo(400, 300)
+    expect(spot()).toBe(TOP_RIGHT)
+  })
+
+  it('does not mind a sheet that catches every click on the player', async () => {
+    const sheet = put('<div role="button"></div>', { left: 100, top: 120, width: 640, height: 200 })
+    await hover()
+    expect(spot()).toBe(TOP_RIGHT)
+    // What the browser names can be inside a link that has no size of its own.
+    take(sheet)
+    const link = put('<a href="/film"><div></div></a>', { width: 0, height: 0 })
+    link.firstElementChild!.getBoundingClientRect = () => boxOf({})
+    things = [link.firstElementChild!]
+    await moveTo(401, 300)
+    expect(spot()).toBe(TOP_RIGHT)
+    // Another control over the sheet is one all the same.
+    put('<button>Cast</button>')
+    await moveTo(402, 300)
+    expect(spot()).toBe(TOP_LEFT)
+  })
+
+  it('does mind a bar over a smaller part of the player', async () => {
+    put('<a href="/film"></a>', { left: 100, top: 100, width: 640, height: 110 })
+    await hover()
+    expect(spot()).toBe(THIRD_RIGHT)
+  })
+
+  it('takes the first free place', async () => {
+    const seen: (string | null)[] = []
+    await hover()
+    for (const over of OVER) {
+      seen.push(spot())
+      put('<button></button>', over)
+      await moveTo(400 + seen.length, 300)
+    }
+    expect(seen).toEqual([TOP_RIGHT, TOP_LEFT, THIRD_RIGHT, THIRD_LEFT])
+    expect(spot()).toBeNull()
+  })
+
+  it('shows as soon as a place is free again', async () => {
+    const taken = OVER.map((over) => put('<button></button>', over))
+    await hover()
+    expect(shown()).toBe(false)
+    take(taken[2])
+    await moveTo(401, 300)
+    expect(spot()).toBe(THIRD_RIGHT)
+  })
+
+  it('stays where it is as long as that place is free', async () => {
+    const link = put('<a href="/login">Sign in</a>')
+    await hover()
+    take(link)
+    await moveTo(401, 300)
+    expect(spot()).toBe(TOP_LEFT)
+    put('<button></button>', { left: 100 })
+    await moveTo(402, 300)
+    expect(spot()).toBe(TOP_RIGHT)
+  })
+
+  it('begins with the first place when it comes again, and on another player', async () => {
+    const link = put('<a href="/login">Sign in</a>')
+    await hover()
+    take(link)
+    loadVideo({ left: 100, top: 500, width: 320, height: 180 })
+    await moveTo(200, 550)
+    expect(spot()).toBe('right 508px')
+    await moveTo(10, 10)
+    await pass(1000)
+    expect(shown()).toBe(false)
+    await moveTo(400, 300)
+    expect(spot()).toBe(TOP_RIGHT)
+  })
+
+  it('takes no place outside the window', async () => {
+    // A third of its height down is below the window, which is 768 high.
+    for (const over of OVER.slice(0, 2)) put('<button></button>', { ...over, top: 600 })
+    await hover({ top: 600, height: 600 })
+    await moveTo(400, 700)
+    expect(shown()).toBe(false)
+    things = []
+    await moveTo(401, 700)
+    expect(spot()).toBe('right 608px')
+  })
+
+  it('stays under the pointer that is on it', async () => {
+    await hover()
+    put('<button></button>')
+    await moveTo(700, 120, button())
+    await moveTo(701, 120, button())
+    expect(spot()).toBe(TOP_RIGHT)
+    await moveTo(400, 300)
+    expect(spot()).toBe(TOP_LEFT)
+  })
+
+  it('keeps its place while its list is open, and leaves when that closed', async () => {
+    const link = put('<a href="/login">Sign in</a>')
+    const { video } = await showButton({ 'video-ask': () => CHOICES })
+    click(button())
+    await pass(0)
+    take(link)
+    put('<button></button>', { left: 100 })
+    await moveTo(400, 300)
+    expect(spot()).toBe(TOP_LEFT)
+    // It goes with its player all the same.
+    video.getBoundingClientRect = () => boxOf({ left: 90, top: 90 })
+    document.dispatchEvent(new Event('scroll'))
+    await pass(200)
+    expect(spot()).toBe('left 98px')
+    expect(rows()).toHaveLength(2)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(spot()).toBe('right 98px')
+  })
+
+  it('looks every 100 ms at most', async () => {
+    const looks = new Set<number>()
+    document.elementsFromPoint = (x, y) => {
+      looks.add(performance.now())
+      return elementsAt(x, y)
+    }
+    // The answers come between two looks, and each brings one of its own.
+    start({
+      'video-here': () => new Promise((done) => setTimeout(done, 30, { button: true }))
+    })
+    loadVideo()
+    for (let i = 0; i < 1200; i++) {
+      pointer('pointermove', 400 + (i % 9), 300)
+      await pass(10)
+    }
+    // And a single move, with the answer after it.
+    await pass(6000)
+    pointer('pointermove', 400, 300)
+    await pass(1000)
+    const times = [...looks]
+    const gaps = times.slice(1).map((time, index) => time - times[index])
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(100)
+    // Nor is one left out: 12 seconds of moving about, and two answers that shift the rhythm.
+    expect(times.length).toBeGreaterThan(115)
+  })
+
+  it('does not look while the pointer is on no player, on the button, or a list is open', async () => {
+    const look = vi.fn(elementsAt)
+    document.elementsFromPoint = look
+    await showButton({ 'video-ask': () => CHOICES })
+    expect(look).toHaveBeenCalled()
+    look.mockClear()
+    await moveTo(700, 120, button())
+    click(button())
+    await pass(200)
+    await moveTo(400, 300)
+    await moveTo(10, 10)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    for (let i = 0; i < 12; i++) await moveTo(10 + i, 10)
+    expect(shown()).toBe(false)
+    expect(look).not.toHaveBeenCalled()
   })
 })
 

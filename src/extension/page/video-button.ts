@@ -1,4 +1,5 @@
-import { createOverlay, type ListView, type Overlay } from './overlay'
+import { createOverlay, PLACES, type ListView, type Overlay } from './overlay'
+import { isFree } from './page-controls'
 import { isPlayer, playerAt } from './players'
 
 /** How the script reaches the extension's worker. */
@@ -13,7 +14,7 @@ const STARTING = 'Starting…'
 const STARTED = 'Download started'
 const NO_ANSWER = 'Download Manager did not answer'
 
-/** The pointer is looked at this often at most. */
+/** The pointer, and what lies under the button, are looked at this often at most. */
 const LOOK_MS = 100
 /** How long the worker's word on whether the button may be shown counts. */
 const ASK_AGAIN_MS = 5000
@@ -95,6 +96,8 @@ export function startVideoButton(
   let overlay: Overlay | null = null
   /** The player the button is on; null while there is none to be seen. */
   let player: HTMLVideoElement | null = null
+  /** Where in its player the button is. */
+  let place = PLACES[0]
   /** null while the pointer is outside the window. */
   let pointer: { x: number; y: number; onOverlay: boolean } | null = null
   /** When the pointer, or the page under it, moved last. */
@@ -104,7 +107,10 @@ export function startVideoButton(
   let leaveTimer: ReturnType<typeof setTimeout> | undefined
   /** A look was taken less than LOOK_MS ago; another one is wanted when that time is over. */
   let resting = false
+  let restTimer: ReturnType<typeof setTimeout> | undefined
   let wanted = false
+  /** The places of the button were looked at less than LOOK_MS ago. */
+  let placed = false
 
   let listOpen = false
   /** The list waits for the worker. */
@@ -194,25 +200,56 @@ export function startVideoButton(
       wanted = true
       return
     }
-    resting = true
-    setTimeout(() => {
-      resting = false
-      if (!wanted) return
-      wanted = false
-      wantLook()
-    }, LOOK_MS)
+    rest()
     announce()
     takeBackProtected()
     if (look() !== null) askWhetherToShow()
   }
 
+  /** Puts off the next look until LOOK_MS from now. */
+  function rest(): void {
+    resting = true
+    clearTimeout(restTimer)
+    restTimer = setTimeout(() => {
+      resting = false
+      placed = false
+      if (!wanted) return
+      wanted = false
+      wantLook()
+    }, LOOK_MS)
+  }
+
+  /**
+   * Puts the button over a player, where it covers no control of the page. It stays at its
+   * place as long as that one is free, and takes the first free one otherwise. Without a
+   * free one there is no button: the popup finds the video too.
+   */
   function show(video: HTMLVideoElement): void {
     // A picture or a data file that the browser shows by itself: a button has no place there.
     if (!(doc.documentElement instanceof HTMLElement)) return
-    overlay ??= makeOverlay()
+    if (pointer?.onOverlay) {
+      follow()
+      return
+    }
+    if (placed) {
+      // An answer of the worker brought this look so soon: the places wait for the next one.
+      wanted = true
+      follow()
+      return
+    }
+    const made = (overlay ??= makeOverlay())
+    if (video !== player) place = PLACES[0]
     player = video
     drawButton()
-    follow()
+    const box = video.getBoundingClientRect()
+    const free = [...new Set([place, ...PLACES])].find((one) => {
+      made.showAt(box, one)
+      return isFree(made.buttonBox(), video, made.root.host)
+    })
+    if (free === undefined) hide()
+    else place = free
+    placed = true
+    rest()
   }
 
   function hide(): void {
@@ -226,7 +263,7 @@ export function startVideoButton(
 
   /** Puts the button where its player is now. */
   function follow(): void {
-    if (player !== null) overlay?.showAt(player.getBoundingClientRect())
+    if (player !== null) overlay?.showAt(player.getBoundingClientRect(), place)
   }
 
   function drawButton(): void {

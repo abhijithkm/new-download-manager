@@ -7,14 +7,19 @@ function isLive(video: HTMLVideoElement): boolean {
   return typeof MediaStream !== 'undefined' && video.srcObject instanceof MediaStream
 }
 
+/** Whether the page lets a video be seen. Where the browser cannot say, it counts as shown. */
+function isShown(video: HTMLVideoElement): boolean {
+  return video.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true
+}
+
 /**
  * Whether the button belongs over a video: it has loaded its first data, is at least
- * 200 by 120 on screen, and does not show a camera or a call.
+ * 200 by 120 on screen, is not hidden by the page, and does not show a camera or a call.
  */
 export function isPlayer(video: HTMLVideoElement): boolean {
   if (video.readyState < 1 || isLive(video)) return false
   const box = video.getBoundingClientRect()
-  return box.width >= MIN_WIDTH && box.height >= MIN_HEIGHT
+  return box.width >= MIN_WIDTH && box.height >= MIN_HEIGHT && isShown(video)
 }
 
 /** The player under a point of the window; the smallest one when several lie there. */
