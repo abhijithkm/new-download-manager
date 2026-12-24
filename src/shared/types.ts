@@ -116,7 +116,7 @@ export interface Settings {
   baseFolder: string
   whenDownloadStarts: StartBehaviour
   speedLimitOn: boolean
-  /** KB/s, for all downloads together. */
+  /** KB/s. All file downloads share it; each video has it to itself. */
   speedLimitKbps: number
   scheduleOn: boolean
   /** 0 is Sunday, 6 is Saturday. */

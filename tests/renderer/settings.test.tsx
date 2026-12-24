@@ -251,6 +251,13 @@ describe('fields that are typed in', () => {
     expect(onChange).toHaveBeenCalledWith({ speedLimitKbps: 512 })
   })
 
+  it('tells how the speed limit counts files and videos', () => {
+    show()
+    expect(screen.getByLabelText('Speed limit (KB/s)')).toHaveAccessibleDescription(
+      'For all file downloads together; each video gets the whole limit. 1024 KB/s is 1 MB/s.'
+    )
+  })
+
   it('saves the schedule times', () => {
     const { onChange } = show()
     const start = screen.getByLabelText('Start time')

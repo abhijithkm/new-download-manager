@@ -766,7 +766,7 @@ export function SettingsScreen({
           />
           <Field
             label="Speed limit (KB/s)"
-            hint="For all downloads together. 1024 KB/s is 1 MB/s."
+            hint="For all file downloads together; each video gets the whole limit. 1024 KB/s is 1 MB/s."
             type="number"
             size="short"
             min={1}
