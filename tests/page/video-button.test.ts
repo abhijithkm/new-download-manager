@@ -1177,7 +1177,11 @@ describe('the list', () => {
     ['two of which the other has no address yet', FED, { ...BELOW, currentSrc: '' }, 'several'],
     ['one that plays a file, and one fed by a script', {}, BELOW, 'one'],
     ['one fed by a script, and one that plays a file', FED, { ...BELOW, currentSrc: SRC }, 'one'],
-    ['one and a small preview', FED, { ...BELOW, width: 180, height: 100 }, 'one'],
+    ['one and a preview too small for a player', FED, { ...BELOW, width: 180, height: 100 }, 'one'],
+    ['one and an advert of a quarter of it', FED, { ...BELOW, width: 320, height: 180 }, 'one'],
+    ['one and one just under half of it', FED, { ...BELOW, width: 319 }, 'one'],
+    ['two, the other half as large', FED, { ...BELOW, width: 320 }, 'several'],
+    ['two, the clicked one the small one', { ...FED, width: 320, height: 180 }, BELOW, 'several'],
     ['one and a video without data', FED, { ...BELOW, readyState: 0 }, 'one']
   ])(
     'says whether the clicked player is one of several: %s',

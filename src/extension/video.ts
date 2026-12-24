@@ -108,6 +108,10 @@ const OUT_OF_DATE = 'That list is out of date. Press the button again.'
 const NEEDS_LOGIN = 'This video needs a login'
 const LOGIN_HINT = 'Switch on "Use my login on this site" in the extension\'s popup and try again.'
 const RELOAD_HINT = 'Reload the page and try again.'
+/** The app's words, for a player whose video nobody can tell from the others of the page. */
+const SEVERAL =
+  'This page has several videos. Open the one you want on its own page and press the button there.'
+const SEVERAL_HINT = '"Find video on this page" in the extension\'s popup lists what it finds here.'
 
 type VideoMessage = Extract<ExtensionMessage, { type: 'video' }>
 type PickMessage = Extract<ExtensionMessage, { type: 'videoPick' }>
@@ -380,6 +384,7 @@ export function createVideoFlow(env: VideoFlowEnv): VideoFlow {
         // What the tab was answered is forgotten when the extension is reloaded, and after "Back"
         // to a page the browser kept: a reload shows it again.
         if (answer.message === NO_VIDEO && from !== 'popup') hint = RELOAD_HINT
+        if (answer.message === SEVERAL && from !== 'popup') hint = SEVERAL_HINT
         return refused(answer.message, answer.protected, hint)
       }
       const { title, rows, preferred } = answer

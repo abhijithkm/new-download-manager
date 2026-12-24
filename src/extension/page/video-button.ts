@@ -59,6 +59,11 @@ function webSrc({ currentSrc }: HTMLVideoElement): string | null {
   return /^https?:\/\//.test(currentSrc) ? currentSrc : null
 }
 
+function areaOf(video: HTMLVideoElement): number {
+  const { width, height } = video.getBoundingClientRect()
+  return width * height
+}
+
 /** What the list says after a row was picked, and whether that is a download. */
 function pickAnswerOf(answer: unknown): { started: boolean; note: string } {
   const { ok, message } = fieldsOf(answer)
@@ -335,10 +340,17 @@ export function startVideoButton(
     if (!trusted(event) || player === null || protectedVideos.has(player) || waiting) return
     const video = player
     const src = webSrc(video)
-    // Fed by a script, like another player here: then nobody can tell which stream is whose.
+    // Fed by a script, like another player here: then nobody can tell which stream is whose. One
+    // of less than half its size is a preview or an advert beside a film, and does not count.
     const isOneOfSeveral =
       src === null &&
-      videos().some((other) => other !== video && isPlayer(other) && webSrc(other) === null)
+      videos().some(
+        (other) =>
+          other !== video &&
+          isPlayer(other) &&
+          webSrc(other) === null &&
+          areaOf(other) >= areaOf(video) / 2
+      )
     const asked = await askWorker(LOOKING, {
       type: 'video-ask',
       src,

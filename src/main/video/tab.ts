@@ -68,7 +68,7 @@ const SEVERAL =
 /** The engine's words. */
 const NEEDS_LOGIN = 'This video needs a login'
 /** The reasons that say something certain about the video, not only that nothing was found. */
-const CERTAIN = [PROTECTED, NEEDS_LOGIN, LIVE, SEVERAL]
+const CERTAIN = [PROTECTED, NEEDS_LOGIN, LIVE]
 const HERE = "This player's file"
 
 /** So many questions run at a time, for all asks together. Each is a program of its own. */
@@ -447,9 +447,16 @@ export function createTabSearch(deps: {
       }
       if (question.isPage && question.url === ask.pages[0]) {
         if (heard.isProtected) return { ok: false, message: PROTECTED, protected: true }
-        firstPageReason = heard.reason
+        firstPageReason = heard.found === null ? heard.reason : LIVE
       } else otherReason ??= heard.reason
-      if (i === played) ownReason = certainReason(heard)
+      if (i === played) {
+        ownReason = certainReason(heard)
+        if (ownReason !== null) {
+          // What was found so far, or is found in another stream, belongs to another video.
+          best = null
+          break
+        }
+      }
       isProtected ||= heard.isProtected
       isLive ||= heard.found !== null
     }
@@ -458,13 +465,15 @@ export function createTabSearch(deps: {
     if (best === null) {
       let message = firstPageReason ?? (isLive ? LIVE : (otherReason ?? NO_VIDEO))
       if (isProtected) message = PROTECTED
-      if (leftOut) message = SEVERAL
+      // On the video's own page these words would send the owner to where they are.
+      if (leftOut) message = firstPageReason ?? SEVERAL
       // Nothing says more about the clicked player than its own stream.
       if (ownReason !== null) message = ownReason
       // A clicked player that plays no file: the files are other sounds and clips of the page, and
-      // a reason that is certain says more than they do. When it plays a stream, only the reason
-      // of that stream is.
-      const isForClicked = ask.here === null ? CERTAIN.includes(message) : ownReason !== null
+      // a reason that is certain says more than they do, as does a video that was left out. When
+      // it plays a stream, only the reason of that stream is.
+      const isForClicked =
+        ask.here === null ? leftOut || CERTAIN.includes(message) : ownReason !== null
       if (files.length === 0 || (ask.player !== null && isForClicked)) {
         return { ok: false, message, protected: message === PROTECTED }
       }

@@ -563,7 +563,7 @@ describe('a clicked player that plays a stream', () => {
 
   it.each<[string, Asked]>([
     ['nothing', NOT_FOUND],
-    ['only a live stream', ON_AIR],
+    ['nothing that could be reached', UNREACHED],
     ['only sound', { ok: true, answer: { formats: [{ format_id: 'a', vcodec: 'none' }] } }]
   ])('is no matter when it holds %s: then the first answer counts', async (_name, own) => {
     const from = async (page: Asked): Promise<string[]> =>
@@ -744,10 +744,33 @@ describe('a page with several videos', () => {
       expect(offer).toEqual({ ok: false, message, protected: false })
     })
 
-    it('says first that the page is protected', async () => {
-      const offer = await rig({ [PAGE]: GUARDED }).find({ player: 'several' })
-      expect(offer).toEqual({ ok: false, message: PROTECTED, protected: true })
+    const LIVE_THERE = video([720], { extractor_key: 'Youtube', is_live: true })
+    const UPDATING = 'Video engine is being updated, try again in a moment'
+
+    it.each<[string, Asked, string]>([
+      ['is protected', GUARDED, PROTECTED],
+      ['needs a login', LOGIN, 'This video needs a login'],
+      ['is live', LIVE_THERE, LIVE],
+      ['could not be reached', UNREACHED, 'Could not reach the site'],
+      ['was not asked, as the engine is updated', { ok: false, reason: UPDATING }, UPDATING]
+    ])('says first that the page %s, and offers no files', async (_name, page, message) => {
+      const none = { ok: false, message, protected: message === PROTECTED }
+      const asks: Array<Partial<TabAsk>> = [
+        { media: [STREAM, STREAM_2] },
+        { media: [STREAM, FILE] },
+        { media: [STREAM], pages: [PAGE, FRAME] }
+      ]
+      for (const over of asks) {
+        const r = rig({ [PAGE]: page, [FRAME]: GENERIC })
+        expect(await r.find({ player: 'several', ...over })).toEqual(none)
+      }
     })
+  })
+
+  it('names the reason of the frame before what the page around it lists', async () => {
+    const r = rig({ [FRAME]: LOGIN, [PAGE]: listed(2) })
+    const offer = await r.find({ player: 'one', pages: [FRAME, PAGE], media: [] })
+    expect(offer).toMatchObject({ ok: false, message: 'This video needs a login' })
   })
 })
 
@@ -908,7 +931,11 @@ describe('nothing to offer', () => {
           { [PAGE]: ON_AIR },
           { [PAGE]: listed(2) },
           { [STREAM.url]: ON_AIR },
-          { [STREAM.url]: LOGIN }
+          { [STREAM.url]: LOGIN },
+          // What these found belongs to another video.
+          { [PAGE]: GENERIC },
+          { [STREAM.url]: video([720]) },
+          { [PAGE]: GENERIC, [STREAM.url]: video([720]) }
         ]
         for (const other of others) {
           const { find } = rig({ ...other, [STREAM_2.url]: own })
@@ -926,8 +953,12 @@ describe('nothing to offer', () => {
         expect(linesOf(await rig(answers).find(played))).toEqual([SOUND_LINE])
       })
 
-      it('still gives the qualities that were found elsewhere', async () => {
-        const answers = { [PAGE]: YOUTUBE, [STREAM_2.url]: ON_AIR }
+      it.each<[string, Asked]>([
+        ['is live', ON_AIR],
+        ['is protected', GUARDED],
+        ['needs a login', LOGIN]
+      ])('still gives the one video a known site has when it %s', async (_name, own) => {
+        const answers = { [PAGE]: YOUTUBE, [STREAM_2.url]: own }
         expect(linesOf(await rig(answers).find(played))).toEqual([
           '1080p · MP4',
           '720p · MP4',

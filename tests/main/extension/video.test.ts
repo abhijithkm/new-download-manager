@@ -767,6 +767,16 @@ describe('what the asker hears', () => {
     expect(await answer).toEqual(refusal(NO_VIDEO, { hint }))
   })
 
+  it('says, when the page has several videos, where the others are listed', async () => {
+    const message =
+      'This page has several videos. Open the one you want on its own page and press the button there.'
+    const r = rig()
+    const { answer } = await asked(r)
+    r.flow.app({ type: 'videoNone', askId: 1, message, protected: false })
+    const hint = '"Find video on this page" in the extension\'s popup lists what it finds here.'
+    expect(await answer).toEqual(refusal(message, { hint }))
+  })
+
   it('is each its own answer, in whatever order they come', async () => {
     const r = rig()
     const first = await asked(r)

@@ -203,6 +203,51 @@ describe('a page whose videos nobody can tell apart', () => {
     expect(linesOf(await w.find('popup'))).toEqual(['720p · MP4', 'click.mp4 · MP4'])
   })
 
+  describe("the video's own page, with another player fed by a script on it", () => {
+    const WATCH = 'https://video.test/watch?v=7'
+    const LOGIN = 'This video needs a login'
+    const LOGIN_HINT =
+      'Switch on "Use my login on this site" in the extension\'s popup and try again.'
+    const LIVE_NOW = video(720, { extractor_key: 'Video', is_live: true })
+    const FOUND_HINT =
+      '"Find video on this page" in the extension\'s popup lists what it finds here.'
+
+    it.each<[string, Engine[string], string, string | null]>([
+      ['a login', LOGIN, LOGIN, LOGIN_HINT],
+      ['live', LIVE_NOW, 'Live streams are not supported', null],
+      ['not reached', 'Could not reach the site', 'Could not reach the site', null],
+      ['nothing', NO_VIDEO, SEVERAL, FOUND_HINT]
+    ])('gives the true reason: %s', async (_name, answer, message, hint) => {
+      const w = world(WATCH, { [WATCH]: answer })
+      await w.media.loaded(TAB_ID, WATCH)
+      await w.stream('https://cdn.test/7/master.m3u8')
+      await w.stream('https://cdn.test/advert/master.m3u8')
+      await w.file('https://cdn.test/click.mp4')
+
+      const list = await w.find(over(WATCH, null, 0, 'several'))
+
+      expect(list).toEqual({ ok: false, message, protected: false, hint })
+    })
+  })
+
+  it('gives no other video for the stream a player plays when that is live', async () => {
+    const PAGE = 'https://films.test/live/7'
+    const [own, other] = ['live', 'other'].map((name) => `https://cdn.test/${name}.m3u8`)
+    const w = world(PAGE, {
+      [PAGE]: video(1080),
+      [own]: video(720, { is_live: true }),
+      [other]: video(480)
+    })
+    await w.media.loaded(TAB_ID, PAGE)
+    await w.stream(other)
+    await w.stream(own)
+
+    expect(await w.find(over(PAGE, own))).toMatchObject({
+      ok: false,
+      message: 'Live streams are not supported'
+    })
+  })
+
   const CHANNEL = 'https://video.test/@some/videos'
   const NEWEST = 'https://video.test/watch?v=newest'
 
