@@ -7,9 +7,10 @@ folders by type.
 It has a list with pause, resume and delete, a Settings screen, a speed limit, a schedule for
 downloads marked "Download later", a tray icon, and it updates itself from this repository's
 releases. With its extension loaded in Chrome, Edge or Brave it takes over the downloads you
-start there (see [Browser capture](#browser-capture)). Paste the address of a page with a video
-into it and it downloads the video as one MP4 file, in a quality you choose (see [Video](#video)).
-The button over a video player in the browser, and torrents, come in later plans. The design is
+start there (see [Browser capture](#browser-capture)), and puts a **Download video** button over
+the video players in web pages (see [Video in the browser](#video-in-the-browser)). You can also
+paste the address of a page with a video into the app. Either way the video arrives as one MP4
+file, in a quality you choose (see [Video](#video)). Torrents come in a later plan. The design is
 in [download-manager-design.md](download-manager-design.md).
 
 ## Install
@@ -17,7 +18,7 @@ in [download-manager-design.md](download-manager-design.md).
 Download `download-manager-<version>-setup.exe` from the
 [latest release](https://github.com/abhijithkm/new-download-manager/releases/latest) and run it.
 It installs for the current user and needs nothing else on the computer. Browser capture and video
-need 0.3.0 or newer.
+need 0.3.0 or newer, and the button over a video player needs a version newer than 0.3.0.
 
 The installer is not signed, so Windows SmartScreen asks before running it: choose **More info**,
 then **Run anyway**. Each release lists the SHA-256 of its installer, to compare with the file
@@ -142,10 +143,11 @@ Install the app and start it once. Then, in each browser you use:
    **Not connected**, restart the browser. If it says **Not linked**, click
    **Repair browser link**.
 
-The extension's button in the browser's toolbar says whether the app is connected, and has a
-switch that turns capture off for the site you are on. A right-click on a link offers
-**Download later**, which puts the link in the app for the schedule. It does not ask about video:
-add the address of a page with a video in the app instead (see [Video](#video)).
+The extension's button in the browser's toolbar opens a small window, the popup. It says whether
+the app is connected, has a switch that turns capture off for the site you are on, and finds the
+video on the page (see [Video in the browser](#video-in-the-browser)). A right-click on a link
+offers **Download later**, which puts the link in the app for the schedule. It does not ask about
+video: for a page with one it saves the page itself.
 
 Good to know:
 
@@ -154,7 +156,13 @@ Good to know:
 - The browser warns about extensions loaded in developer mode. That is expected: the extension is
   not in a store.
 - The app refreshes the extension folder each time it starts. The browser takes up a changed
-  extension the next time the browser starts.
+  extension the next time the browser starts, or when you click the reload button on the
+  extension's card on the Extensions page. After that button, reload the pages that were already
+  open.
+- With the button over the video player the extension asks the browser for three more
+  permissions: to see the answers web pages get, to hear when a tab opens another page, and to
+  keep notes. What it does with them is under [Safety](#safety).
+- The extension does not run in private windows, and can no longer be switched on for them.
 - Only the installed app writes the link into the registry. A copy run from source with
   `npm run dev` refuses **Repair browser link**.
 
@@ -169,7 +177,7 @@ The browser downloads these itself, as if the app were not there:
 - a link you click while holding `Alt`
 - everything while the app is not running
 - `blob:` and `data:` addresses, which a page makes up itself, and `ftp` addresses
-- downloads in a private window
+- downloads in a private window: the extension does not run in private windows at all
 - web pages, as with "Save page as"
 - files the browser flags as dangerous
 - downloads another extension starts
@@ -205,6 +213,94 @@ that the download fails with that reason, and **Retry** asks again.
 A download you add in the app yourself follows its address instead: when the file there has
 changed, it starts again from zero and the row says so.
 
+### Video in the browser
+
+Move the pointer onto a video in a page. A **Download video** button appears in the top right
+corner of its player. Click it, and a list opens under it. Making the list takes some seconds;
+"Looking for video…" stands there meanwhile. Click a row, and the download starts in the app. The
+list says "Download started" and closes.
+
+The list can hold these rows. The highlighted one is what the app would choose.
+
+- The qualities, highest first, such as `1080p · MP4 · 58 MB`. They come from yt-dlp, the program
+  behind [Video](#video). Each arrives as one MP4 file in the Video folder.
+- **This player's file**: the file that plays in the player you clicked, when it is one plain
+  file. It is the first row and the highlighted one. On a site yt-dlp knows by name, such as
+  YouTube, the qualities stand before it.
+- Other video and sound files the page has loaded, with their names, the largest first. Files
+  smaller than 100 KB are left out. The list shows four files at most, this player's file among
+  them.
+
+A file is taken over like any download from the browser: it goes to the folder for its type, and
+[Link expired](#link-expired) holds for it. You can pick from a list for 10 minutes, and one row
+of it. After that it says "That list is out of date. Press the button again."
+
+**Find video on this page** in the extension's popup makes the same kind of list for the whole
+tab, without "This player's file". Use it where the button cannot be used:
+
+- in full screen: the player covers the button there, so leave full screen first
+- for a player that the page shows in a dialog window of its own (`<dialog>`) or hides inside a
+  web component
+- on a page that has rewritten itself completely, where the button goes away
+- for a video smaller than 200 by 120 pixels on the screen
+- while capture is off, in Settings or for the site
+
+No button shows while **Capture downloads from the browser** is off in Settings, or while the
+popup's switch has capture off for the site. That switch is also the way to be rid of the button
+on a site where it is in the way. Over the picture of your camera, or of a call, there is no
+button either: there is nothing to download. While the app is not running, neither the button nor
+**Find video on this page** is there.
+
+What the list says when there is nothing to pick:
+
+- "No video found on this page"
+- "Protected video, can't download": the video is encrypted (DRM). When the player says so itself,
+  the button reads these words and does nothing, and the popup says the same.
+- "Live streams are not supported"
+- "This video needs a login": see the next part.
+- "Download Manager is not running", when the app was closed meanwhile, or "Download Manager did
+  not answer", after a minute and a half
+- one of the other reasons under [Video](#video)
+
+Good to know:
+
+- A file that a page's own script loads piece by piece is not listed as a file. The qualities are
+  the way to such a video.
+- On a page that plays an advert first, or that goes on to the next video without loading a new
+  page, the list can hold the stream of the advert or of the video before. Reload the page with
+  the video itself and look again.
+- A site can turn yt-dlp away when it is asked too often, for example with "The site is limiting
+  requests. Try again later." That is the site's answer and not a fault of the app.
+- A page can hide the button. It can tell that the button is there, that it was pressed and how
+  much room the list takes. It cannot read the list, and it cannot press the button itself: only
+  your own click counts.
+
+### Use my login on this site
+
+yt-dlp looks at a page without any login of yours. For a video that only signed-in people can
+watch, open the popup on that site, tick **Use my login on this site**, and look for the video
+again.
+
+- With the switch on, every look for a video hands the app the cookies your browser would send to
+  that site. yt-dlp then asks the site as you, and downloads the quality you pick the same way.
+- The app keeps this login in memory. It never writes it to its list of downloads, and never shows
+  it. yt-dlp gets it in a file in `%APPDATA%\download-manager\video-engine\cookies`, which is
+  there only while a program of the video engine runs and is deleted when that program ends. If
+  the app crashes in between, the file goes when the app starts again.
+- An unfinished video loses the login when the app is closed. It then fails, as a rule with "This
+  video needs a login". Start it again from its page in the browser.
+- The switch counts for the site the popup names. `example.com` and `www.example.com` are two
+  sites. It does not count for a player of another site inside the page: that player's site gets
+  no login from it.
+- Each browser profile keeps its own list of these sites.
+- YouTube can flag an account that is used for downloads like this. The popup says so on YouTube.
+  Leave the switch off there unless you accept that.
+- For a few rare kinds of stream yt-dlp hands the download to FFmpeg, and the login then stands in
+  FFmpeg's command line while the download runs. Other programs of the same Windows user can read
+  it there.
+- "This site cannot be used with a login." means that the address is not a normal site name, for
+  example a bare IPv6 address.
+
 ### Safety
 
 - A file the app downloads is not checked by the browser's own download protection (Safe
@@ -223,6 +319,18 @@ changed, it starts again from zero and the row says so.
   passes its headers on when a server redirects it. If a site begins to redirect a download to
   another site after the app has checked, or while that download is running, the other site gets
   the cookies too.
+- To know which video a tab plays, the extension looks at the headers of the answers that web
+  pages, players and page scripts get: the kind of file and its size. It never reads what is in
+  those answers. In the page itself it looks at the video players: where they stand and which file
+  they play. For each tab it notes the streams, the media files and the frames with a player, in
+  the browser's memory. These notes go when the tab opens another page or is closed, and with the
+  browser.
+- The app is told nothing about a tab until you click **Download video** or **Find video on this
+  page**. That click sends the app the address and title of the tab, the address of the frame the
+  player is in, the noted streams and files (address, kind, size and the page that asked for
+  them), and the name and version your browser gives to every site. The site's cookies go along
+  only while **Use my login on this site** is on for it. Picking a file sends the cookies for that
+  file's address, and the app treats them like those of any download from the browser.
 
 ### Remove it
 
@@ -271,11 +379,45 @@ Once, in any one browser: leave the browser open while the app installs an updat
 update**). The update goes through, and the extension's button says it is connected again within
 a minute of the app coming back. No check here has installed a real update, so this one counts.
 
-The design's list also names three video checks in the browser: a direct video, an HLS stream and
-a protected video. They wait for the button over the video player, which comes with the next
-plan. The checks of video added by its address are in [Check video by hand](#check-video-by-hand).
+The video button has a list of its own, also once in each browser:
+
+1. A YouTube video page: the button shows over the player, its list has qualities, and the 1080p
+   row gives an MP4 in the Video folder.
+2. `https://www.w3schools.com/html/html5_video.asp`: the first row is `This player's file`, and it
+   arrives as `mov_bbb.mp4`.
+3. `https://hlsjs.video-dev.org/demo/`: rows with heights, and one MP4 file.
+4. `https://reference.dashif.org/dash.js/latest/samples/dash-if-reference-player/index.html`,
+   after its Load button: rows with heights, and one MP4 file.
+5. A video only signed-in people can watch, on a site you have an account on, YouTube left out:
+   with the switch on, the video downloads. Without it, the list says `This video needs a login`
+   and names the switch, or offers only what the player itself loaded.
+6. `https://reference.dashif.org/dash.js/latest/samples/drm/widevine.html`: the button reads
+   `Protected video, can't download` and does nothing, and the popup says the same.
+7. The popup's `Find video on this page` on page 3 gives the same list.
+8. A page of another site with a YouTube video inside it: the button shows over that player, and
+   the list is that video's.
+9. `https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/1080/Big_Buck_Bunny_1080_10s_5MB.mp4`
+   opened by itself in a tab: the button shows, and the file downloads.
+10. With capture switched off for the site in the popup, page 2 shows no button, and
+    `Find video on this page` still lists the file. With the app closed, no page shows the button.
+11. A page that shows your camera has no button over that picture.
+12. Leave page 3 playing for five minutes without touching the browser, then press the button: the
+    list still comes.
+13. Open the popup and let its tab go to another site while it is open. The popup stays open and
+    then speaks of the new site.
+14. Put a player in full screen: the button does not show over it. After leaving full screen it
+    does.
+15. On a computer with a touch screen, tap a player: see whether the button shows and can be
+    tapped.
+
+These pages answered on 2026-12-23. When one no longer does, use another public page of the same
+kind. The checks of video added by its address are in [Check video by hand](#check-video-by-hand).
 
 ## Video
+
+This part is about video added in the app by its address. How the video arrives, and what can go
+wrong with it, holds for the browser's button too (see
+[Video in the browser](#video-in-the-browser)).
 
 Click **Add URL**, paste the address of a page that plays a video, and press Enter. While the app
 asks, the dialog says "Checking the address…"; that can take some seconds, and a few more when the
@@ -312,8 +454,9 @@ What is refused, and the words for it. Nothing is added then:
   as for Prime Video. The page of a service yt-dlp does not know, such as Netflix, gives "No
   video found on this page" or the like.
 - a live stream: "Live streams are not supported"
-- a video that needs a login: "This video needs a login". yt-dlp runs without any login of yours;
-  "Use my login on this site" comes with the next plan.
+- a video that needs a login: "This video needs a login". For an address added in the app yt-dlp
+  runs without any login of yours. Start such a video from its page in the browser instead, with
+  [Use my login on this site](#use-my-login-on-this-site).
 
 When the server kept the app's own request back and yt-dlp offers no video either, the dialog
 shows the server's answer, such as "Server answered 403". A protected video, a live stream and a
@@ -414,12 +557,6 @@ back to the yt-dlp that came with the app:
 
 This lasts for a week: then the weekly update fetches the newest yt-dlp again, as **Update video
 engine** does at once. If the newest one still does not work, do the same again.
-
-The button over a video player in the browser, the list of the page's videos in the extension's
-popup and "Use my login on this site" come with the next plan,
-[the video button](docs/superpowers/plans/2026-12-23-video-button.md). Until then a video is
-added by its address. **Download later** on a link in the browser does not ask about video: for a
-page with one it saves the page itself.
 
 ### Check video by hand
 
@@ -551,16 +688,16 @@ signing in.
 
 ## Where things live
 
-| What                                 | Where                                                                                                                                                                                                           |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Finished files                       | Your `Downloads` folder, in `Video`, `Music`, `Documents`, `Programs`, `Archives` or `Other`, unless Settings says otherwise                                                                                    |
-| A download in progress               | The same folder, with an `.aria2` file beside it until it is done                                                                                                                                               |
-| A video in progress                  | Its parts in a folder of its own inside `.video-parts` in the same folder, until it is done                                                                                                                     |
-| The video engine                     | `%APPDATA%\download-manager\video-engine`: the copy of `yt-dlp.exe` that runs, `yt-dlp.previous.exe` after an update, yt-dlp's cache and temporary files, and the engine's notes on its programs and its checks |
-| The list of downloads, settings      | `%APPDATA%\download-manager\downloads.db` (SQLite)                                                                                                                                                              |
-| A downloaded update, until installed | `%LOCALAPPDATA%\download-manager-updater`                                                                                                                                                                       |
-| The browser extension                | `%APPDATA%\download-manager\extension`, copied there from the app each time it starts                                                                                                                           |
-| The browser link                     | `%APPDATA%\download-manager\browser-link`: the launcher the browsers start, its manifest, `link.json` while the app runs, and a file named `updating` while an update is installed                              |
+| What                                 | Where                                                                                                                                                                                                                                                                                             |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Finished files                       | Your `Downloads` folder, in `Video`, `Music`, `Documents`, `Programs`, `Archives` or `Other`, unless Settings says otherwise                                                                                                                                                                      |
+| A download in progress               | The same folder, with an `.aria2` file beside it until it is done                                                                                                                                                                                                                                 |
+| A video in progress                  | Its parts in a folder of its own inside `.video-parts` in the same folder, until it is done                                                                                                                                                                                                       |
+| The video engine                     | `%APPDATA%\download-manager\video-engine`: the copy of `yt-dlp.exe` that runs, `yt-dlp.previous.exe` after an update, yt-dlp's cache and temporary files, the engine's notes on its programs and its checks, and `cookies`, which holds a site's login only while a program of the engine uses it |
+| The list of downloads, settings      | `%APPDATA%\download-manager\downloads.db` (SQLite)                                                                                                                                                                                                                                                |
+| A downloaded update, until installed | `%LOCALAPPDATA%\download-manager-updater`                                                                                                                                                                                                                                                         |
+| The browser extension                | `%APPDATA%\download-manager\extension`, copied there from the app each time it starts                                                                                                                                                                                                             |
+| The browser link                     | `%APPDATA%\download-manager\browser-link`: the launcher the browsers start, its manifest, `link.json` while the app runs, and a file named `updating` while an update is installed                                                                                                                |
 
 Nothing is overwritten: a second file with the same name is saved as `name (1).ext`.
 
@@ -569,10 +706,11 @@ Nothing is overwritten: a second file with the same name is saved as `name (1).e
 - `src/main` is the Electron main process. It owns the database (`store`), the queue
   (`downloads/manager.ts`), which gives each download to its engine, and the two engines:
   `engine/aria2` starts `aria2c.exe` and talks to it on `127.0.0.1` with a secret made new at
-  each start, and `engine/ytdlp` runs one `yt-dlp.exe` per video and reads its progress line by
-  line. `video` asks yt-dlp what an address offers and turns the answer into the quality list
-  (`choices.ts`, `service.ts`), and keeps the engine's copy of yt-dlp in place and up to date
-  (`tool.ts`). Settings are checked there
+  each start, and `engine/ytdlp` runs one `yt-dlp.exe` per video, reads its progress line by
+  line and writes a site's login into a file for it (`cookies.ts`). `video` asks yt-dlp what an
+  address offers and turns the answer into the quality list (`choices.ts`, `service.ts`), makes
+  the list for a browser's tab (`tab.ts`), and keeps the engine's copy of yt-dlp in place and up
+  to date (`tool.ts`). Settings are checked there
   (`settings`), and so are the schedule and the shut-down countdown (`schedule`), the updater
   (`updates`, on top of `electron-updater`) and the tray, notifications and command line
   (`index.ts`, `shell`).
@@ -584,12 +722,15 @@ Nothing is overwritten: a second file with the same name is saved as `name (1).e
 - `src/shared` holds the types both sides use. `src/shared/capture.ts` is what the app and the
   extension share: the extension's fixed ID, the messages between them and the capture rules.
 - `src/extension` is the browser extension (Manifest V3): the decision whether to offer a
-  download (`decide.ts`), the offer itself (`capture.ts`), the link to the app (`link.ts`), the
-  popup and a small script in each page that notices a click with `Alt` held.
-  `npm run build:extension` builds it into `out/extension`; `npm run dev` and `npm run build`
-  do that too.
+  download (`decide.ts`), the offer itself (`capture.ts`), the link to the app (`link.ts`), which
+  answers of a tab are video (`media.ts`), what each tab has shown (`tab-media.ts`), the
+  questions about a tab's video (`video.ts`), the popup, and `wire.ts`, which joins them to the
+  browser. A small script runs in each page: it notices a click with `Alt` held and draws the
+  button over the player (`page/`). `npm run build:extension` builds it all into
+  `out/extension`; `npm run dev` and `npm run build` do that too.
 - `src/main/capture` is the app's side of it. The browser starts a small relay
   (`src/main/native-host.ts`, `relay.ts`) through a launcher the app writes and registers
   (`register.ts`). The relay passes messages over a pipe on this computer (`link.ts`), every
-  message is checked (`messages.ts`), and `service.ts` answers the offers. A finished file from
+  message is checked (`messages.ts`), and `service.ts` answers the offers and the questions about
+  a tab's video. A finished file from
   a browser gets its "downloaded from the internet" mark in `src/main/files/internet-mark.ts`.

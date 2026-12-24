@@ -8,7 +8,9 @@ browser capture as it was built: sections 5.1, 7.7, 7.8, 7.11, 8, 10 and 12.
 Brought up to date again on 2026-12-23, and on 2026-12-24 after the final
 review, with the app's half of video, a video downloaded from an address
 pasted into Add URL: sections 2, 5.2, 5.3, 7.2, 7.4, 7.6, 7.7, 7.9, 7.11, 8,
-9, 10, 11 and 12.
+9, 10, 11 and 12. Brought up to date on 2026-12-24 with the browser's half
+of video, the button over the player and the login switch: sections 5.2,
+7.4, 7.7, 8, 10, 11 and 12.
 Working name: "Download manager" (real name not chosen yet)
 
 Throughout this document, "decided" marks something the owner said or picked.
@@ -195,9 +197,6 @@ browser hands over. (Call.)
 
 ### 5.2 Video
 
-Not built yet: this is the browser's half of the video step and belongs to
-the next plan (section 11). What is built is in section 5.3.
-
 On a page with a video, a small "Download video" button appears over the
 player. Clicking it opens a short list of qualities with format and size
 where known. Picking one starts the download in the app. The same list is in
@@ -216,6 +215,43 @@ Streams delivered as HLS or DASH end up as one MP4 file. (Call.)
 
 On a DRM-protected video the button reads "Protected video, can't download"
 and does nothing.
+
+As built (calls):
+
+- The button shows while the pointer is over a `<video>` that has loaded, is
+  at least 200 by 120 on the screen and does not show a camera or a call. It
+  sits 8 px inside the player's top right corner and goes 800 ms after the
+  pointer has left. It shows only while the app runs and has video, and
+  while capture is on, in Settings and for the site: the popup's switch is
+  also the way to be rid of the button on a site where it is in the way.
+- A click opens the list under the button, with "Looking for video…" until
+  the app has answered. It has up to three kinds of row: the qualities, as
+  in section 5.3; "This player's file", when the clicked player plays one
+  plain file; and at most four files in all that the tab has loaded, by
+  name, the largest first. The player's own file is the first row and the
+  one chosen first, unless `yt-dlp` knows the page's site by name: then the
+  qualities come first, and the chosen one follows "Preferred quality".
+- A click on a row starts the download. The list says "Starting…", then
+  "Download started", and closes after 1.5 seconds; a refusal stays, with
+  its reason. A list can be picked from for 10 minutes, and gives one
+  download.
+- The popup has a button "Find video on this page". It makes the same list
+  for the whole tab, without "This player's file", and works with capture
+  off too. It covers what the button cannot: a player in full screen, in a
+  `<dialog>` the page opened as modal, in a page's own shadow root, on a
+  page that has rewritten its document, and a small player.
+- When there is nothing to pick, the list says why: "No video found on this
+  page", "Protected video, can't download", "Live streams are not
+  supported", "This video needs a login" (and then, when the login is not
+  switched on for the site, `Switch on "Use my login on this site" in the
+extension's popup and try again.`), or another reason of section 9. When
+  the app goes away meanwhile it says "Download Manager is not running",
+  and without an answer for 90 seconds "Download Manager did not answer".
+- The popup has the switch "Use my login on this site" (section 7.4). On
+  YouTube a line under it warns that YouTube can flag an account that is
+  used for downloads like this.
+- A download from the list is announced like any other from outside the
+  window (section 5.1).
 
 ### 5.3 Adding by hand
 
@@ -437,10 +473,10 @@ What it gained with the `yt-dlp` engine (calls):
   agent of the request that revealed them, like ordinary captured downloads.
 - By default `yt-dlp` runs without the owner's browser login. (Call.) The
   extension popup has a per-site switch, "Use my login on this site". When
-  it is on, the extension exports that site's cookies to a temporary cookie
-  file for that one job, and the app deletes the file when the job ends. On
-  YouTube the switch carries a warning: automated downloads with a logged-in
-  account can get the account flagged.
+  it is on, the extension sends that site's cookies with every question
+  about a tab, and the app gives them to `yt-dlp` in a temporary cookie file
+  (below). On YouTube the switch carries a warning: automated downloads with
+  a logged-in account can get the account flagged.
 - Settings has "Update video engine", which runs `yt-dlp`'s self-update. The
   app also checks once a week. (Call.)
 - Known limit: the speed limit is given to a `yt-dlp` job when it starts and
@@ -448,9 +484,46 @@ What it gained with the `yt-dlp` engine (calls):
   While it is on, a stream is fetched one piece at a time (below), so over
   one connection, and from a slow server it may stay below the limit.
 
-As built for a pasted address (the app's half of the video step; the
-sniffing, the button and the login switch come with the browser's half,
-section 11). Calls:
+As built for a question from a browser's tab (calls):
+
+- Who is asked: the page, and for a player inside a frame the frame's
+  address before it, and the first two streams of the tab, all at once,
+  four programs at most. The first of them that has video, in that order
+  and not by speed, gives the qualities; the rest are left. When the engine
+  is not up yet, or is down, the app waits for its start before the first
+  question of a list.
+- A stream the browser saw is asked about, and downloaded, with the
+  browser's `User-Agent` and the origin of the page that asked for it as
+  `Referer`. Only the origin: `yt-dlp` sends these headers with every
+  request of a run, also to other sites, and a page's address can hold a
+  secret. A page is asked about without either, because `yt-dlp` knows best
+  what a site expects.
+- A file of the list is not a video download but a captured one (section
+  7.7): `aria2` fetches it, with the cookies for its address, which are read
+  when its row is picked, the page as `Referer` (only its origin to another
+  site) and the browser's `User-Agent`.
+- The login. The app holds a site's cookies in memory, by row, and never in
+  the store. Each program of the engine that needs them gets them in a file
+  of its own, `cookies\<32 hex digits>.txt` in the engine's folder, in the
+  form `yt-dlp` reads. The file is there for as long as that program runs
+  and is deleted when it ends. A program whose login cannot be written is
+  not started. The engine also deletes what it finds in that folder at its
+  start and whenever none of its programs runs, and once more five minutes
+  after a start that found such a file: a `yt-dlp` left by a crash may write
+  its file back when it ends.
+- Each program works out its arguments anew at its start, so a restart gets
+  a file of its own and a resume the speed limit that holds then. The path
+  in `--cookies=` is written so that a `$` or a `%` in it stands for itself,
+  as for the work folder.
+- An unfinished video loses its login when the app is closed. It carries on
+  without it, and a site that needs the login refuses it, as a rule with
+  "This video needs a login". It is started again from its page.
+- Known limit: a stream `yt-dlp` cannot load itself, such as one with
+  SAMPLE-AES, goes to FFmpeg, and the login's cookies for that stream then
+  stand on FFmpeg's command line, where other programs of the same Windows
+  user can read them. No argument of `yt-dlp` stops that.
+
+As built for a pasted address (the app's half of the video step). Calls:
 
 - The program is the single file `yt-dlp.exe`, the only Windows form of
   `yt-dlp` that updates itself. It unpacks itself into a temporary folder
@@ -479,8 +552,8 @@ section 11). Calls:
   used. Every question, every job and the self-update run with
   `--ignore-config` and `--no-plugin-dirs`, so the owner's own `yt-dlp`
   settings and plugins play no part. A look at the version has
-  `--ignore-config` only: it loads no plugin (measured). No run has cookies
-  or a browser login.
+  `--ignore-config` only: it loads no plugin (measured). For a pasted
+  address no run has cookies or a browser login.
 - Every program is started with its arguments as an array, never through a
   shell. The address is always the last argument, after `--`, and a value
   that could begin with `-` is passed as `--name=value`.
@@ -743,23 +816,82 @@ new capture gets a row of its own. Neither is a row the browser named no
 page for. A continued row takes the "Download later" mark of the new
 capture. (Calls.)
 
-Finding video (not built yet; it belongs to the next plan, section 11):
+Finding video:
 
 - The service worker watches response headers (observing only, which
-  Manifest V3 allows) and notes, per tab, responses that look like media: a
-  video or audio content type, an HLS or DASH manifest type, or a matching
-  file ending. Very small responses are ignored so fragments and adverts do
-  not flood the list.
+  Manifest V3 allows) and notes, per tab, responses that look like media.
 - A content script puts the button over `<video>` elements and asks the
-  service worker for the tab's media list.
+  service worker for a list when it is clicked.
 - The content script notices when a page uses encrypted media and switches
   the button to the "protected" message.
 
-The extension's popup shows whether the app is connected and a switch to
-turn capture off for the current site. (Call: the per-site switch.) The
-tab's media list joins it with the video work. The extension also adds
+As built (calls):
+
+- The event is `webRequest.onResponseStarted`, with the headers. It also
+  fires for answers from the browser's disk cache, which
+  `onHeadersReceived` is not promised to do. The worker listens to pages,
+  frames, objects, what a player loads, what a page's scripts fetch and
+  "other" requests, and only to answers with status 200 or 206.
+- A stream is an answer with an HLS or DASH type, or whose address ends in
+  `.m3u8` or `.mpd` and is not a web page.
+- A file is an answer to the browser's own player, or a page or frame that
+  is itself a video or sound file. A media file is known by who asked for
+  it, not by its ending: the pieces a page's script fetches for a stream
+  have media types and endings too, and none of them is a whole file. The
+  pieces a player loads itself (`video/mp2t`, `video/iso.segment`, or an
+  address ending in `.ts`, `.m4s`, `.m4f`, `.cmfv`, `.cmfa` or `.cmft`) are
+  left out whatever their size.
+- The threshold: a file known to be smaller than 102400 bytes (100 KB) is
+  left out, as page sounds and tiny loops are. A file of unknown size is
+  kept. The file the clicked player plays is offered whatever its size.
+- A tab remembers at most 8 streams (the first ones stay, because a
+  stream's main list is asked for first), 12 files (the newest stay) and
+  10 frames with a player, in the browser's session storage. So the notes
+  outlive the worker being put to sleep and are gone when the browser
+  closes. A page load empties them, and so does a change of the address to
+  another site or path without a load. A change of only the part after `?`
+  or `#` keeps them, because many sites tidy their address right after
+  loading. Known limit: on a page that plays an advert first, or that goes
+  on to the next video at the same path, the list can hold the advert's or
+  the earlier video's stream.
+- The question to the app holds the tab's address and title, one or two
+  pages to ask about, at most 20 noted media with the page that asked for
+  each, which of them the clicked player plays, the user agent, and with
+  the login switch on at most 300 cookies in at most 600000 bytes. Nothing
+  about a tab goes to the app before the owner has clicked.
+- The answer holds the rows as text and which one is chosen first, or a
+  reason. The app keeps what the rows stand for: a pick sends back only the
+  number of the list, the number of the row and, for a file, its cookies.
+  The app remembers a list for 10 minutes, 10 for each browser.
+- There is no new version of the message protocol. The app says in its
+  rules message that it has video, and the extension shows the button and
+  the popup's video part only then. An older app is never asked.
+- The page and the button. The button is drawn in a closed shadow root and
+  acts only on clicks the owner made. The page can hide it, can tell that
+  it is there and that it was pressed, and can measure it; it can neither
+  read the list nor press the button. The script in the page sends the
+  worker no address but the one its player plays, and that becomes a row
+  only.
+- Protected video. The popup says "Protected video, can't download" when
+  any frame of the tab has a protected player. The mark goes again when no
+  protected player is left in the frame.
+- Permissions: `webRequest`, `webNavigation` and `storage` join the four
+  the extension had.
+- Private windows: the manifest says `"incognito": "not_allowed"`, so the
+  extension cannot be switched on there at all. The browser's response
+  events carry no mark for a private window, and its cookies would be read
+  from the wrong store. Downloads there stayed with the browser before too;
+  "Download later" is no longer on the link menu there.
+- The login switch and its list of sites live in the extension, because a
+  login belongs to one browser profile. A site is one exact host name. The
+  list is closed to scripts in pages where the browser allows that.
+
+The extension's popup shows whether the app is connected, a switch to turn
+capture off for the current site (call: the per-site switch), "Find video
+on this page" and "Use my login on this site". The extension also adds
 "Download later" to the right-click menu on links (section 7.9); the entry
-can be chosen only while the app is connected.
+can be chosen only while the app is connected. (Call: there is no
+"Download later" in the browser's video list.)
 
 ### 7.8 Native messaging host
 
@@ -962,7 +1094,11 @@ which is public (decided).
   `https` only), and the cookies and the user agent, which are refused when
   they hold a line break or another control character, since that would
   start a header of its own in a request. A message that fails is dropped,
-  and an offer that fails is declined.
+  and an offer that fails is declined. A question about a tab's video is
+  checked in the same way, down to each noted file and each cookie, with a
+  largest length for every text and list; one that fails is answered with
+  "The browser sent something this app cannot use". The app takes a pick
+  only by the number of a list it gave that same browser.
 - File names come from servers and pages and are not trusted: path
   separators and reserved Windows names are stripped, and the final path
   must stay inside the chosen folder. A video's title is made into a file
@@ -992,9 +1128,14 @@ which is public (decided).
   protected. A drive that keeps no such streams gets none. A download added
   by hand in the app carries no mark. (Calls: zone 3 for every address,
   also one on the local network; no mark for downloads added by hand.)
-- A site's full cookie set is exported only for sites where the owner
-  switched on "Use my login on this site", and that file is deleted when
-  the job ends.
+- A site's full cookie set leaves the browser only for sites where the
+  owner switched on "Use my login on this site". The app holds it in memory
+  and never in the store, a log, a notification or the window. It is on
+  disk only in the file a running program of the video engine reads
+  (section 7.4), and on a command line only in the rare case named there. An
+  error text of `yt-dlp` that holds a part of it is not shown: the row says
+  "Video download failed" instead. The file names the site and path of each
+  cookie, and `yt-dlp` sends it only there.
 - The owner is responsible for having the right to download what they
   download. The app does not attempt to defeat DRM.
 
@@ -1113,8 +1254,7 @@ As built for video (calls):
   a blocked type; `Alt` held; the app closed; the popup's switch; "Download
   later" from the link's menu; "Save page as" stays in the browser;
   Settings shows "Connected". The README has the list with what to expect.
-  Three more checks wait for the video step's browser half (the button):
-  direct video, HLS video, protected video.
+  A second list there is for the button over the player (below).
 - Video capture has no fixed site list (decided: the owner named "not
   specific sites"). It counts as working when it passes on one example of
   each kind (call): YouTube through `yt-dlp`; a page with a plain MP4 file;
@@ -1230,8 +1370,56 @@ What covers the app's half of video, as built:
   page with a plain MP4 file is covered by the test against the real
   programs, and so are an HLS and a DASH stream given by their own address,
   not through a page; YouTube and the protected page wait for the owner's
-  check; the login-protected video waits for "Use my login on this site" in
-  the browser's half.
+  check.
+
+What covers the browser's half of video, as built:
+
+- Unit tests, without a browser: which answers are streams and files, and
+  what a tab remembers; the worker's questions, picks, cookies and login
+  list, with every message put through the app's own check; the button and
+  its list in a page made by jsdom; the popup; the app's answers, the order
+  of the rows and of the reasons; the cookie file and its life, the
+  arguments with a login, and error texts that hold one. Against the real
+  `yt-dlp`: a login reaches the server, and an ordinary page with one
+  `<video>` counts as a page of no known site.
+- The script in the page was also tried once in a hidden Electron window
+  with pages from `127.0.0.1`: strict content rules of a page, real clicks
+  and keys, frames, and a video marked as encrypted.
+- A rehearsal on the unpacked build on 2026-12-24, by a script kept outside
+  the repository, with a data and a download folder of its own and media on
+  `127.0.0.1`. It ran twice, with every check passed both times. A plain
+  script plays the first browser; for a second one the extension's real
+  worker runs, with a stand-in for the browser around it. It showed:
+  - The list, a pick of a file and a pick of a quality, from the button and
+    from the popup; the file arrives byte for byte, with its mark of a file
+    from the internet; an old list is refused; no button with capture off,
+    and the popup's button works all the same.
+  - Which cookies, `Referer` and `User-Agent` reach the server; a cookie of
+    another site reaches nobody.
+  - A video that needs a login fails without the switch and comes with it.
+    The login is in files only while programs run, and nowhere in the data
+    folder after the last download and after a quit. The sealed cookies of
+    a finished file can still stand in the database's journal while the app
+    runs; after a quit they are gone.
+  - A quit while a list is made and a video with a login runs leaves no
+    program and no login file. At the next start that video fails with
+    "This video needs a login".
+- Not covered by a test or the rehearsal: a real browser (its response and
+  navigation events, its cookies, how it draws the button and the popup,
+  private windows, full screen, a touch screen), real sites, real protected
+  video, and a stream that goes to FFmpeg with a login.
+- Waiting for the owner, by hand, once in each browser (the README has the
+  list with what to expect; the pages answered on 2026-12-23): a YouTube
+  page; `https://www.w3schools.com/html/html5_video.asp` for a plain MP4
+  file; `https://hlsjs.video-dev.org/demo/` for HLS;
+  `https://reference.dashif.org/dash.js/latest/samples/dash-if-reference-player/index.html`
+  for DASH; a video behind a login, YouTube left out;
+  `https://reference.dashif.org/dash.js/latest/samples/drm/widevine.html`
+  for a protected one; the popup's button; a YouTube video inside a page of
+  another site; an MP4 file opened by itself in a tab; capture off for the
+  site, and the app closed; a camera picture; a page left alone for five
+  minutes; the popup while its tab moves on; full screen; and a touch
+  screen.
 
 ## 11. Suggested order of work
 
@@ -1248,20 +1436,22 @@ Each step ends with something usable.
 Order as built: step 4 came second, straight after step 1, together with
 the tray, "Start with Windows" and app updates (7.12), because the schedule
 and the "when a download starts" choice need the tray. Step 2 came third, and
-the app's half of step 3 fourth (below). The browser's half of step 3 and
-step 5 follow; what is left of step 6 is error handling polish.
+step 3 fourth and fifth (below). Step 5 follows; what is left of step 6 is
+error handling polish.
 
-Step 3 is split into two plans. The first is the app's half: `yt-dlp`, Deno
-and FFmpeg, the quality list for a pasted address, the video engine behind
-the engine interface, and Settings > Video. It touches no extension code.
-The second, the browser's half, follows: finding video
-on a page, the button over the player, the list in the popup and "Use my
-login on this site" (`docs/superpowers/plans/2026-12-23-video-button.md`).
+Step 3 was built as two plans, and both are built. The first is the app's
+half: `yt-dlp`, Deno and FFmpeg, the quality list for a pasted address, the
+video engine behind the engine interface, and Settings > Video. It touched
+no extension code (`docs/superpowers/plans/2026-12-23-video-engine.md`). The
+second is the browser's half: finding video on a page, the button over the
+player, the list in the popup and "Use my login on this site"
+(`docs/superpowers/plans/2026-12-23-video-button.md`).
 
 ## 12. Left to the builder
 
 - Project layout, state management and component breakdown.
-- Exact thresholds for ignoring small media responses.
+- Exact thresholds for ignoring small media responses. (Settled: 100 KB,
+  below.)
 - Exact colours and spacing, sampled from the reference screenshot.
 - Confirming against current documentation: the `aria2` version to bundle
   and its connection cap.
@@ -1377,9 +1567,9 @@ Settled while building the app's half of video (sections 5.3, 7.4, 9):
   to 120 characters; a title with nothing usable in it gives `video.mp4`.
   `yt-dlp` works under a neutral name, and the app gives the finished file
   the row's (section 7.4).
-- Login: `yt-dlp` runs without any browser login (section 7.4's default).
-  A video that needs one fails with "This video needs a login". The
-  per-site login switch comes with the browser's half.
+- Login: for a pasted address `yt-dlp` runs without any browser login
+  (section 7.4's default). A video that needs one fails with "This video
+  needs a login". The per-site login switch is in the extension (below).
 - An address given to the exe that turns out to be a video page is added
   in the quality chosen first, without asking; while the video engine is
   still starting, the question waits for it (section 5.3).
@@ -1388,3 +1578,79 @@ Settled while building the app's half of video (sections 5.3, 7.4, 9):
   never a file name or an address. The row chosen first follows "Preferred
   quality" as it is when the address is asked about, also for a remembered
   offer.
+
+Settled while building the video button (sections 5.2, 7.4, 7.7 and 8):
+
+- No new version of the message protocol: the app says that it has video,
+  and an older app is never asked.
+- Private windows: the extension cannot be switched on for them.
+- How the worker watches: `webRequest.onResponseStarted`, observing only.
+  The browser's documentation was read for this on 2026-12-23; the hand list
+  is what confirms it.
+- What is a stream and what is a file: section 7.7. A type with a control
+  character or of more than 200 characters counts as no type.
+- The threshold: a file known to be under 102400 bytes is left out; one of
+  unknown size is kept.
+- What a tab remembers: 8 streams, 12 files and 10 frames with a player, and
+  when it forgets them (section 7.7).
+- Who is asked: the page, a player's frame before it, and the first two
+  streams, at once; the first with video in that order gives the qualities.
+  Noted files are rows of their own, at most four.
+- "This player's file" comes first and is chosen first, unless `yt-dlp`
+  knows the site by name. An answer made by `yt-dlp`'s general page reader
+  or by its reader for a plain `<video>` element does not count as knowing
+  the site.
+- Headers: a stream is asked about with the browser's `User-Agent` and the
+  asking page's origin as `Referer`; a page with neither.
+- Cookies for a file are read when its row is picked, for that address
+  only, and are kept like a captured download's.
+- A file row is a captured download, with "Link expired" and the mark of a
+  file from the internet; a quality row is a video download with the tab's
+  page as its source page.
+- The login: kept in memory only, written to a file for each program, and
+  lost when the app closes (section 7.4). Its switch and list of sites are
+  in the extension. A site whose address is no ordinary site name is
+  refused with "This site cannot be used with a login." An underscore is
+  allowed in a site's name and in a cookie's domain, because such hosts
+  exist.
+- The list of sites with the login on is closed to scripts in pages. A
+  browser too old to do that is no worse off than without it.
+- The engine is brought up before the first question of a list, and is not
+  started when nothing is asked.
+- Each program of the engine works out its arguments at its own start, the
+  login's file among them, and the path of that file is written so that a
+  `$` or a `%` in it stands for itself.
+- `yt-dlp` hands a rare kind of stream to FFmpeg with the login on the
+  command line. That is accepted: it concerns only sites the owner switched
+  on, and only the cookies for that stream's own address.
+- An error text that holds a login becomes "Video download failed". It is
+  decoded before it is looked at, however it was encoded. A short or
+  ordinary value counts only together with its cookie's name, so that a
+  plain reason is not hidden for nothing.
+- Where the button shows: section 5.2. It follows the capture switch, which
+  is also the way to be rid of it.
+- The page cannot use the button (section 7.7). The extension's own popup is
+  known by its address, also when it is opened in a tab, and is never taken
+  for a page.
+- Protected video: nothing of a tab is offered when the first page asked
+  about says that its video is protected. When only a stream is protected
+  and nothing else is left to offer, the list says so too. A frame's mark as
+  protected goes when no protected player is left in it.
+- The order of the reasons, when there is nothing to offer: protected; the
+  first page's own reason; a live stream; the first other reason; "No video
+  found on this page". So a page that plays a live stream says why, and not
+  that it has no video.
+- Names in the list and titles lose control characters and invisible ones,
+  because some of them turn a name around. The two joiners stay: some
+  scripts and emoji need them. The tab's title is cleaned once, so the
+  file's name gets it cleaned too.
+- Two questions under one number both get the newer list. An add that ends
+  without an answer ends its list, because a second pick could start the
+  download twice. One row of a list is added at a time.
+- Making a list does not stop a shut-down countdown; picking a row does.
+- Left out: "Download later" in the browser's video list. The capture rules
+  about blocked types and small files do not apply to a video the owner
+  asked for.
+- Three new permissions: `webRequest`, `webNavigation` and `storage`. A
+  browser takes up the changed extension when it starts again, or with the
+  reload button on its Extensions page.
