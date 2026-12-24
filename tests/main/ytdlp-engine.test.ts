@@ -1580,6 +1580,25 @@ describe('a login from a browser', () => {
       expect(s.engine.has(id)).toBe(false)
     })
 
+    it('is gone, and not what is blamed, when the next program cannot be started', async () => {
+      const fake = createFakeTools()
+      let broken = false
+      const start: StartTool = (...args) => {
+        if (broken) throw new Error('raw words')
+        return fake.start(...args)
+      }
+      const s = { ...(await setup({ start })), fake }
+      await ready(s)
+      const { id, run } = await startJob(s, LOGIN)
+      broken = true
+      run.end(1)
+      await until(() => jobEvents(s).length > 0)
+      expect(jobEvents(s)).toEqual([
+        { type: 'failed', jobId: id, reason: 'Video engine stopped unexpectedly' }
+      ])
+      expect(loginFiles(s)).toEqual([])
+    })
+
     it('shows nothing of it in the reason when yt-dlp quotes it', async () => {
       const s = await setup()
       await ready(s)
@@ -1664,6 +1683,122 @@ describe('a login from a browser', () => {
       loginFile(s)
       await s.engine.cancel(other.id)
       await until(() => loginFiles(s).length === 0)
+    })
+
+    // After a crash a yt-dlp may run on unseen. It writes its login back when it ends.
+    describe('and written back later', () => {
+      const FIVE_MINUTES = 300000
+
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      })
+
+      afterEach(() => {
+        vi.restoreAllMocks()
+        vi.useRealTimers()
+      })
+
+      /** Like until, which needs a timer itself. */
+      async function untilDone(what: () => boolean): Promise<void> {
+        const end = Date.now() + 2000
+        while (!what()) {
+          if (Date.now() > end) throw new Error('waited two seconds for nothing')
+          await new Promise<void>((resolve) => setImmediate(resolve))
+        }
+      }
+
+      async function writeBack(s: Setup): Promise<string> {
+        const file = path.join(loginFolder(s), 'old.txt')
+        await mkdir(loginFolder(s), { recursive: true })
+        await writeFile(file, 'x')
+        return file
+      }
+
+      /** Runs init, and waits for the clearing after its version run too. */
+      async function readyAndCleared(s: Setup): Promise<void> {
+        const done = s.engine.init()
+        const run = await s.fake.next()
+        // That clearing takes this folder last.
+        const unpacked = path.join(s.dataFolder, 'temp', '_MEI1')
+        await mkdir(unpacked)
+        run.out('2026.12.12')
+        run.end(0)
+        await done
+        await untilDone(() => !existsSync(unpacked))
+      }
+
+      /** An engine whose init found a login. */
+      async function readyAfterCrash(): Promise<Setup> {
+        const s = await setup()
+        await writeBack(s)
+        await readyAndCleared(s)
+        expect(loginFiles(s)).toEqual([])
+        return s
+      }
+
+      it('is deleted five minutes after an init that found one', async () => {
+        const s = await readyAfterCrash()
+        const file = await writeBack(s)
+        await vi.advanceTimersByTimeAsync(FIVE_MINUTES - 1)
+        expect(vi.getTimerCount()).toBe(1)
+        expect(loginFile(s)).toBe(file)
+        await vi.advanceTimersByTimeAsync(1)
+        await untilDone(() => loginFiles(s).length === 0)
+        expect(vi.getTimerCount()).toBe(0)
+      })
+
+      it('stays while a program runs then, and goes when that ends', async () => {
+        const s = await readyAfterCrash()
+        const { id } = await startJob(s)
+        const file = await writeBack(s)
+        await vi.advanceTimersByTimeAsync(FIVE_MINUTES)
+        const soon = Date.now() + 30
+        await untilDone(() => Date.now() > soon)
+        expect(loginFile(s)).toBe(file)
+        await s.engine.cancel(id)
+        await untilDone(() => loginFiles(s).length === 0)
+      })
+
+      it('is not looked for after an init that found none', async () => {
+        const s = await setup()
+        await readyAndCleared(s)
+        expect(vi.getTimerCount()).toBe(0)
+      })
+
+      it('is looked for once after two inits that found one', async () => {
+        const s = await readyAfterCrash()
+        await writeBack(s)
+        await readyAndCleared(s)
+        expect(vi.getTimerCount()).toBe(1)
+      })
+
+      it('does not keep the app alive', async () => {
+        const timers = vi.spyOn(globalThis, 'setTimeout')
+        await readyAfterCrash()
+        const at = timers.mock.calls.findIndex(([, ms]) => ms === FIVE_MINUTES)
+        expect(at).not.toBe(-1)
+        expect((timers.mock.results[at].value as NodeJS.Timeout).hasRef()).toBe(false)
+      })
+
+      it('is not waited for when the app quits', async () => {
+        const s = await readyAfterCrash()
+        expect(vi.getTimerCount()).toBe(1)
+        await s.engine.dispose()
+        expect(vi.getTimerCount()).toBe(0)
+      })
+
+      it('is not looked for when the app quits during init', async () => {
+        const s = await setup()
+        await writeBack(s)
+        const held = holdNext(vi.mocked(unlink))
+        const done = s.engine.init()
+        await untilDone(held.reached)
+        const quit = s.engine.dispose()
+        held.release()
+        await Promise.all([done, quit])
+        expect(vi.getTimerCount()).toBe(0)
+        expect(s.fake.runs).toHaveLength(0)
+      })
     })
   })
 })

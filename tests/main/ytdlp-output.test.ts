@@ -305,7 +305,10 @@ describe('reasonFor', () => {
       name,
       value
     })
-    const LOGIN = [cookie('sid', 'a=b'), cookie('token', 'x'.repeat(300)), cookie('empty', '')]
+    const LONG = 'x1'.repeat(150)
+    const LOGIN = [cookie('sid', 'a=b'), cookie('token', LONG), cookie('empty', '')]
+    const ACCOUNTS = 'This video is only available to accounts of example-site.com'
+    const NO_JSON = `Failed to parse JSON (caused by JSONDecodeError("Expecting value in '': line 1 column 1 (char 0)"))`
 
     // Written by yt-dlp 2026.12.12 about a cookie file it could not read.
     it.each([
@@ -318,12 +321,54 @@ describe('reasonFor', () => {
 
     it.each([
       ['a short value beside its name', 'Odd header sid=a=b here'],
-      ['a long value alone', `Odd token ${'x'.repeat(300)}`],
-      ['a long value that is cut off', `${'Odd words '.repeat(15)}${'x'.repeat(300)}`]
+      // Python writes a tab as \t: a letter stands right before the name and the value.
+      [
+        'a short value in a quoted line',
+        "Odd line '.video.test\\tFALSE\\t/\\tFALSE\\t0\\tsid\\ta=b'"
+      ],
+      ['a short value as an address has it', 'Odd address https://video.test/?sid=a%3Db'],
+      ['a long value alone', `Odd words ${LONG}`],
+      ['a long value that is cut off', `${'Odd words '.repeat(15)}${LONG}`]
     ])('never shows %s', (_, words) => {
       expect(reasonFor(`ERROR: [x] 1: ${words}`, LOGIN)).toEqual({
         reason: 'Video download failed'
       })
+    })
+
+    it.each([
+      [
+        'a long value as an address has it',
+        'abc/def+gh',
+        'Odd https://a.test/?q=abc%2Fdef%2Bgh&b=1'
+      ],
+      ['one inside an address in an address', 'abc/def+gh', 'Odd ?next=%3Fq%3Dabc%2Fdef%2Bgh%26b'],
+      ['a long value with signs of a pattern', 'ab(c[d.*', 'Odd value "ab(c[d.*"'],
+      ['a word of eight letters beside its name', 'accounts', `${ACCOUNTS}, key: no`],
+      ['a long word with a capital letter', 'Accounts', 'Odd words Accounts'],
+      ['a long number', '12345678', 'Odd words 12345678.']
+    ])('nor %s', (_, value, words) => {
+      expect(reasonFor(`ERROR: [x] 1: ${words}`, [cookie('key', value)])).toEqual({
+        reason: 'Video download failed'
+      })
+    })
+
+    it('nor the value of a cookie without a name', () => {
+      expect(reasonFor('ERROR: [x] 1: Odd value ab', [cookie('', 'ab')]).reason).toBe(
+        'Video download failed'
+      )
+    })
+
+    it.each([
+      ['a letter', 'id', 'v', ACCOUNTS],
+      ['a number', 's', '1', NO_JSON],
+      ['a long word', 'consent', 'available', ACCOUNTS],
+      ['a short word whose name is a part of another', 'count', 'only', ACCOUNTS],
+      ['a part of a longer word', 'key', 'abcd1234', 'Odd words xabcd1234 abcd12345 _abcd1234'],
+      ['a part of a word in another script', 'key', 'abcd1234', 'Odd words éabcd1234é'],
+      ['a value read as a pattern', 'key', 'abcd.234', 'Odd words abcd1234'],
+      ['half a character', 'key', 'abcd1234\ud800', 'Odd words abcd1234']
+    ])('still gives the words when a cookie is %s', (_, name, value, words) => {
+      expect(reasonFor(`ERROR: [x] 1: ${words}`, [cookie(name, value)]).reason).toBe(words)
     })
 
     it('still gives an unknown error that holds nothing of the login', () => {

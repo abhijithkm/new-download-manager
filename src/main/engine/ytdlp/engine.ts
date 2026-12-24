@@ -85,6 +85,8 @@ const RESTART_WAIT_MS = 2000
 /** How often a file another program has open is tried again: a finished one moved, a login deleted. */
 const MOVE_TRIES = 5
 const MOVE_WAIT_MS = 200
+/** How long after init a login is looked for that a yt-dlp of a crashed app wrote back. */
+const LATE_LOGIN_MS = 300000
 /** What Windows answers then: a virus scanner looks at every new file. */
 const HELD_OPEN = ['EPERM', 'EACCES', 'EBUSY']
 /** How the names of yt-dlp's unfinished files, and of its notes about them, end. */
@@ -125,6 +127,9 @@ interface Job {
   lastError: string | null
   filtered: boolean
 }
+
+/** A program was not started: its login could not be written. */
+class LoginNotWritten extends Error {}
 
 function defaultWait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -300,7 +305,9 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
   /** Whether that is over. Until then jobs.json holds what the previous run wrote. */
   let noteChecked = false
   let disposed = false
-  let cleaning: Promise<void> = Promise.resolve()
+  let cleaning: Promise<unknown> = Promise.resolve()
+  /** Set by an init that found a login: see clearUpLater. */
+  let lateLogins: NodeJS.Timeout | undefined
 
   function emit(event: EngineEvent): void {
     if (disposed) return
@@ -357,22 +364,38 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     }
   }
 
-  /** Deletes the files of logins that ended programs left behind, when none of its programs runs. */
-  async function removeOldLogins(): Promise<void> {
+  /**
+   * Deletes the files of logins that ended programs left behind, when none of its programs runs.
+   * Says whether there were any.
+   */
+  async function removeOldLogins(): Promise<boolean> {
     const names = await filesIn(loginFolder).catch(() => [])
     for (const name of names) {
-      if (running.size > 0) return
+      if (running.size > 0) break
       await deleteFile(path.join(loginFolder, name)).catch(() => {})
     }
+    return names.length > 0
   }
 
-  async function removeLeftBehind(): Promise<void> {
-    await removeOldLogins()
+  /** Says whether there was a login. */
+  async function removeLeftBehind(): Promise<boolean> {
+    const hadLogin = await removeOldLogins()
     await removeUnpackedFolders()
+    return hadLogin
   }
 
   function clearUp(): void {
     cleaning = cleaning.then(removeLeftBehind)
+  }
+
+  /**
+   * A login found at init is of an app that crashed. Its yt-dlp may run on unseen, and writes the
+   * file back when it ends. Not done with wait: dispose could not take that back.
+   */
+  function clearUpLater(): void {
+    clearTimeout(lateLogins)
+    lateLogins = setTimeout(clearUp, LATE_LOGIN_MS)
+    lateLogins.unref()
   }
 
   /** The first try is made before this returns. A file that stays open is left to removeOldLogins. */
@@ -395,7 +418,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       writeFileSync(file, cookieFileText(cookies), { flag: 'wx' })
     } catch (err) {
       if (codeOf(err) !== 'EEXIST') void deleteLogin(file)
-      throw new Error(COULD_NOT_START, { cause: err })
+      throw new LoginNotWritten(COULD_NOT_START, { cause: err })
     }
   }
 
@@ -580,8 +603,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     try {
       launch(job)
     } catch (err) {
-      // Its login could not be written, or the program not be started.
-      fail(job, (err as Error).message === COULD_NOT_START ? COULD_NOT_START : STOPPED)
+      fail(job, err instanceof LoginNotWritten ? COULD_NOT_START : STOPPED)
     }
   }
 
@@ -649,9 +671,10 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
         leftOverPrograms ??= endLeftOverPrograms()
         await leftOverPrograms
         await mkdir(tempFolder, { recursive: true })
-        if (running.size === 0) await removeLeftBehind()
+        const hadLogin = running.size === 0 && (await removeLeftBehind())
         // The app may have quit meanwhile: nothing would end a program started now.
         if (disposed) return
+        if (hadLogin) clearUpLater()
         found = await askVersion()
       } catch {
         found = null
@@ -798,6 +821,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       disposed = true
       state = 'down'
       held = false
+      clearTimeout(lateLogins)
       for (const job of jobs.values()) {
         job.retry = null
         job.run = null

@@ -100,7 +100,7 @@ const NOT_READ = 'The site\'s video could not be read. Try "Update video engine"
 const FAILED = 'Video download failed'
 /** The reasons that are certain. */
 const DEFINITE = [PROTECTED, LOGIN, LIVE]
-/** A cookie's value of this length gives a login away by itself. */
+/** A cookie's value of this length gives a login away by itself, unless it is a plain word. */
 const TELLING_LENGTH = 8
 
 /**
@@ -167,16 +167,30 @@ export function isLostPiece(errorLine: string): boolean {
 }
 
 /**
- * Whether yt-dlp's words hold a cookie of the login. A short value ("1", "en") stands in many a
- * sentence: it counts only when the cookie's name is there too.
+ * Whether the text stands in the words with no letter, digit or underscore right before or after
+ * it. The end of a code is none of these: Python writes a tab as \t, an address has %3D for "=".
+ */
+function holdsWord(words: string, text: string): boolean {
+  if (!words.includes(text)) return false
+  const literal = text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
+  const start = '(?:(?<![\\p{L}\\p{N}_])|(?<=\\\\[nrt]|%[\\dA-Fa-f]{2}))'
+  return new RegExp(`${start}${literal}(?![\\p{L}\\p{N}_])`, 'u').test(words)
+}
+
+/**
+ * Whether yt-dlp's words hold a cookie of the login, as it is or as an address has it. A short
+ * value ("1", "en") or a plain word ("available") stands in many a sentence: it counts only when
+ * the cookie's name is there too.
  */
 function quotesLogin(words: string, login: SiteCookie[]): boolean {
-  return login.some(
-    ({ name, value }) =>
-      value !== '' &&
-      words.includes(value) &&
-      (value.length >= TELLING_LENGTH || words.includes(name))
-  )
+  return login.some(({ name, value }) => {
+    if (value === '') return false
+    // Half a character, which cannot be encoded, becomes the sign for an unknown one.
+    const encoded = encodeURIComponent(value.toWellFormed())
+    if (!holdsWord(words, value) && !holdsWord(words, encoded)) return false
+    const telling = value.length >= TELLING_LENGTH && !/^[a-z]+$/.test(value)
+    return telling || name === '' || holdsWord(words, name)
+  })
 }
 
 /**
