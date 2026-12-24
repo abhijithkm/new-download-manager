@@ -698,8 +698,8 @@ This makes three files in `dist`:
   find out whether a newer version exists.
 
 The video programs make the app much larger. Unpacked (`dist\win-unpacked`), the app folder is
-about 708 MB, of which its tools folder `resources\bin` is about 335 MB. The installer of 0.3.0 is
-239 MB, against 123 MB for 0.2.0, which came without yt-dlp, FFmpeg and Deno.
+about 709 MB, of which its tools folder `resources\bin` is about 335 MB. The installer of 0.4.0 is
+240 MB, against 123 MB for 0.2.0, which came without yt-dlp, FFmpeg and Deno.
 
 The packing step stops with "could not open file" when the path of the project folder is longer
 than about 170 characters. Move the project to a shorter path, or map the folder above it to a
