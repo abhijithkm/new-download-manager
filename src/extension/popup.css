@@ -12,6 +12,7 @@
   --green-fg: #1a8a4b;
   --orange-fg: #c2610c;
   --slate-fg: #5b6577;
+  --row-preferred-bg: #eaf1fe;
 }
 
 *,
@@ -75,18 +76,26 @@ body[data-status='not-linked'] .dot {
   color: var(--text-muted);
 }
 
-.site {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
+.site,
+.video {
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--control-border);
-  /* A site name is one long word. */
+}
+
+/* A site name, a title and a line can each be one long word. */
+.check,
+.video {
   overflow-wrap: anywhere;
 }
 
-.site input {
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.check input {
   flex: none;
   width: 16px;
   height: 16px;
@@ -94,11 +103,75 @@ body[data-status='not-linked'] .dot {
   accent-color: var(--primary);
 }
 
-.site input:focus-visible {
+.check input:focus-visible,
+.video button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
-.site input:disabled + span {
+.check input:disabled + span {
   color: var(--text-muted);
+}
+
+.video button {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: var(--card-bg);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.video button[aria-disabled='true'] {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.video button:hover:not([aria-disabled='true']) {
+  border-color: var(--primary);
+}
+
+.find {
+  padding: 6px 12px;
+  font-weight: 600;
+}
+
+/* Margins only where there are words: the live region itself is always there. */
+.video-line:not(:empty),
+.video-hint:not(:empty),
+.video-title {
+  margin-top: 8px;
+}
+
+.video-title {
+  font-weight: 600;
+}
+
+.video-hint {
+  color: var(--text-muted);
+}
+
+.video .row {
+  margin-top: 4px;
+  padding: 6px 8px;
+  text-align: left;
+}
+
+/* The row the app would choose: a bar at its side as well as its colour. */
+.video .row[aria-current='true'] {
+  border-color: var(--primary);
+  box-shadow: inset 3px 0 0 var(--primary);
+  background: var(--row-preferred-bg);
+}
+
+.login {
+  margin-top: 12px;
+}
+
+/* Under the words of the box, not under the box. */
+.login-warning {
+  margin-top: 4px;
+  padding-left: 24px;
 }

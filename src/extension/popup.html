@@ -8,10 +8,23 @@
   <body>
     <p class="status"><span class="dot" aria-hidden="true"></span><span id="status"></span></p>
     <p id="note" class="note" hidden></p>
-    <label id="site" class="site" hidden>
+    <label id="site" class="check site" hidden>
       <input id="switch" type="checkbox" disabled />
       <span id="switch-label"></span>
     </label>
+    <div id="video" class="video" hidden>
+      <button id="find" class="find" type="button">Find video on this page</button>
+      <div role="status">
+        <p id="video-line" class="video-line"></p>
+        <p id="video-hint" class="video-hint"></p>
+      </div>
+      <div id="video-list"></div>
+      <label class="check login">
+        <input id="login" type="checkbox" aria-describedby="login-warning" />
+        <span>Use my login on this site</span>
+      </label>
+      <p id="login-warning" class="note login-warning" hidden></p>
+    </div>
     <script type="module" src="./popup.ts"></script>
   </body>
 </html>
