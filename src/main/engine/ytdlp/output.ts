@@ -2,6 +2,7 @@
  * Reading what yt-dlp prints: progress lines, the reason for an error, the version. A web page can
  * put lines of its own among them, so nothing here may decide which file is touched.
  */
+import type { SiteCookie } from '../../../shared/capture'
 
 /** The word that starts every progress line the video engine asks yt-dlp to print. */
 export const PROGRESS_MARK = 'dm-progress'
@@ -96,8 +97,11 @@ const LIVE = 'Live streams are not supported'
 const NOT_FOUND = 'Video not found'
 const COULD_NOT_REACH = 'Could not reach the site'
 const NOT_READ = 'The site\'s video could not be read. Try "Update video engine" in Settings.'
+const FAILED = 'Video download failed'
 /** The reasons that are certain. */
 const DEFINITE = [PROTECTED, LOGIN, LIVE]
+/** A cookie's value of this length gives a login away by itself. */
+const TELLING_LENGTH = 8
 
 /**
  * What yt-dlp says last when it gives a stream up; the second often when several pieces come at
@@ -107,6 +111,8 @@ const LOST_PIECE = /^(?:fragment \d+ not found, unable to continue|write to clos
 
 /** Rows in order: the first that matches wins. */
 const RULES: Array<[RegExp, string]> = [
+  // The cookie file cannot be read. yt-dlp quotes a line of it then: that is a browser's login.
+  [/Netscape format/i, 'Video engine could not start'],
   [/Unsupported URL|No video formats found|No media found/i, 'No video found on this page'],
   [
     /Requested format is not available/i,
@@ -160,16 +166,35 @@ export function isLostPiece(errorLine: string): boolean {
   return LOST_PIECE.test(wordsOf(errorLine))
 }
 
-/** The plain reason for what yt-dlp wrote to its error output. The last line that starts with "ERROR:" decides. */
-export function reasonFor(errorOutput: string): Failure {
+/**
+ * Whether yt-dlp's words hold a cookie of the login. A short value ("1", "en") stands in many a
+ * sentence: it counts only when the cookie's name is there too.
+ */
+function quotesLogin(words: string, login: SiteCookie[]): boolean {
+  return login.some(
+    ({ name, value }) =>
+      value !== '' &&
+      words.includes(value) &&
+      (value.length >= TELLING_LENGTH || words.includes(name))
+  )
+}
+
+/**
+ * The plain reason for what yt-dlp wrote to its error output. The last line that starts with
+ * "ERROR:" decides. Its own words are given when no rule knows them, but never with anything of
+ * the login the program had.
+ */
+export function reasonFor(errorOutput: string, login: SiteCookie[] = []): Failure {
   const raw = lastErrorLine(errorOutput)
-  if (raw === null) return { reason: 'Video download failed' }
+  if (raw === null) return { reason: FAILED }
   const words = wordsOf(raw)
   // An address may hold any word, "login" or "drm" too: the rules do not look at it.
   const text = words.replace(/https?:\/\/\S+/gi, '')
   if (/\bDRM\b/i.test(text)) return { reason: PROTECTED, protected: true, definite: true }
   const reason = RULES.find(([pattern]) => pattern.test(text))?.[1]
-  if (reason === undefined) return { reason: words.slice(0, 200) }
+  if (reason === undefined) {
+    return { reason: quotesLogin(words, login) ? FAILED : words.slice(0, 200) }
+  }
   return DEFINITE.includes(reason) ? { reason, definite: true } : { reason }
 }
 

@@ -7,6 +7,7 @@ import {
   versionFrom,
   type ProgressLine
 } from '../../src/main/engine/ytdlp/output'
+import type { SiteCookie } from '../../src/shared/capture'
 
 function line(over: Partial<ProgressLine>): ProgressLine {
   return {
@@ -291,6 +292,50 @@ describe('reasonFor', () => {
 
   it('cuts a long line to 200 characters', () => {
     expect(reasonFor(`ERROR: ${'a'.repeat(500)}`).reason).toBe('a'.repeat(200))
+  })
+
+  describe('for a program that had a login', () => {
+    const cookie = (name: string, value: string): SiteCookie => ({
+      domain: 'video.test',
+      hostOnly: true,
+      path: '/',
+      secure: false,
+      httpOnly: false,
+      expires: null,
+      name,
+      value
+    })
+    const LOGIN = [cookie('sid', 'a=b'), cookie('token', 'x'.repeat(300)), cookie('empty', '')]
+
+    // Written by yt-dlp 2026.12.12 about a cookie file it could not read.
+    it.each([
+      "ERROR: invalid Netscape format cookies file 'C:\\\\d\\\\x.txt': '.video.test\\tFALSE\\t/\\tFALSE\\t0\\tsid\\ta=b'",
+      "ERROR: 'C:\\\\d\\\\x.txt' does not look like a Netscape format cookies file",
+      'ERROR: Cookies file must be Netscape formatted, not JSON. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp'
+    ])('says of a cookie file it cannot read that it could not start: %s', (text) => {
+      expect(reasonFor(text)).toEqual({ reason: 'Video engine could not start' })
+    })
+
+    it.each([
+      ['a short value beside its name', 'Odd header sid=a=b here'],
+      ['a long value alone', `Odd token ${'x'.repeat(300)}`],
+      ['a long value that is cut off', `${'Odd words '.repeat(15)}${'x'.repeat(300)}`]
+    ])('never shows %s', (_, words) => {
+      expect(reasonFor(`ERROR: [x] 1: ${words}`, LOGIN)).toEqual({
+        reason: 'Video download failed'
+      })
+    })
+
+    it('still gives an unknown error that holds nothing of the login', () => {
+      expect(reasonFor('ERROR: [x] 1: Only a=b members', LOGIN).reason).toBe('Only a=b members')
+      expect(reasonFor('ERROR: [x] 1: Your sid is old', LOGIN).reason).toBe('Your sid is old')
+    })
+
+    it('still gives a reason of its own words', () => {
+      expect(reasonFor('ERROR: [x] 1: HTTP Error 403: sid=a=b', LOGIN).reason).toBe(
+        'The site refused the download'
+      )
+    })
   })
 
   it('reads lines that end in CR LF', () => {

@@ -1,3 +1,4 @@
+import type { SiteCookie } from '../../shared/capture'
 import type { EngineKind, EngineStatus } from '../../shared/types'
 
 export interface EngineJobSpec {
@@ -14,6 +15,8 @@ export interface EngineJobSpec {
   continuePartial: boolean
   /** The chosen quality of a video, in the engine's own words; null for a plain file. */
   videoFormat: string | null
+  /** A browser's login, for the video engine. Other engines take no notice of it. */
+  cookies?: SiteCookie[]
 }
 
 /** The file a job writes. */

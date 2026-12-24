@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { win32 as path } from 'node:path'
@@ -17,11 +18,25 @@ import {
   type YtdlpDeps,
   type YtdlpEngine
 } from '../../src/main/engine/ytdlp/engine'
+import { cookieFileText } from '../../src/main/engine/ytdlp/cookies'
 import type { StartTool } from '../../src/main/engine/ytdlp/process'
+import type { SiteCookie } from '../../src/shared/capture'
 import { createFakeTools, type FakeRun } from '../helpers/fake-tools'
 import { pause as sleep, until } from '../helpers/wait'
 
 // The real calls. A case can make the next one fail or wait.
+vi.mock('node:crypto', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:crypto')>()
+  return { ...real, randomUUID: vi.fn(real.randomUUID) }
+})
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs')>()
+  return {
+    ...real,
+    unlinkSync: vi.fn(real.unlinkSync),
+    writeFileSync: vi.fn(real.writeFileSync)
+  }
+})
 vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs/promises')>()
   return {
@@ -52,7 +67,9 @@ async function newFolder(): Promise<string> {
 }
 
 afterEach(async () => {
-  for (const call of [rename, rmdir, unlink]) vi.mocked(call).mockReset()
+  for (const call of [rename, rmdir, unlink, unlinkSync, writeFileSync, randomUUID]) {
+    vi.mocked(call).mockReset()
+  }
   for (const engine of engines.splice(0)) await engine.dispose()
   for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true })
 })
@@ -1302,6 +1319,352 @@ describe('ask', () => {
     const s = await setup()
     expect(await s.engine.ask(URL)).toEqual({ ok: false, reason: 'Video engine could not start' })
     expect(s.fake.runs).toHaveLength(0)
+  })
+})
+
+describe('a login from a browser', () => {
+  const URL = 'https://video.test/watch?v=1'
+  const SID: SiteCookie = {
+    domain: 'video.test',
+    hostOnly: false,
+    path: '/',
+    secure: true,
+    httpOnly: true,
+    expires: 1798761600,
+    name: 'sid',
+    value: 'a=b'
+  }
+  const COULD_NOT_START = 'Video engine could not start'
+  /** What yt-dlp prints about a cookie file it cannot read: it quotes the line. */
+  const QUOTED = "ERROR: odd words about a cookie: '.video.test\\tTRUE\\t/\\tTRUE\\t0\\tsid\\ta=b'"
+
+  function loginFolder(s: Setup): string {
+    return path.join(s.dataFolder, 'cookies')
+  }
+
+  function loginFiles(s: Setup): string[] {
+    const folder = loginFolder(s)
+    return existsSync(folder) ? readdirSync(folder).map((name) => path.join(folder, name)) : []
+  }
+
+  /** The login file there is now. There must be one and no more. */
+  function loginFile(s: Setup): string {
+    const files = loginFiles(s)
+    expect(files).toHaveLength(1)
+    return files[0]
+  }
+
+  /** The arguments of a job with this login file. */
+  function argsWith(s: Setup, cookieFile: string): string[] {
+    return jobArgs(spec(s.downloads), { tools: TOOLS, limitBps: null, cookieFile })
+  }
+
+  /** Puts a file where the folder for the logins should be, so that none can be written. */
+  async function blockFolder(s: Setup): Promise<void> {
+    await rm(loginFolder(s), { recursive: true, force: true })
+    await writeFile(loginFolder(s), 'x')
+  }
+
+  describe('for a question', () => {
+    async function asking(s: Setup): Promise<{ asked: Promise<unknown>; run: FakeRun }> {
+      const asked = s.engine.ask(URL, { cookies: [SID] })
+      return { asked, run: await s.fake.next() }
+    }
+
+    it('stands in one file while the program runs, and the program is told its name', async () => {
+      const s = await setup()
+      await ready(s)
+      const { asked, run } = await asking(s)
+      const file = loginFile(s)
+      expect(path.basename(file)).toMatch(/^[0-9a-f]{32}\.txt$/)
+      expect(readFileSync(file, 'utf8')).toBe(cookieFileText([SID]))
+      expect(run.args).toEqual(inspectArgs(URL, TOOLS, { cookieFile: file }))
+      run.out('{"title":"x"}')
+      run.end(0)
+      expect(await asked).toEqual({ ok: true, answer: { title: 'x' } })
+    })
+
+    it.each([0, 1, null])('is gone once the program ended with code %s', async (code) => {
+      const s = await setup()
+      await ready(s)
+      const { asked, run } = await asking(s)
+      loginFile(s)
+      run.end(code)
+      await asked
+      expect(loginFiles(s)).toEqual([])
+    })
+
+    it('is gone once the program was stopped for taking too long', async () => {
+      const s = await setup()
+      await ready(s)
+      vi.useFakeTimers()
+      try {
+        const { asked } = await asking(s)
+        loginFile(s)
+        await vi.advanceTimersByTimeAsync(60000)
+        expect(await asked).toEqual({ ok: false, reason: 'The site took too long to answer' })
+        expect(loginFiles(s)).toEqual([])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('makes no file for headers alone, and none for an empty list', async () => {
+      const s = await setup()
+      await ready(s)
+      const headers = { Referer: 'https://a.test/', 'User-Agent': 'UA 1' }
+      const first = s.engine.ask(URL, { headers })
+      const second = s.engine.ask(URL, { cookies: [] })
+      const runs = [await s.fake.next(), await s.fake.next()]
+      expect(runs[0].args).toEqual(inspectArgs(URL, TOOLS, { headers }))
+      expect(runs[1].args).toEqual(inspectArgs(URL, TOOLS))
+      expect(existsSync(loginFolder(s))).toBe(false)
+      for (const run of runs) run.end(1)
+      await Promise.all([first, second])
+    })
+
+    it('starts nothing when the file cannot be written', async () => {
+      const s = await setup()
+      await ready(s)
+      await blockFolder(s)
+      expect(await s.engine.ask(URL, { cookies: [SID] })).toEqual({
+        ok: false,
+        reason: COULD_NOT_START
+      })
+      expect(s.fake.runs).toHaveLength(1)
+      expect(s.engine.busy()).toBe(false)
+    })
+
+    it('leaves no part of a file behind that could not be written to its end', async () => {
+      const s = await setup()
+      await ready(s)
+      const write = vi.mocked(writeFileSync).getMockImplementation() as typeof writeFileSync
+      vi.mocked(writeFileSync).mockImplementationOnce((file, text, options) => {
+        write(file, String(text).slice(0, -2), options)
+        throw fileError('ENOSPC')
+      })
+      expect(await s.engine.ask(URL, { cookies: [SID] })).toMatchObject({ ok: false })
+      expect(existsSync(loginFolder(s))).toBe(true)
+      expect(loginFiles(s)).toEqual([])
+      expect(s.fake.runs).toHaveLength(1)
+    })
+
+    it('never writes over a file that is there, nor deletes it', async () => {
+      const s = await setup()
+      await ready(s)
+      const there = path.join(loginFolder(s), `${'0'.repeat(32)}.txt`)
+      await mkdir(loginFolder(s))
+      await writeFile(there, 'of another program')
+      vi.mocked(randomUUID).mockReturnValueOnce('00000000-0000-0000-0000-000000000000')
+      expect(await s.engine.ask(URL, { cookies: [SID] })).toEqual({
+        ok: false,
+        reason: COULD_NOT_START
+      })
+      expect(readFileSync(there, 'utf8')).toBe('of another program')
+      expect(s.fake.runs).toHaveLength(1)
+    })
+
+    it('shows nothing of it in the reason when yt-dlp quotes it', async () => {
+      const s = await setup()
+      await ready(s)
+      const { asked, run } = await asking(s)
+      run.err(QUOTED)
+      run.end(1)
+      expect(await asked).toEqual({ ok: false, reason: FAILED })
+    })
+  })
+
+  describe('for a job', () => {
+    const LOGIN = { cookies: [SID] }
+
+    it('stands in one file while its program runs, and the program is told its name', async () => {
+      const s = await setup()
+      await ready(s)
+      const { run } = await startJob(s, LOGIN)
+      const file = loginFile(s)
+      expect(readFileSync(file, 'utf8')).toBe(cookieFileText([SID]))
+      expect(run.args).toEqual(argsWith(s, file))
+    })
+
+    it.each([
+      ['done', 0],
+      ['failed', 1]
+    ])('is gone by the time the job is said to be %s', async (type, code) => {
+      const s = await setup()
+      await ready(s)
+      const { run } = await startJob(s, LOGIN)
+      let left: string[] | null = null
+      s.engine.on((e) => {
+        if (e.type === type) left = loginFiles(s)
+      })
+      loginFile(s)
+      await make(s)
+      run.err('ERROR: [x] 1: Video unavailable')
+      run.end(code)
+      await until(() => left !== null)
+      expect(left).toEqual([])
+    })
+
+    it.each(['pause', 'cancel', 'dispose'] as const)('is gone after %s', async (stop) => {
+      const s = await setup()
+      await ready(s)
+      const { id } = await startJob(s, LOGIN)
+      loginFile(s)
+      await s.engine[stop](id)
+      expect(loginFiles(s)).toEqual([])
+    })
+
+    it('gets a new file for a resume', async () => {
+      const s = await setup()
+      await ready(s)
+      const { id } = await startJob(s, LOGIN)
+      const first = loginFile(s)
+      await s.engine.pause(id)
+      await s.engine.resume(id)
+      const again = await s.fake.next()
+      const second = loginFile(s)
+      expect(second).not.toBe(first)
+      expect(readFileSync(second, 'utf8')).toBe(cookieFileText([SID]))
+      expect(again.args).toEqual(argsWith(s, second))
+    })
+
+    it('gets a new file for the start after an unexpected end', async () => {
+      const s = await setup()
+      await ready(s)
+      const { run } = await startJob(s, LOGIN)
+      const first = loginFile(s)
+      run.end(1)
+      const again = await s.fake.next()
+      const second = loginFile(s)
+      expect(second).not.toBe(first)
+      expect(readFileSync(second, 'utf8')).toBe(cookieFileText([SID]))
+      expect(again.args).toEqual(argsWith(s, second))
+    })
+
+    it('has a file of its own beside that of another job', async () => {
+      const s = await setup()
+      await ready(s)
+      const one = await startJob(s, LOGIN)
+      const first = loginFile(s)
+      const two = await startJob(s, { ...LOGIN, fileName: 'Other.mp4' })
+      const files = loginFiles(s)
+      expect(files).toHaveLength(2)
+      expect(two.run.args).toContain(`--cookies=${files.find((file) => file !== first)}`)
+      await s.engine.cancel(one.id)
+      expect(loginFiles(s)).toEqual(files.filter((file) => file !== first))
+    })
+
+    it('rejects a start and starts nothing when the file cannot be written', async () => {
+      const s = await setup()
+      await ready(s)
+      await blockFolder(s)
+      await expect(s.engine.start(spec(s.downloads, LOGIN))).rejects.toThrow(COULD_NOT_START)
+      expect(s.fake.runs).toHaveLength(1)
+      expect(s.engine.has('v1')).toBe(false)
+      expect(s.engine.busy()).toBe(false)
+    })
+
+    it.each([
+      ['a resume', (s: Setup, id: string) => s.engine.pause(id).then(() => blockFolder(s))],
+      ['a start after an unexpected end', (s: Setup) => blockFolder(s)]
+    ])('fails at %s when the file cannot be written', async (what, prepare) => {
+      const s = await setup()
+      await ready(s)
+      const { id, run } = await startJob(s, LOGIN)
+      await prepare(s, id)
+      if (what === 'a resume') await s.engine.resume(id)
+      else run.end(1)
+      await until(() => jobEvents(s).length > 0)
+      expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: id, reason: COULD_NOT_START }])
+      expect(s.fake.runs).toHaveLength(2)
+      expect(s.engine.has(id)).toBe(false)
+    })
+
+    it('shows nothing of it in the reason when yt-dlp quotes it', async () => {
+      const s = await setup()
+      await ready(s)
+      const { id, run } = await startJob(s, LOGIN)
+      run.err(QUOTED)
+      run.end(1)
+      await until(() => jobEvents(s).length > 0)
+      expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: id, reason: FAILED }])
+    })
+  })
+
+  describe('left behind', () => {
+    it('is deleted by init', async () => {
+      const s = await setup()
+      const old = path.join(loginFolder(s), 'old.txt')
+      const inner = path.join(loginFolder(s), 'folder', 'kept.txt')
+      await mkdir(path.dirname(inner), { recursive: true })
+      await writeFile(old, 'x')
+      await writeFile(inner, 'x')
+      await ready(s)
+      expect(existsSync(old)).toBe(false)
+      expect(existsSync(inner)).toBe(true)
+    })
+
+    it('stays with an init while a job with a login runs', async () => {
+      const s = await setup()
+      await ready(s)
+      await startJob(s, { cookies: [SID] })
+      const file = loginFile(s)
+      await ready(s)
+      expect(loginFile(s)).toBe(file)
+    })
+
+    it('is tried again while another program has the file open', async () => {
+      const s = await setup()
+      await ready(s)
+      vi.mocked(unlinkSync).mockImplementationOnce(() => {
+        throw fileError('EBUSY')
+      })
+      const asked = s.engine.ask(URL, { cookies: [SID] })
+      const run = await s.fake.next()
+      run.out('{}')
+      run.end(0)
+      expect(await asked).toEqual({ ok: true, answer: {} })
+      await until(() => loginFiles(s).length === 0)
+      expect(s.wait.mock.calls).toEqual([[200]])
+    })
+
+    it('is cleared away without the file of a program that has started meanwhile', async () => {
+      let release: () => void = () => {}
+      const wait = vi.fn<(ms: number) => Promise<void>>(
+        (): Promise<void> => new Promise((resolve) => (release = resolve))
+      )
+      const s = await setup({ wait })
+      await ready(s)
+      vi.mocked(unlinkSync).mockImplementationOnce(() => {
+        throw fileError('EBUSY')
+      })
+      const first = await startJob(s, { cookies: [SID] })
+      const old = loginFile(s)
+      await s.engine.cancel(first.id)
+      await startJob(s, { cookies: [SID], fileName: 'Other.mp4' })
+      expect(loginFiles(s)).toHaveLength(2)
+      release()
+      await until(() => !existsSync(old))
+      await sleep(20)
+      loginFile(s)
+    })
+
+    it('goes once no program runs when the file was open at every try', async () => {
+      const s = await setup()
+      await ready(s)
+      const other = await startJob(s)
+      vi.mocked(unlinkSync).mockImplementation(() => {
+        throw fileError('EBUSY')
+      })
+      const { id } = await startJob(s, { cookies: [SID], fileName: 'Other.mp4' })
+      await s.engine.cancel(id)
+      await until(() => s.wait.mock.calls.length === 5)
+      await sleep(20)
+      expect(unlinkSync).toHaveBeenCalledTimes(6)
+      loginFile(s)
+      await s.engine.cancel(other.id)
+      await until(() => loginFiles(s).length === 0)
+    })
   })
 })
 

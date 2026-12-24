@@ -9,6 +9,7 @@ import {
   statSync
 } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
+import type { IncomingHttpHeaders } from 'node:http'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
 import type { EngineEvent, EngineJobSpec } from '../../src/main/engine/engine'
@@ -21,6 +22,7 @@ import {
 import { createYtdlpEngine, type YtdlpEngine } from '../../src/main/engine/ytdlp/engine'
 import { collect, endTree, imageOf, startTool } from '../../src/main/engine/ytdlp/process'
 import { foundIn, type Found } from '../../src/main/video/choices'
+import type { SiteCookie } from '../../src/shared/capture'
 import { startMediaServer, type MediaServer, type OwnAnswer } from '../helpers/media-server'
 
 /*
@@ -772,6 +774,122 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
     },
     CASE_MS
   )
+
+  describe('with what a browser adds', () => {
+    const HEADERS = { Referer: 'https://ref.test/', 'User-Agent': 'UA-test/1' }
+    const SID: SiteCookie = {
+      domain: '127.0.0.1',
+      hostOnly: true,
+      path: '/',
+      secure: false,
+      httpOnly: false,
+      expires: null,
+      name: 'sid',
+      value: 'abc'
+    }
+    let own: MediaServer
+
+    beforeEach(async () => {
+      own = await serverAnswering(() => null)
+    })
+
+    /** What stands in the folder for logins of the engine with this data folder. */
+    function loginsIn(dataFolder: string): string[] {
+      return readdirSync(join(dataFolder, 'cookies'))
+    }
+
+    /** The headers of the requests for paths that begin like this. There must be one at least. */
+    function asked(start: string): IncomingHttpHeaders[] {
+      const found = own.requests.filter((r) => r.path.startsWith(start)).map((r) => r.headers)
+      expect(found.length).toBeGreaterThan(0)
+      return found
+    }
+
+    it(
+      'asks with the headers and the login, and leaves no login behind',
+      async () => {
+        const answer = await shared.engine.ask(own.url + 'master.m3u8', {
+          headers: HEADERS,
+          cookies: [SID]
+        })
+        expect(answer.ok).toBe(true)
+        for (const headers of asked('/master.m3u8')) {
+          expect(headers).toMatchObject({
+            referer: 'https://ref.test/',
+            'user-agent': 'UA-test/1',
+            cookie: 'sid=abc'
+          })
+        }
+        expect(loginsIn(join(root, 'shared'))).toEqual([])
+        // yt-dlp repeats the login in its answer. What the app takes out of it has none of it.
+        const found = foundIn(answer.ok ? answer.answer : null)
+        expect(found?.choices).toHaveLength(2)
+        expect(JSON.stringify(found)).not.toContain('abc')
+      },
+      CASE_MS
+    )
+
+    it(
+      'downloads with the headers and the login, and leaves no login behind',
+      async () => {
+        const { engine, seen } = shared
+        const id = await engine.start({
+          ...spec(own.url + 'master.m3u8', 'login.mp4', format240),
+          headers: HEADERS,
+          cookies: [SID]
+        })
+        expect(await seen.outcome(id)).toMatchObject({ type: 'done' })
+        for (const headers of asked('/v240/seg')) {
+          expect(headers).toMatchObject({ referer: 'https://ref.test/', cookie: 'sid=abc' })
+        }
+        expect(loginsIn(join(root, 'shared'))).toEqual([])
+      },
+      CASE_MS
+    )
+
+    it(
+      'keeps a login for another site to itself',
+      async () => {
+        const answer = await shared.engine.ask(own.url + 'master.m3u8', {
+          headers: HEADERS,
+          cookies: [{ ...SID, domain: 'other.test' }]
+        })
+        expect(answer.ok).toBe(true)
+        expect(asked('/').filter((headers) => headers.cookie !== undefined)).toEqual([])
+        expect(loginsIn(join(root, 'shared'))).toEqual([])
+      },
+      CASE_MS
+    )
+
+    // In the path of the cookie file yt-dlp puts in the value of $OS and makes %% one sign. (In a
+    // folder with %TEMP% in its name yt-dlp.exe does not start: its own loader puts in that value.)
+    it(
+      'finds the login in a folder whose name looks like variables',
+      async () => {
+        const folder = join(data, 'da$OS 100%% x')
+        const { engine } = await ready(folder)
+        const answer = await engine.ask(own.url + 'master.m3u8', { cookies: [SID] })
+        expect(answer.ok).toBe(true)
+        for (const headers of asked('/master.m3u8')) expect(headers.cookie).toBe('sid=abc')
+        expect(loginsIn(folder)).toEqual([])
+      },
+      CASE_MS
+    )
+
+    it(
+      'sends a cookie in another script as a browser does',
+      async () => {
+        const answer = await shared.engine.ask(own.url + 'master.m3u8', {
+          cookies: [{ ...SID, value: 'Å日本' }]
+        })
+        expect(answer.ok).toBe(true)
+        // Node reads a header byte by byte.
+        const bytes = Buffer.from('sid=Å日本', 'utf8').toString('latin1')
+        for (const headers of asked('/master.m3u8')) expect(headers.cookie).toBe(bytes)
+      },
+      CASE_MS
+    )
+  })
 
   it(
     'says a page without video has none, and an address that answers 404 is not found',

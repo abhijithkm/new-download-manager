@@ -1,7 +1,9 @@
 /** The Engine that downloads video: one yt-dlp.exe per job, read line by line. */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { lstat, mkdir, readdir, rename, rm, rmdir, stat, unlink } from 'node:fs/promises'
 import { win32 as path } from 'node:path'
+import type { SiteCookie } from '../../../shared/capture'
 import type { EngineStatus } from '../../../shared/types'
 import type { Engine, EngineEvent, EngineJobSpec, JobFile } from '../engine'
 import {
@@ -14,6 +16,7 @@ import {
   workFolderFor,
   type ToolPaths
 } from './args'
+import { cookieFileText } from './cookies'
 import {
   createTally,
   hasError,
@@ -31,7 +34,7 @@ export interface YtdlpDeps {
   /** The yt-dlp.exe that is run. */
   exe: string
   tools: ToolPaths
-  /** The engine's own folder. It keeps temp\ and jobs.json there. */
+  /** The engine's own folder. It keeps temp\, cookies\ and jobs.json there. */
   dataFolder: string
   start: StartTool
   endTree(pid: number): Promise<void>
@@ -45,8 +48,14 @@ export type YtdlpEngine = Engine & {
   version(): string | null
   /** Whether one of its programs is running. A paused job has none. */
   busy(): boolean
-  /** What yt-dlp says about an address. Never rejects. */
-  ask(url: string): Promise<Asked>
+  /**
+   * What yt-dlp says about an address. Never rejects. extra is what a browser adds. yt-dlp repeats
+   * the cookies in its answer: only what is known to hold none may go on from there.
+   */
+  ask(
+    url: string,
+    extra?: { headers?: Record<string, string>; cookies?: SiteCookie[] }
+  ): Promise<Asked>
   /** Keeps the engine from starting anything until the returned function is called; its status is 'restarting' meanwhile. Throws while busy. */
   hold(): () => void
   /** Runs the program's self-update. Rejects unless the engine is held. */
@@ -73,7 +82,7 @@ const VERSION_TIMEOUT_MS = 30000
 const VERSION_MAX_BYTES = 1048576
 const RESTART_TRIES = 3
 const RESTART_WAIT_MS = 2000
-/** How often moving the finished file out is tried again while another program has it open. */
+/** How often a file another program has open is tried again: a finished one moved, a login deleted. */
 const MOVE_TRIES = 5
 const MOVE_WAIT_MS = 200
 /** What Windows answers then: a virus scanner looks at every new file. */
@@ -88,10 +97,15 @@ const FILTERED = 'does not pass filter'
 /** The folders yt-dlp.exe unpacks itself into. */
 const UNPACKED = '_MEI'
 
+/** The arguments of a program. cookieFile is there when it gets a login. */
+type ArgsWith = (cookieFile?: string) => string[]
+
 interface Job {
   id: string
+  /** Its cookies are held here only. A program gets them in a file of its own: see startProgram. */
   spec: EngineJobSpec
-  args: string[]
+  /** The speed limit of its last start or resume. A start after an unexpected end keeps it. */
+  limitBps: number | null
   /** <folder>\<fileName>, where the finished file must stand. */
   filePath: string
   workFolder: string
@@ -264,6 +278,7 @@ function tallyFor(spec: EngineJobSpec): Tally {
 export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
   const wait = deps.wait ?? defaultWait
   const tempFolder = path.join(deps.dataFolder, 'temp')
+  const loginFolder = path.join(deps.dataFolder, 'cookies')
   const notePath = path.join(deps.dataFolder, 'jobs.json')
   const env: NodeJS.ProcessEnv = { ...process.env, TEMP: tempFolder, TMP: tempFolder }
   const listeners = new Set<(e: EngineEvent) => void>()
@@ -342,8 +357,70 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     }
   }
 
-  function clearUpTemp(): void {
-    cleaning = cleaning.then(removeUnpackedFolders)
+  /** Deletes the files of logins that ended programs left behind, when none of its programs runs. */
+  async function removeOldLogins(): Promise<void> {
+    const names = await filesIn(loginFolder).catch(() => [])
+    for (const name of names) {
+      if (running.size > 0) return
+      await deleteFile(path.join(loginFolder, name)).catch(() => {})
+    }
+  }
+
+  async function removeLeftBehind(): Promise<void> {
+    await removeOldLogins()
+    await removeUnpackedFolders()
+  }
+
+  function clearUp(): void {
+    cleaning = cleaning.then(removeLeftBehind)
+  }
+
+  /** The first try is made before this returns. A file that stays open is left to removeOldLogins. */
+  async function deleteLogin(file: string): Promise<void> {
+    for (let again = 0; ; again++) {
+      try {
+        return unlinkSync(file)
+      } catch (err) {
+        if (isMissing(err) || again === MOVE_TRIES) return
+      }
+      await wait(MOVE_WAIT_MS)
+    }
+  }
+
+  /** Writes a login into a new file. Throws when it cannot, and leaves nothing of it then. */
+  function writeLogin(file: string, cookies: SiteCookie[]): void {
+    try {
+      mkdirSync(loginFolder, { recursive: true })
+      // Never over a file that is there.
+      writeFileSync(file, cookieFileText(cookies), { flag: 'wx' })
+    } catch (err) {
+      if (codeOf(err) !== 'EEXIST') void deleteLogin(file)
+      throw new Error(COULD_NOT_START, { cause: err })
+    }
+  }
+
+  /**
+   * Starts the program. A login goes to it in a file of its own, which is there for exactly as long
+   * as the program is: yt-dlp writes it back when it ends. No program starts without its login.
+   */
+  function startProgram(argsWith: ArgsWith, cookies: SiteCookie[] = []): ToolRun {
+    if (cookies.length === 0) return deps.start(deps.exe, argsWith(), env)
+    const file = path.join(loginFolder, `${randomUUID().replaceAll('-', '')}.txt`)
+    const args = argsWith(file)
+    writeLogin(file, cookies)
+    let run: ToolRun
+    try {
+      run = deps.start(deps.exe, args, env)
+    } catch (err) {
+      void deleteLogin(file)
+      throw err
+    }
+    // Asked for first, so whoever hears of the end after this finds the file gone.
+    void run.ended.then(() => {
+      const deleted = deleteLogin(file)
+      cleaning = cleaning.then(() => deleted)
+    })
+    return run
   }
 
   function track(run: ToolRun): void {
@@ -358,19 +435,24 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     running.delete(run)
     if (disposed) return
     if (run.pid !== null && notedPids.delete(run.pid)) writeNote()
-    if (running.size === 0) clearUpTemp()
+    if (running.size === 0) clearUp()
   }
 
   /** Runs the program once and keeps what it wrote. It counts as busy until it ends. */
-  function runOnce(args: string[], timeoutMs: number, maxBytes: number): Promise<Collected> {
-    const run = deps.start(deps.exe, args, env)
+  async function runOnce(
+    argsWith: ArgsWith,
+    timeoutMs: number,
+    maxBytes: number,
+    cookies?: SiteCookie[]
+  ): Promise<Collected> {
+    const run = startProgram(argsWith, cookies)
     running.add(run)
     void run.ended.then(() => forget(run))
     return collect(run, { timeoutMs, maxBytes })
   }
 
   async function askVersion(): Promise<string | null> {
-    const result = await runOnce(VERSION_ARGS, VERSION_TIMEOUT_MS, VERSION_MAX_BYTES)
+    const result = await runOnce(() => VERSION_ARGS, VERSION_TIMEOUT_MS, VERSION_MAX_BYTES)
     return result.code === 0 ? versionFrom(result.out) : null
   }
 
@@ -383,13 +465,13 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
   }
 
   /** The exit code decides: a failed run prints null, which is not an answer. */
-  function answerOf(result: Collected): Asked {
+  function answerOf(result: Collected, cookies?: SiteCookie[]): Asked {
     if (result.timedOut) return { ok: false, reason: TOO_LONG }
     if (result.code === 0) {
       const answer = jsonIn(result.out)
       if (answer !== undefined) return { ok: true, answer }
     }
-    if (hasError(result.err)) return { ok: false, ...reasonFor(result.err) }
+    if (hasError(result.err)) return { ok: false, ...reasonFor(result.err, cookies) }
     return { ok: false, reason: NOT_READ }
   }
 
@@ -426,7 +508,11 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     job.filtered = false
     // A new program counts every part from its start again.
     job.tally = tallyFor(job.spec)
-    const run = deps.start(deps.exe, job.args, env)
+    const { spec, limitBps } = job
+    const argsWith: ArgsWith = (cookieFile) =>
+      jobArgs(spec, { tools: deps.tools, limitBps, cookieFile })
+    job.connections = connectionsIn(argsWith())
+    const run = startProgram(argsWith, spec.cookies)
     job.run = run
     track(run)
     run.onLine((from, line) => {
@@ -467,7 +553,9 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
         if (wanted(job)) fail(job, FAILED)
       })
     }
-    if (job.lastError !== null) return fail(job, reasonFor(job.lastError).reason)
+    if (job.lastError !== null) {
+      return fail(job, reasonFor(job.lastError, job.spec.cookies).reason)
+    }
     if (job.restarts >= RESTART_TRIES) return fail(job, STOPPED)
     job.restarts++
     const token = {}
@@ -491,8 +579,9 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     job.retry = null
     try {
       launch(job)
-    } catch {
-      fail(job, STOPPED)
+    } catch (err) {
+      // Its login could not be written, or the program not be started.
+      fail(job, (err as Error).message === COULD_NOT_START ? COULD_NOT_START : STOPPED)
     }
   }
 
@@ -560,7 +649,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
         leftOverPrograms ??= endLeftOverPrograms()
         await leftOverPrograms
         await mkdir(tempFolder, { recursive: true })
-        if (running.size === 0) await removeUnpackedFolders()
+        if (running.size === 0) await removeLeftBehind()
         // The app may have quit meanwhile: nothing would end a program started now.
         if (disposed) return
         found = await askVersion()
@@ -579,11 +668,17 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
 
     busy,
 
-    async ask(url: string): Promise<Asked> {
+    async ask(url, { headers, cookies } = {}): Promise<Asked> {
       if (held) return { ok: false, reason: UPDATING }
       if (state !== 'ready' || disposed) return { ok: false, reason: COULD_NOT_START }
       try {
-        return answerOf(await runOnce(inspectArgs(url, deps.tools), ASK_TIMEOUT_MS, ASK_MAX_BYTES))
+        const result = await runOnce(
+          (cookieFile) => inspectArgs(url, deps.tools, { headers, cookieFile }),
+          ASK_TIMEOUT_MS,
+          ASK_MAX_BYTES,
+          cookies
+        )
+        return answerOf(result, cookies)
       } catch {
         return { ok: false, reason: COULD_NOT_START }
       }
@@ -605,12 +700,13 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
 
     async selfUpdate(): Promise<Collected> {
       if (!held || disposed) throw new Error('The video engine must be held for its update')
-      return runOnce(UPDATE_ARGS, UPDATE_TIMEOUT_MS, UPDATE_MAX_BYTES)
+      return runOnce(() => UPDATE_ARGS, UPDATE_TIMEOUT_MS, UPDATE_MAX_BYTES)
     },
 
     async start(spec: EngineJobSpec): Promise<string> {
       if (status() !== 'ready') throw new Error(NOT_READY)
-      const args = jobArgs(spec, { tools: deps.tools, limitBps })
+      // Throws for a job yt-dlp cannot be given, before any file is touched.
+      jobArgs(spec, { tools: deps.tools, limitBps })
       const filePath = path.join(spec.folder, spec.fileName)
       const workFolder = workFolderFor(filePath)
       if (spec.continuePartial) {
@@ -625,11 +721,11 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       const job: Job = {
         id: `v${nextId++}`,
         spec,
-        args,
+        limitBps,
         filePath,
         workFolder,
         madeFile: madeFileFor(filePath),
-        connections: connectionsIn(args),
+        connections: 1,
         tally: tallyFor(spec),
         run: null,
         paused: false,
@@ -638,8 +734,8 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
         lastError: null,
         filtered: false
       }
-      jobs.set(job.id, job)
       launch(job)
+      jobs.set(job.id, job)
       return job.id
     },
 
@@ -664,8 +760,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       if (held) throw new Error(NOT_READY)
       // A start of the program like any other: it gets the speed limit that holds now, and with it
       // the number of pieces that come at once.
-      job.args = jobArgs(job.spec, { tools: deps.tools, limitBps })
-      job.connections = connectionsIn(job.args)
+      job.limitBps = limitBps
       job.paused = false
       // It counts as busy from here on, so no hold comes in between; a pause calls it off.
       const token = {}
@@ -713,7 +808,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       notedPids.clear()
       if (noteChecked) writeNote()
       await cleaning
-      await removeUnpackedFolders()
+      await removeLeftBehind()
     }
   }
 }

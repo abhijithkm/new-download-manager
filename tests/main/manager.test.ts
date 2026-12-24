@@ -10,6 +10,7 @@ import {
 import type { ProbeResult, probeUrl } from '../../src/main/net/probe'
 import { defaultSettings } from '../../src/main/settings/settings'
 import { openStore, type Store } from '../../src/main/store/store'
+import type { SiteCookie } from '../../src/shared/capture'
 import type { AddResult, DownloadRow, NewDownload } from '../../src/shared/types'
 import { createFakeEngine, type FakeEngine } from '../helpers/fake-engine'
 import { sample } from '../helpers/sample'
@@ -344,6 +345,28 @@ describe('handed over by the browser', () => {
       await rig.m.addCaptured({ ...D, sourcePage, url })
       expect(rig.probe.mock.calls[0][1].Referer).toBe(referer)
       expect(rig.engine.started[0].headers.Referer).toBe(referer)
+    })
+
+    describe('when something else than the page asked for the file', () => {
+      const CLIP: CapturedDownload = {
+        url: 'https://cdn.test/v/clip.mp4',
+        sourcePage: 'https://blog.test/post',
+        cookie: '',
+        userAgent: 'UA 1'
+      }
+
+      it.each<[string, string | null | undefined, string | undefined]>([
+        ['is that one', 'https://embed.test/p/1', 'https://embed.test/'],
+        ['is whole when that one is on the site of the file', CLIP.url + '?p', CLIP.url + '?p'],
+        ['is the page when none is told', undefined, 'https://blog.test/'],
+        ['is the page when it is not known', null, 'https://blog.test/'],
+        ['is left out when that one is no web address', 'about:blank', undefined]
+      ])('%s', async (_name, referrer, referer) => {
+        await rig.m.addCaptured({ ...CLIP, referrer })
+        expect(rig.probe.mock.calls[0][1].Referer).toBe(referer)
+        expect(rig.engine.started[0].headers.Referer).toBe(referer)
+        expect(rig.m.list()[0].sourcePage).toBe('https://blog.test/post')
+      })
     })
 
     it('is worked out again for the address the file is really at', async () => {
@@ -2264,6 +2287,117 @@ describe('adding a chosen video', () => {
   it('keeps a size that is not known', async () => {
     await rig.m.addVideo({ ...CHOSEN, totalBytes: null })
     expect(rig.m.list()[0].totalBytes).toBeNull()
+  })
+
+  describe('from a browser', () => {
+    const SID: SiteCookie = {
+      domain: 'site.test',
+      hostOnly: false,
+      path: '/',
+      secure: true,
+      httpOnly: true,
+      expires: 1798761600,
+      name: 'sid',
+      value: 'a=b'
+    }
+    const HEADERS = { Referer: 'https://site.test/', 'User-Agent': 'UA 1' }
+    const FROM_BROWSER = {
+      ...CHOSEN,
+      sourcePage: 'https://user:pw@site.test/watch',
+      headers: { ...HEADERS, Cookie: 'x=1', 'X-Other': '1' },
+      cookies: [SID]
+    }
+
+    /** Ends the video engine's job as a finished download. */
+    function finish(jobId: string): void {
+      video.emit({ type: 'done', jobId, filePath: 'x', totalBytes: 61000 })
+    }
+
+    it('files the row with its page and two of the headers, and starts it with the login', async () => {
+      expect(await rig.m.addVideo(FROM_BROWSER)).toMatchObject({ ok: true })
+      const row = rig.m.list()[0]
+      expect(row).toMatchObject({ sourcePage: 'https://site.test/watch', captured: false })
+      expect(row.headers).toEqual(HEADERS)
+      expect(rig.store.listDownloads()[0].headers).toEqual(HEADERS)
+      expect(video.started).toHaveLength(1)
+      expect(video.started[0].headers).toEqual(HEADERS)
+      expect(video.started[0].cookies).toEqual([SID])
+    })
+
+    it.each([
+      ['a page that is not a web address', { sourcePage: 'javascript:alert(1)' }],
+      ['no page', { sourcePage: null }]
+    ])('keeps no page for %s', async (_, over) => {
+      await rig.m.addVideo({ ...FROM_BROWSER, ...over })
+      expect(rig.m.list()[0].sourcePage).toBeNull()
+    })
+
+    it('never gives the login to the store or to a listener', async () => {
+      const seen: unknown[] = []
+      const inserted = vi.spyOn(rig.store, 'insertDownload')
+      const updated = vi.spyOn(rig.store, 'updateDownload')
+      rig.m.onChanged((rows) => seen.push(rows))
+      await rig.m.addVideo(FROM_BROWSER)
+      const { id } = rig.m.list()[0]
+      await rig.m.pause([id])
+      video.emit({ type: 'restarted' })
+      await rig.m.resume([id])
+      video.emit({ type: 'failed', jobId: 'job-2', reason: 'Video not found' })
+      await rig.m.retry([id])
+      finish('job-3')
+      seen.push(rig.m.list(), rig.store.listDownloads(), inserted.mock.calls, updated.mock.calls)
+      expect(video.started.map((s) => s.cookies)).toEqual([[SID], [SID], [SID]])
+      expect(inserted).toHaveBeenCalledTimes(1)
+      expect(updated).toHaveBeenCalled()
+      expect(JSON.stringify(seen)).not.toMatch(/a=b|"sid"|cookies/)
+    })
+
+    it('starts the row with the login again when the engine has forgotten its jobs', async () => {
+      await rig.m.addVideo(FROM_BROWSER)
+      video.emit({ type: 'restarted' })
+      // The fake has forgotten job-1, as an engine that came back has.
+      await settle()
+      expect(video.started).toHaveLength(2)
+      expect(video.started[1].cookies).toEqual([SID])
+    })
+
+    it('has no login for the row after the app was closed and opened', async () => {
+      await rig.m.addVideo(FROM_BROWSER)
+      const again = createFakeEngine('ytdlp')
+      await setup({ store: rig.store, engines: [createFakeEngine(), again] })
+      expect(again.started).toHaveLength(1)
+      expect(again.started[0].headers).toEqual(HEADERS)
+      expect(again.started[0]).not.toHaveProperty('cookies')
+    })
+
+    it('gives no other row the login', async () => {
+      await rig.m.addVideo(FROM_BROWSER)
+      await rig.m.addVideo({ ...CHOSEN, cookies: [] })
+      expect(video.started[1]).not.toHaveProperty('cookies')
+      expect(video.started[1].headers).toEqual({})
+      expect(rig.m.list()[1]).toMatchObject({ sourcePage: null, headers: {}, captured: false })
+    })
+
+    it('forgets the login when the row is done', async () => {
+      await rig.m.addVideo(FROM_BROWSER)
+      finish('job-1')
+      await rig.m.restart([rig.m.list()[0].id])
+      expect(video.started).toHaveLength(2)
+      expect(video.started[1]).not.toHaveProperty('cookies')
+    })
+
+    it('forgets the login the moment the row is removed', async () => {
+      let release: () => void = () => {}
+      rig.files.mkdir.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)))
+      const added = rig.m.addVideo(FROM_BROWSER)
+      await settle()
+      const removed = rig.m.remove([rig.m.list()[0].id], false)
+      release()
+      await Promise.all([added, removed])
+      // The start that was under way when the row went had nothing of it any more.
+      expect(video.calls.slice(0, 2)).toEqual(['start:job-1', 'cancel:job-1'])
+      expect(video.started[0]).not.toHaveProperty('cookies')
+    })
   })
 
   it.each([

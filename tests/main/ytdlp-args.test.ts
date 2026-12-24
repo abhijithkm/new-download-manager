@@ -72,6 +72,39 @@ describe('inspectArgs', () => {
       'https://video.test/watch?v=1'
     ])
   })
+
+  it('puts what a browser adds between the questions and the address', () => {
+    const args = inspectArgs('https://video.test/w', tools, {
+      headers: { Referer: 'https://a.test/', 'User-Agent': 'UA 1' },
+      cookieFile: 'C:\\data\\cookies\\x.txt'
+    })
+    expect(args).toEqual([
+      ...SHARED,
+      '--no-warnings',
+      '--dump-single-json',
+      '--add-headers',
+      'Referer:https://a.test/',
+      '--add-headers',
+      'User-Agent:UA 1',
+      '--cookies=C:\\data\\cookies\\x.txt',
+      '--',
+      'https://video.test/w'
+    ])
+  })
+
+  it('adds nothing for an empty extra', () => {
+    const plain = inspectArgs('https://video.test/w', tools)
+    expect(inspectArgs('https://video.test/w', tools, {})).toEqual(plain)
+    expect(inspectArgs('https://video.test/w', tools, { headers: {} })).toEqual(plain)
+  })
+
+  it('throws for a header with a line break in its value or a colon in its name', () => {
+    const asking = (headers: Record<string, string>) => () =>
+      inspectArgs('https://video.test/w', tools, { headers })
+    expect(asking({ Referer: 'a\nb' })).toThrow()
+    expect(asking({ Referer: 'a\rb' })).toThrow()
+    expect(asking({ 'a:b': 'x' })).toThrow()
+  })
 })
 
 describe('jobArgs', () => {
@@ -126,6 +159,28 @@ describe('jobArgs', () => {
       '--',
       'https://video.test/w'
     ])
+  })
+
+  it('names the cookie file after the headers, as the last thing before the address', () => {
+    const args = jobArgs(spec({ headers: { Referer: 'https://a.test/' } }), {
+      ...noLimit,
+      cookieFile: 'C:\\data\\cookies\\x.txt'
+    })
+    expect(args.slice(-5)).toEqual([
+      '--add-headers',
+      'Referer:https://a.test/',
+      '--cookies=C:\\data\\cookies\\x.txt',
+      '--',
+      'https://video.test/w'
+    ])
+  })
+
+  // As in a folder: yt-dlp would look for the file under another name and go on without the login.
+  it('writes the path of the cookie file so that it is taken as it is', () => {
+    const cookieFile = 'C:\\da$ta %TEMP% x\\x.txt'
+    const written = '--cookies=C:\\da$$ta %%TEMP%% x\\x.txt'
+    expect(jobArgs(spec(), { ...noLimit, cookieFile })).toContain(written)
+    expect(inspectArgs('https://video.test/w', tools, { cookieFile })).toContain(written)
   })
 
   it('holds the connections between 1 and 16', () => {

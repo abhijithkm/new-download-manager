@@ -43,13 +43,13 @@ export function partsIn(format: string): number {
 }
 
 /**
- * A folder as yt-dlp must be given it. It puts in the value of $NAME, ${NAME} and %NAME% there and
- * reads $$ and %% as one sign, except between two ' and after an unpaired one.
+ * A folder or file as yt-dlp must be given it. It puts in the value of $NAME, ${NAME} and %NAME%
+ * there and reads $$ and %% as one sign, except between two ' and after an unpaired one.
  */
-function literal(folder: string): string {
+function literal(fullPath: string): string {
   let quoted = false
   let out = ''
-  for (const c of folder) {
+  for (const c of fullPath) {
     if (c === "'") quoted = !quoted
     out += !quoted && (c === '$' || c === '%') ? c + c : c
   }
@@ -79,9 +79,29 @@ function sharedStart(tools: ToolPaths): string[] {
   ]
 }
 
-/** What to ask yt-dlp to learn what an address offers, without downloading. */
-export function inspectArgs(url: string, tools: ToolPaths): string[] {
-  return [...sharedStart(tools), '--no-warnings', '--dump-single-json', '--', url]
+/**
+ * What to ask yt-dlp to learn what an address offers, without downloading. extra is what a browser
+ * adds. Throws for a header with a line break or a colon in its name.
+ */
+export function inspectArgs(
+  url: string,
+  tools: ToolPaths,
+  extra: { headers?: Record<string, string>; cookieFile?: string } = {}
+): string[] {
+  return [
+    ...sharedStart(tools),
+    '--no-warnings',
+    '--dump-single-json',
+    ...headerPairs(extra.headers ?? {}),
+    ...cookieOption(extra.cookieFile),
+    '--',
+    url
+  ]
+}
+
+/** yt-dlp goes on without a word when there is no such file: the login would only be missing. */
+function cookieOption(cookieFile: string | undefined): string[] {
+  return cookieFile === undefined ? [] : [`--cookies=${literal(cookieFile)}`]
 }
 
 function headerPairs(headers: Record<string, string>): string[] {
@@ -101,7 +121,7 @@ function headerPairs(headers: Record<string, string>): string[] {
  */
 export function jobArgs(
   spec: EngineJobSpec,
-  extra: { tools: ToolPaths; limitBps: number | null }
+  extra: { tools: ToolPaths; limitBps: number | null; cookieFile?: string }
 ): string[] {
   const format = spec.videoFormat
   if (format === null || format === '' || /\s/.test(format)) {
@@ -147,6 +167,7 @@ export function jobArgs(
     '!is_live',
     ...limit,
     ...headers,
+    ...cookieOption(extra.cookieFile),
     '--',
     spec.url
   ]

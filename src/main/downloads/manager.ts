@@ -1,5 +1,5 @@
 import { win32 as path } from 'node:path'
-import { CAPTURE_PROBE_MS } from '../../shared/capture'
+import { CAPTURE_PROBE_MS, type SiteCookie } from '../../shared/capture'
 import type {
   AddResult,
   DownloadRecord,
@@ -20,6 +20,8 @@ export interface CapturedDownload {
   /** The address the browser ended up at, after redirects. */
   url: string
   sourcePage: string | null
+  /** What asked for the file, when that is not the source page. It decides the Referer. */
+  referrer?: string | null
   /** For url's site only. '' when there is none. */
   cookie: string
   userAgent: string
@@ -40,6 +42,12 @@ export interface NewVideo {
   format: string
   totalBytes: number | null
   later?: boolean
+  /** The page the video was found on. */
+  sourcePage?: string | null
+  /** Sent with every request for it. Only Referer and User-Agent are taken. */
+  headers?: Record<string, string>
+  /** A browser's login for the site. Held in memory, never saved. */
+  cookies?: SiteCookie[]
 }
 
 export interface ManagerDeps {
@@ -127,6 +135,8 @@ const BAD_NAME = 'That file name cannot be used'
 const NO_RESUME_NOTE = 'Resume not available for this server'
 const CHANGED_NOTE = 'File changed on server, restarted from zero'
 const ACCEPTED_SCHEMES = new Set(['http:', 'https:', 'ftp:'])
+/** Of what a browser sends with a video, the headers that go on the row. */
+const VIDEO_HEADERS = ['Referer', 'User-Agent']
 /** What a server sends for a page or a message, and seldom for a file somebody asked for. */
 const TEXT_ANSWER = /^(text\/.*|application\/(json|xml))$/
 /**
@@ -264,6 +274,11 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
    * start that follows at once asks nothing more; every later start asks again.
    */
   const justAsked = new Set<number>()
+  /**
+   * A browser's login for a video, by the row's id. It stands here and nowhere on the row, which
+   * goes to the store and to the window. Gone when the row is done or removed.
+   */
+  const logins = new Map<number, SiteCookie[]>()
   const listeners = new Set<(rows: DownloadRow[]) => void>()
   /** Each engine's own status. A kind without an engine has none. */
   const engineStatus = new Map<EngineKind, EngineStatus>()
@@ -546,6 +561,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           save(row, { fileName: path.basename(uniquePath(row.folder, row.fileName, isTaken)) })
         }
         await files.mkdir(row.folder)
+        const cookies = logins.get(id)
         const jobId = await engine.start({
           url: row.url,
           folder: row.folder,
@@ -553,7 +569,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           connections: store.getSetting('connectionsPerDownload'),
           headers: headersToSend(row),
           continuePartial,
-          videoFormat: row.videoFormat
+          videoFormat: row.videoFormat,
+          ...(cookies && { cookies })
         })
         if (continuePartial) fromZero.delete(id)
         else fromZero.add(id)
@@ -638,6 +655,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           break
         }
         fromZero.delete(row.id)
+        logins.delete(row.id)
         // The engine names the finished file's size when it is not what was counted on the way.
         const totalBytes = e.totalBytes ?? row.totalBytes
         save(
@@ -774,7 +792,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     mimeType: string | null
     later: boolean
     /** Without these, the file engine's download. */
-    video?: { format: string }
+    video?: { format: string; cookies?: SiteCookie[] }
   }): Promise<AddResult> {
     const category = categoryFor(d.fileName, store.getSetting('categoryRules'))
     const folder = folderFor(category, {
@@ -812,6 +830,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       finishedAt: null
     })
     rows.set(record.id, { ...record, ...STOPPED })
+    if (d.video?.cookies?.length) logins.set(record.id, d.video.cookies)
     changed = true
     // The address of a download from a browser has answered with its file a moment ago.
     await (d.captured ? startJustAsked(record.id) : finish([record.id]))
@@ -840,6 +859,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     for (const row of selected(ids)) {
       const id = row.id
       removing.add(id)
+      logins.delete(id)
       changed = true
       enqueue(id, async () => {
         try {
@@ -934,18 +954,23 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     async addVideo(d) {
       if (webAddress(d.url) === null) return { ok: false, message: VIDEO_REFUSED }
       if (d.format.trim() === '') return { ok: false, message: NO_QUALITY }
+      const headers: Record<string, string> = {}
+      for (const name of VIDEO_HEADERS) {
+        const value = d.headers?.[name]
+        if (value) headers[name] = value
+      }
       return addRow({
         url: d.url,
         fileName: videoFileName(d.title),
         totalBytes: d.totalBytes,
         resumable: null,
         validator: null,
-        headers: {},
-        sourcePage: null,
+        headers,
+        sourcePage: pageAddress(d.sourcePage ?? null)?.href ?? null,
         captured: false,
         mimeType: 'video/mp4',
         later: d.later === true,
-        video: { format: d.format }
+        video: { format: d.format, cookies: d.cookies }
       })
     },
 
@@ -954,11 +979,12 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       if (asked === null) return { ok: false, message: UNUSABLE }
       const cookieSite = asked.origin
       const page = pageAddress(d.sourcePage)
+      const asker = d.referrer == null ? page : pageAddress(d.referrer)
 
       /** What a request to this address carries. The cookie goes to the site it was given for only. */
       function headersFor(target: URL, cookie: string): Record<string, string> {
         const headers: Record<string, string> = {}
-        const referer = refererFor(page, target)
+        const referer = refererFor(asker, target)
         if (referer !== null) headers.Referer = referer
         if (d.userAgent !== '') headers['User-Agent'] = d.userAgent
         if (cookie !== '' && target.origin === cookieSite) headers.Cookie = cookie

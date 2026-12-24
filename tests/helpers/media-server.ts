@@ -1,12 +1,19 @@
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type ServerResponse
+} from 'node:http'
 import { extname, isAbsolute, relative, resolve } from 'node:path'
 import { listenLocal } from './local-port'
 
 export interface MediaServer {
   /** http://127.0.0.1:<port>/ — the folder's root, ending in a slash. */
   url: string
+  /** Every request so far, with the path as it was requested. */
+  requests: { path: string; headers: IncomingHttpHeaders }[]
   close(): Promise<void>
 }
 
@@ -52,8 +59,10 @@ export async function startMediaServer(
 ): Promise<MediaServer> {
   const root = resolve(folder)
   const delay = options.segmentDelayMs ?? 0
+  const requests: MediaServer['requests'] = []
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    requests.push({ path: req.url ?? '/', headers: req.headers })
     res.on('error', () => {})
     const own = options.answer?.(req.url ?? '/') ?? null
     if (own !== null) {
@@ -87,6 +96,7 @@ export async function startMediaServer(
 
   return {
     url: `http://127.0.0.1:${port}/`,
+    requests,
     close: () =>
       new Promise((done) => {
         server.close(() => done())
