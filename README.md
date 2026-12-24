@@ -143,6 +143,8 @@ Install the app and start it once. Then, in each browser you use:
 5. Back in the app, **Browser link** says **Connected** for that browser. If it says
    **Not connected**, restart the browser. If it says **Not linked**, click
    **Repair browser link**.
+6. Reload the pages that were already open. The **Download video** button comes only to pages
+   loaded after the extension.
 
 The extension's button in the browser's toolbar opens a small window, the popup. It says whether
 the app is connected, has a switch that turns capture off for the site you are on, and finds the
@@ -277,7 +279,8 @@ Good to know:
 - A file that a page's own script loads piece by piece is not listed. The qualities are the way to
   such a video.
 - When the video you clicked is live, protected or needs a login, the list says so and leaves out
-  the other files of the page. **Find video on this page** can still list those.
+  the other files of the page. For a live video, and for one that needs a login, **Find video on
+  this page** can still list those.
 - On a page that plays an advert first, the qualities can be the advert's. On one that goes on to
   the next video without loading a new page, they can now and then be the video's before. Reload
   the page with the video itself and look again.
@@ -310,8 +313,9 @@ Good to know:
   two sites.
 - A ticked site gets its login wherever its player stands, also inside a page of another site. The
   box looks empty there, because it speaks of the outer site. To set or take away the tick for
-  such a player, open the player's own site in a tab. When a login is missing, the list names that
-  site.
+  such a player, open the player's own site in a tab. When a login is missing, the list of the
+  button names that site. The list in the popup does not: it speaks of the outer site, whose login
+  is no help here.
 - Each browser profile has its own ticks. No list shows which sites are ticked.
 - An unfinished video loses the login when the app is closed. If it cannot go on without, it
   fails, as a rule with "This video needs a login". Start it again from its page: that makes a new
@@ -340,8 +344,9 @@ Good to know:
   a document protected. **Unblock** in the file's Properties takes the mark off. A drive that
   cannot hold the mark, such as most memory sticks, gets none, as with a browser. A download you
   add in the app yourself carries no mark.
-- For a download it takes over, and for **Download later**, the extension tells the app the
-  address of the file, the page it came from, and the cookies the browser has for that address.
+- For each download it offers to the app, also one the app then leaves to the browser, and for
+  **Download later**, the extension tells the app the address of the file, the page it came from,
+  and the cookies the browser has for that address.
   The popup's switch for capture tells it the name of the site.
 - The app keeps these cookies encrypted while the download is unfinished, drops them when it is
   done, and never shows them in its window. Their encrypted text can stay in a file beside the
@@ -359,9 +364,9 @@ Good to know:
   another page or is closed, and with the browser.
 - About the video in a tab the app is told nothing until you click **Download video** or **Find
   video on this page**. That click sends the app the address and title of the tab, the address of
-  the frame the player is in, the noted streams and files (address, kind, size and the page that
-  asked for them), whether the page has several players that cannot be told apart, and the name
-  and version your browser gives to every site. The site's cookies go along only while **Use my
+  the frame the player is in, the address the player you clicked plays, the noted streams and
+  files (address, kind, size and the page that asked for them), whether the page has several
+  players that cannot be told apart, and the name and version your browser gives to every site. The site's cookies go along only while **Use my
   login on this site** is on for it. Picking a file sends the cookies for that file's address, as
   for any download from the browser.
 
