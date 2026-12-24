@@ -486,14 +486,17 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
   )
 
   it(
-    'gives a browser the whole stream, with its sound, after the player went up to another quality',
+    'gives a browser the whole stream, with its sound, after the player went to other qualities',
     async () => {
       const { engine, seen } = shared
       const page = server.url + 'empty.html'
       const own = (name: string): string => `${server.url}halves/${name}.m3u8`
       const browser = joinSides(page, (url, extra) => engine.ask(url, extra))
       await browser.media.loaded(TAB_ID, page)
-      for (const name of ['master', 'p120', 'sound']) await browser.stream(own(name))
+      for (const name of ['master', 'sound']) await browser.stream(own(name))
+      // Each after a change of the address: the main list is not among the first two asked about.
+      await browser.media.moved(TAB_ID, `${page}?t=9`)
+      await browser.stream(own('p120'))
       await browser.media.moved(TAB_ID, `${page}?t=95`)
       await browser.stream(own('p240'))
 

@@ -326,7 +326,7 @@ describe('an address that changes without a load', () => {
     ])
   })
 
-  it('gives a new stream the place of the oldest from before but the very first, which stays', async () => {
+  it('gives a new stream the place of the oldest from before, and that of the first of those last', async () => {
     await tabs.loaded(5, FROM)
     for (let i = 1; i <= MAX_STREAMS; i++) await see(named(`a${i}`))
     await tabs.moved(5, 'https://a.test/watch?v=2')
@@ -335,12 +335,16 @@ describe('an address that changes without a load', () => {
     await see(named('a1'), named('b2'))
     expect(await streams()).toBe('(a3) (a5) (a6) (a7) (a8) b1 a1 b2')
 
-    for (let i = 3; i <= MAX_STREAMS; i++) await see(named(`b${i}`))
-
+    for (let i = 3; i <= 6; i++) await see(named(`b${i}`))
     expect(await streams()).toBe('(a3) b1 a1 b2 b3 b4 b5 b6')
+
+    await see(named('b7'), named('b8'))
+
+    expect(await streams()).toBe('b1 a1 b2 b3 b4 b5 b6 b7')
   })
 
-  it('counts the changes, and gives up the streams of the lowest number first', async () => {
+  // The first stream of each number can be the main list of those that came later.
+  it('counts the changes, and gives up the first stream of each number last', async () => {
     await tabs.loaded(5, FROM)
     await see(named('a1'), named('a2'), named('a3'))
     await tabs.moved(5, 'https://a.test/watch?v=2')
@@ -353,19 +357,19 @@ describe('an address that changes without a load', () => {
     expect(notes.map((note) => note.after)).toEqual([0, 0, 0, 1, 1, 1, 2, 2])
 
     const left: string[] = []
-    for (let i = 3; i <= MAX_STREAMS; i++) {
+    for (let i = 3; i <= MAX_STREAMS + 1; i++) {
       await see(named(`c${i}`))
       left.push(await streams())
     }
 
     expect(left).toEqual([
-      '(a2) (a3) (b1) (b2) (b3) c1 c2 c3',
-      '(a3) (b1) (b2) (b3) c1 c2 c3 c4',
-      '(b1) (b2) (b3) c1 c2 c3 c4 c5',
-      // The first of the number before stays: it can be the main list of the new ones.
-      '(b1) (b3) c1 c2 c3 c4 c5 c6',
+      '(a1) (a3) (b1) (b2) (b3) c1 c2 c3',
+      '(a1) (b1) (b2) (b3) c1 c2 c3 c4',
+      '(a1) (b1) (b3) c1 c2 c3 c4 c5',
+      '(a1) (b1) c1 c2 c3 c4 c5 c6',
       '(b1) c1 c2 c3 c4 c5 c6 c7',
-      '(b1) c1 c2 c3 c4 c5 c6 c7'
+      'c1 c2 c3 c4 c5 c6 c7 c8',
+      'c1 c2 c3 c4 c5 c6 c7 c8'
     ])
   })
 

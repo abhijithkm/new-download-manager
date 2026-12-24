@@ -79,77 +79,98 @@ describe('the one player of a page', () => {
     expect(await w.pick(list)).toBe(CLIP)
   })
 
-  describe('that goes up to another quality', () => {
-    const own = (name: string): string => `https://cdn.test/7/${name}.m3u8`
-    /** A format of an HLS stream: its own list, and what the main list says of it. */
-    const format = (name: string, says: Record<string, unknown>): Record<string, unknown> => ({
-      format_id: name,
-      protocol: 'm3u8_native',
-      url: own(name),
-      ...says
-    })
-    const picture = (height: number): Record<string, unknown> =>
-      format(`v${height}`, { height, vcodec: 'avc1', acodec: 'none' })
-    const sound = format('audio', { vcodec: 'none' })
-    const ENGINE: Engine = {
-      [LIST]: { extractor_key: 'Generic', formats: [sound, picture(720), picture(1080)] },
+  describe('that goes from one quality to another', () => {
+    const own = (name: string): string => `https://cdn.test/${name}.m3u8`
+    const HEIGHTS = [360, 720, 1080]
+
+    /** What the engine answers for a film: its main list, and each of the lists that names. */
+    function film(n: number): Engine {
+      const format = (name: string, says = {}): Record<string, unknown> => ({
+        format_id: name,
+        protocol: 'm3u8_native',
+        url: own(`${n}/${name}`),
+        ...says
+      })
+      const pictures = HEIGHTS.map((height) =>
+        format(`v${height}`, { height, vcodec: 'avc1', acodec: 'none' })
+      )
       // The own list of a quality tells neither its height nor that it is silent.
-      [own('v1080')]: { extractor_key: 'Generic', formats: [format('v1080', {})] }
+      const alone = ['audio', ...HEIGHTS.map((height) => `v${height}`)].map((name) => [
+        own(`${n}/${name}`),
+        { extractor_key: 'Generic', formats: [format(name)] }
+      ])
+      return {
+        [own(`${n}/master`)]: {
+          extractor_key: 'Generic',
+          formats: [format('audio', { vcodec: 'none' }), ...pictures]
+        },
+        ...Object.fromEntries(alone)
+      }
     }
 
-    describe.each(['', '#', '#t=95', '#/clip/7', '?t=95'])(
-      'after the address got "%s"',
-      (change) => {
-        it.each<[string, AskedFrom]>([
-          ['the button', over(PAGE, null)],
-          ['the popup', 'popup']
-        ])('keeps all its qualities for %s', async (_name, from) => {
-          const w = world(PAGE, ENGINE)
-          await w.media.loaded(TAB_ID, PAGE)
-          for (const url of [LIST, own('v720'), own('audio')]) await w.stream(url)
-          if (change !== '') await w.media.moved(TAB_ID, PAGE + change)
-          await w.stream(own('v1080'))
-
-          const list = await w.find(from, 'Film 7')
-
-          expect(linesOf(list)).toEqual(['1080p · MP4', '720p · MP4'])
-          expect(await w.pick(list, from === 'popup' ? from : undefined)).toBe(LIST)
-          expect(w.picked.at(-1)?.format).toBe('v1080+audio')
-        })
-      }
-    )
-
-    it('keeps them also when the tab had no room for one more stream', async () => {
-      const w = world(PAGE, ENGINE)
+    /** The tab goes through these: a change of its address, or a stream it is answered. */
+    async function through(w: BothSides, steps: string): Promise<void> {
       await w.media.loaded(TAB_ID, PAGE)
-      await w.stream(LIST)
-      for (let n = 1; n <= 7; n++) await w.stream(own(`v${n}`))
-      await w.media.moved(TAB_ID, `${PAGE}?t=95`)
-      await w.stream(own('v1080'))
+      for (const step of steps.split(' ')) {
+        if (/^[?#]/.test(step)) await w.media.moved(TAB_ID, PAGE + step)
+        else await w.stream(own(step))
+      }
+    }
 
-      expect(await w.pick(await w.find(over(PAGE, null)))).toBe(LIST)
+    const START = '7/master 7/v720 7/audio'
+    const NEXT = `?v=6 6/master 6/v720 ?v=7 ${START}`
+
+    // The last column: the streams the engine is asked about.
+    describe.each<[string, string, string]>([
+      ['with no change of the address', `${START} 7/v1080`, '7/master 7/v720'],
+      ['after a "#"', `${START} # 7/v1080`, '7/master 7/v720'],
+      ['after a place behind the "#"', `${START} #t=95 7/v1080`, '7/master 7/v720'],
+      ['after a route behind the "#"', `${START} #/clip/7 7/v1080`, '7/v1080 7/master'],
+      ['after a place behind the "?"', `${START} ?t=95 7/v1080`, '7/v1080 7/master'],
+      ['after the next film and a place in it', `${NEXT} ?v=7&t=95 7/v1080`, '7/v1080 7/master'],
+      [
+        'after each of two places',
+        `${START} ?t=9 7/v1080 ?t=95 7/v360`,
+        '7/v360 7/v1080 7/master 7/v720 7/audio'
+      ],
+      [
+        'after each of two places in the next film',
+        `${NEXT} ?v=7&t=9 7/v1080 ?v=7&t=95 7/v360`,
+        '7/v360 7/v1080 7/master 7/v720 7/audio 6/master 6/v720'
+      ],
+      [
+        'after each of two places, with no room for one more stream',
+        '7/master 7/1 7/2 7/3 7/4 7/5 7/v720 ?t=9 7/v1080 ?t=95 7/v360',
+        // The eighth stream still waits for a place when the main list has answered.
+        '7/v360 7/v1080 7/master 7/2 7/3 7/4 7/5'
+      ]
+    ])('%s', (_when, steps, asked) => {
+      it.each<[string, AskedFrom]>([
+        ['the button', over(PAGE, null)],
+        ['the popup', 'popup']
+      ])('keeps all its qualities for %s', async (_name, from) => {
+        const w = world(PAGE, { ...film(6), ...film(7) })
+        await through(w, steps)
+
+        const list = await w.find(from, 'Film 7')
+
+        expect(linesOf(list)).toEqual(['1080p · MP4', '720p · MP4', '360p · MP4'])
+        expect(await w.pick(list, from === 'popup' ? from : undefined)).toBe(LIST)
+        expect(w.picked.at(-1)?.format).toBe('v1080+audio')
+        expect(w.asked.slice(1)).toEqual(asked.split(' ').map(own))
+      })
     })
 
-    // The film before this one has its main list among the notes too, and that names other lists.
-    it.each<[string, AskedFrom]>([
-      ['the button', over(PAGE, null)],
-      ['the popup', 'popup']
-    ])('keeps them for %s after the next film and a place in it', async (_name, from) => {
-      const before = 'https://cdn.test/6/master.m3u8'
-      const w = world(PAGE, { ...ENGINE, [before]: video(480) })
-      await w.media.loaded(TAB_ID, `${PAGE}?v=6`)
-      for (const url of [before, 'https://cdn.test/6/v480.m3u8']) await w.stream(url)
-      await w.media.moved(TAB_ID, `${PAGE}?v=7`)
-      for (const url of [LIST, own('v720'), own('audio')]) await w.stream(url)
-      await w.media.moved(TAB_ID, `${PAGE}?v=7&t=95`)
-      await w.stream(own('v1080'))
+    it('gives the latest list of a site that has no main list', async () => {
+      const w = world(PAGE, { ...film(7), [LIST]: NO_VIDEO })
+      await through(w, '7/v720 7/audio ?t=9 7/v360 ?t=95 7/v1080')
 
-      const list = await w.find(from, 'Film 7')
+      const list = await w.find(over(PAGE, null))
 
-      expect(w.asked.slice(1)).toEqual([own('v1080'), LIST])
-      expect(linesOf(list)).toEqual(['1080p · MP4', '720p · MP4'])
-      expect(await w.pick(list, from === 'popup' ? from : undefined)).toBe(LIST)
-      expect(w.picked.at(-1)?.format).toBe('v1080+audio')
+      expect(linesOf(list)).toEqual(['Original · MP4'])
+      expect(await w.pick(list)).toBe(own('7/v1080'))
+      const asked = '7/v1080 7/v360 7/v720 7/audio'.split(' ')
+      expect(w.asked.slice(1)).toEqual(asked.map(own))
     })
   })
 })

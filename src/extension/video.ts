@@ -204,9 +204,9 @@ function asAsked(url: string): string {
 
 /**
  * What the tab was answered, the streams first, and the place of what the clicked player plays.
- * The app asks about the first streams only, so they come in this order: the player's own, then
- * those of its frame, then the others; and in each group those seen after the latest change of the
- * tab's address first.
+ * The app asks about the first streams, and about the others only when it misses the main list of
+ * one. So they come in this order: the player's own, then those of its frame, then the others; and
+ * in each group those seen after the latest change of the tab's address first.
  */
 function mediaOf(
   tabUrl: string,
@@ -221,14 +221,6 @@ function mediaOf(
 
   const streams = state.notes.filter((note) => note.kind === 'stream')
   streams.sort((a, b) => rank(a) - rank(b) || b.after - a.after)
-  // A player that goes up to another quality loads that one's own list, and the address can have
-  // changed before. The main list was seen before that change then. So the first one seen before
-  // it, of the same group, stands second: the app asks about both, and sees that the one is a
-  // part of the other.
-  const [first] = streams
-  const before = streams.findIndex((note) => rank(note) === rank(first) && note.after < first.after)
-  if (before > 1) streams.splice(1, 0, ...streams.splice(before, 1))
-
   const files = state.notes.filter((note) => note.kind === 'file')
   const media = [...streams, ...files].flatMap(
     ({ kind, url, mime, totalBytes, frameId, initiator }): SniffedMedia[] => {

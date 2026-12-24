@@ -129,15 +129,15 @@ function sameNote(a: MediaNote, b: MediaNote): boolean {
 }
 
 /**
- * The stream that gives its place to a new one: the oldest from before the last change. But the
- * first of those with the highest number stays: the video can still be the same, and then that is
- * its main list. undefined: none gives way.
+ * The stream that gives its place to a new one: the oldest from before the last change. The first
+ * of each number goes only when nothing else is left: the video can still be the same, and then
+ * that can be its main list. undefined: none gives way.
  */
 function givesWay(streams: MediaNote[], changes: number): MediaNote | undefined {
   const before = streams.filter((note) => note.after < changes)
-  const highest = Math.max(...before.map((note) => note.after))
-  const stays = before.find((note) => note.after === highest)
-  return before.find((note) => note !== stays)
+  const isFirst = (note: MediaNote): boolean =>
+    before.find((other) => other.after === note.after) === note
+  return before.find((note) => !isFirst(note)) ?? before[0]
 }
 
 /** Notes one stream or file with the present number. false: the state is as it was. */

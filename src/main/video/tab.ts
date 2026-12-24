@@ -197,20 +197,28 @@ function partsOf({ question, heard }: Answered): string[] {
 }
 
 /**
- * The answer to a question. A player loads the main list of a stream and the own list of each
- * quality it plays, and the browser sees them all. Such an own list tells no height, and not that
- * its sound is elsewhere: so when another stream asked about names it, that one's answer is taken.
+ * Whether a stream can be the list of one quality only. A player loads the main list of a stream
+ * and the own list of each quality it plays, and the browser sees them all. Such an own list names
+ * no other and tells no height, and not that its sound is elsewhere.
  */
-async function answerFor(answers: Array<Promise<Answered>>, i: number): Promise<Answered> {
-  const own = await answers[i]
-  // A list that names others is a main list, and no part.
-  if (own.question.isPage || partsOf(own).length > 0) return own
-  const address = listAddress(own.question.url) ?? ''
+function canBePart(answered: Answered): boolean {
+  const { question, heard } = answered
+  if (question.isPage || heard.found?.choices.some(({ height }) => height !== null)) return false
+  return partsOf(answered).length === 0
+}
+
+/** The first of these answers that names this stream as one of its lists. */
+async function wholeOf(
+  part: Answered,
+  answers: Array<Promise<Answered>>
+): Promise<Answered | null> {
+  const address = listAddress(part.question.url)
+  if (address === null) return null
   for (const answer of answers) {
     const other = await answer
     if (!other.question.isPage && partsOf(other).includes(address)) return other
   }
-  return own
+  return null
 }
 
 /** Why there is no video to download in what was heard, when that is certain. */
@@ -240,23 +248,29 @@ function streamQuestion(stream: SniffedMedia, userAgent: string): Omit<Question,
 }
 
 /**
- * The pages, then the first streams, before them the one the clicked player plays. A page that is
- * a file has that file as its row already. Of several players nobody can tell whose a stream is:
- * then none is asked about.
+ * What is asked first: the pages, then the first streams, before them the one the clicked player
+ * plays. later: the other streams, for when the main list of one of the first is missing. A page
+ * that is a file has that file as its row already. Of several players nobody can tell whose a
+ * stream is: then none is asked about.
  */
-function questionsFor(ask: TabAsk): Question[] {
+function questionsFor(ask: TabAsk): { first: Question[]; later: Question[] } {
   const files = ask.media.filter((m) => m.kind === 'file').map((m) => withoutHash(m.url))
   const pages = ask.pages.filter((url) => !files.includes(withoutHash(url)))
   const streams = ask.media.flatMap((media, place) =>
     media.kind === 'stream' ? [{ media, isHere: place === ask.here }] : []
   )
   streams.sort((a, b) => Number(b.isHere) - Number(a.isHere))
-  return [
-    ...pages.map((url) => ({ url, isPage: true, isHere: false })),
-    ...streams
-      .slice(0, ask.player === 'several' ? 0 : MAX_STREAMS)
-      .map(({ media, isHere }) => ({ ...streamQuestion(media, ask.userAgent), isHere }))
-  ]
+  const aboutStreams = (ask.player === 'several' ? [] : streams).map(({ media, isHere }) => ({
+    ...streamQuestion(media, ask.userAgent),
+    isHere
+  }))
+  return {
+    first: [
+      ...pages.map((url) => ({ url, isPage: true, isHere: false })),
+      ...aboutStreams.slice(0, MAX_STREAMS)
+    ],
+    later: aboutStreams.slice(MAX_STREAMS)
+  }
 }
 
 /** Whether what was found in a page can be another video of it than the clicked player's. */
@@ -407,7 +421,7 @@ export function createTabSearch(deps: {
   }
 
   async function look(ask: TabAsk): Promise<TabOffer> {
-    const questions = questionsFor(ask)
+    const { first: questions, later } = questionsFor(ask)
     if (questions.length > 0) {
       try {
         await deps.up()
@@ -415,10 +429,22 @@ export function createTabSearch(deps: {
         // Asked all the same: the engine's own answer says what is wrong.
       }
     }
-    const answers = questions.map(async (question) => ({
-      question,
-      heard: await hearInTurn(question, ask)
-    }))
+    const answersTo = (asked: Question[]): Array<Promise<Answered>> =>
+      asked.map(async (question) => ({ question, heard: await hearInTurn(question, ask) }))
+    const answers = answersTo(questions)
+    let laterAnswers: Array<Promise<Answered>> | null = null
+
+    /** The answer to a question, or that of the stream which the one asked about is a part of. */
+    async function answerFor(i: number): Promise<Answered> {
+      const own = await answers[i]
+      if (!canBePart(own)) return own
+      const whole = await wholeOf(own, answers)
+      if (whole !== null || own.heard.found === null || own.heard.found.live) return whole ?? own
+      // This list would be all there is to offer. Its main list was seen before it, but the
+      // address may have changed any number of times since: so it can be any of the others.
+      laterAnswers ??= answersTo(later)
+      return (await wholeOf(own, laterAnswers)) ?? own
+    }
 
     let best: Best | null = null
     let firstPageReason: string | null = null
@@ -434,7 +460,7 @@ export function createTabSearch(deps: {
     for (const i of questions.keys()) {
       // Found already. Only the clicked player's own stream, or a site known by name, is surer.
       if (best !== null && i > played) break
-      const { question, heard } = await answerFor(answers, i)
+      const { question, heard } = await answerFor(i)
       if (question.isPage && heard.found !== null && canBeAnothers(ask.player, heard.found)) {
         leftOut = true
         continue

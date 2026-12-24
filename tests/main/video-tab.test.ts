@@ -662,10 +662,103 @@ describe('a stream that is only a part of another one', () => {
     expect(addressesOf(offer)).toEqual([second])
   })
 
-  it('is not looked for when the first stream names lists itself', async () => {
-    const answers = { [MASTER]: WHOLE, [STREAM.url]: never }
+  it.each<[string, Asked]>([
+    ['names lists itself', WHOLE],
+    ['has heights', video([1080, 720])]
+  ])('is not looked for when the first stream %s', async (_name, first) => {
+    const answers = { [MASTER]: first, [STREAM.url]: never }
     const offer = await rig(answers).find({ media: [stream(MASTER), STREAM] })
     expect(addressesOf(offer)).toEqual([MASTER, MASTER])
+  })
+
+  describe('and that one is not among the first two', () => {
+    const other = (n: number): SniffedMedia => stream(`https://cdn.test/7/other${n}.m3u8`)
+    const far = [stream(PART), other(1), other(2), stream(MASTER), other(3), FILE]
+    const NEAR = [PAGE, PART, other(1).url]
+    const addressesAsked = ({ ask }: Rig): string[] => ask.mock.calls.map(([url]) => url)
+
+    it.each<[string, Partial<TabAsk>]>([
+      ['the popup', {}],
+      ['the button', { player: 'one' }],
+      ['the button of a player that plays the part', { here: 0 }]
+    ])('asks about all the others, at once and with the login, for %s', async (_name, over) => {
+      const lone = hls({ [other(1).url]: null })
+      const r = rig({ [PART]: ALONE, [other(1).url]: lone, [other(2).url]: after(20, NOT_FOUND) })
+      const found = r.ask.getMockImplementation()
+      let allAsked = false
+      r.ask.mockImplementation(async (url, extra) => {
+        if (url !== MASTER) return found!(url, extra)
+        // Answered only when the last one was asked too.
+        await pause(5)
+        allAsked = addressesAsked(r).includes(other(3).url)
+        return WHOLE
+      })
+      const offer = offered(await r.find({ media: far, cookies: [SID], ...over }))
+      expect(offer.rows.map(({ line }) => line)).toEqual(['1080p · MP4', '720p · MP4', FILE_LINE])
+      expect(offer.picks[0]).toMatchObject({
+        video: { url: MASTER, headers: STREAM_HEADERS, cookies: [SID] }
+      })
+      expect(allAsked).toBe(true)
+      expect(addressesAsked(r)).toEqual([...NEAR, other(2).url, MASTER, other(3).url])
+      expect(r.ask.mock.lastCall?.[1]).toEqual({ headers: STREAM_HEADERS, cookies: [SID] })
+    })
+
+    it('takes the first that names it, in their order and not the fastest', async () => {
+      const again = other(3).url
+      const answers = { [PART]: ALONE, [MASTER]: after(40, WHOLE), [again]: hls({ [PART]: 1080 }) }
+      const offer = await rig(answers).find({ media: far.slice(0, 5) })
+      expect(addressesOf(offer)).toEqual([MASTER, MASTER])
+    })
+
+    it('stands for itself when none names it, and asks about each once', async () => {
+      const lone = (url: string): Asked => hls({ [url]: null })
+      const r = rig(Object.fromEntries(far.slice(0, 5).map(({ url }) => [url, lone(url)])))
+      expect(addressesOf(await r.find({ media: far.slice(0, 5) }))).toEqual([PART])
+      expect(addressesAsked(r)).toEqual([...NEAR, other(2).url, MASTER, other(3).url])
+    })
+
+    it.each<[string, Partial<TabAsk>]>([
+      ['the button', { player: 'one' }],
+      ['the button of a player that plays the part', { here: 0 }]
+    ])('says that it is live when that one is, for %s', async (_name, over) => {
+      const live = WHOLE.ok ? { ...(WHOLE.answer as object), is_live: true } : null
+      const r = rig({ [PART]: ALONE, [MASTER]: { ok: true, answer: live } })
+      const offer = await r.find({ media: far, ...over })
+      expect(offer).toEqual({ ok: false, message: LIVE, protected: false })
+    })
+
+    it.each<[string, Answers, Partial<TabAsk>]>([
+      ['the first stream has heights', { [PART]: video([1080]) }, {}],
+      ['the first stream names lists itself', { [PART]: hls({ [MASTER]: 720 }) }, {}],
+      ['the second stream names it', { [PART]: ALONE, [other(1).url]: WHOLE }, {}],
+      ['the page has video', { [PAGE]: GENERIC, [PART]: ALONE }, {}],
+      ['the page is of a known site', { [PAGE]: YOUTUBE, [PART]: ALONE }, { here: 0 }],
+      ['no stream has video', { [PART]: LOGIN }, {}],
+      ['the stream is live', { [PART]: video([], { is_live: true }) }, { here: 0 }]
+    ])('asks nothing more when %s', async (_name, answers, over) => {
+      const r = rig(answers)
+      await r.find({ media: far, ...over })
+      await pause(5)
+      expect(addressesAsked(r)).toEqual(NEAR)
+    })
+
+    it('has eight questions running at most, for all looks together', async () => {
+      const r = rig()
+      let open = 0
+      let most = 0
+      r.ask.mockImplementation(async (url) => {
+        most = Math.max(most, ++open)
+        await pause(3)
+        open--
+        return url.includes('site.test') ? NOT_FOUND : hls({ [url]: null })
+      })
+      const nine = (n: number): SniffedMedia[] =>
+        Array.from({ length: 9 }, (_, i) => stream(`https://cdn.test/${n}/${i}.m3u8`))
+      const offers = await Promise.all([1, 2, 3].map((n) => r.find({ media: nine(n) })))
+      expect(offers.map(addressesOf)).toEqual([1, 2, 3].map((n) => [nine(n)[0].url]))
+      expect(most).toBe(8)
+      expect(r.ask).toHaveBeenCalledTimes(30)
+    })
   })
 })
 
