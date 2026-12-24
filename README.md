@@ -14,6 +14,9 @@ video arrives as one MP4 file (see [Video](#video)). A plain video or sound file
 as it is. Torrents come in a later plan. The design is in
 [download-manager-design.md](download-manager-design.md).
 
+The page to download it from, with the set-up in pictures, is
+<https://abhijithkm.space/new-download-manager/> (see [Website](#website)).
+
 ## Install
 
 Download `download-manager-<version>-setup.exe` from the
@@ -699,7 +702,8 @@ This makes three files in `dist`:
 
 The video programs make the app much larger. Unpacked (`dist\win-unpacked`), the app folder is
 about 709 MB, of which its tools folder `resources\bin` is about 335 MB. The installer of 0.4.0 is
-240 MB, against 123 MB for 0.2.0, which came without yt-dlp, FFmpeg and Deno.
+228 MB, against 117 MB for 0.2.0, which came without yt-dlp, FFmpeg and Deno. These two are the
+sizes Windows and the browsers show, where 1 MB is 1,048,576 bytes.
 
 The packing step stops with "could not open file" when the path of the project folder is longer
 than about 170 characters. Move the project to a shorter path, or map the folder above it to a
@@ -727,9 +731,51 @@ new version.
    gh release create v0.4.0 dist/download-manager-0.4.0-setup.exe dist/download-manager-0.4.0-setup.exe.blockmap dist/latest.yml --title "Download Manager 0.4.0" --notes "What changed"
    ```
 
+4. Look at the [website](#website) a few minutes later. It takes the new release by itself: the
+   workflow Website runs when a release is published. The page then shows the new version, and
+   its button gives the new installer. If it does not, start the workflow by hand:
+
+   ```powershell
+   gh workflow run website.yml --ref main
+   ```
+
 A release without `latest.yml` is invisible to installed apps. A draft or a pre-release is not
-offered to them either. The repository has to be public: the app reads the releases without
-signing in.
+offered to them either, and the website's build refuses it. The repository has to be public: the
+app reads the releases without signing in.
+
+## Website
+
+<https://abhijithkm.space/new-download-manager/> is the page where people download the installer
+and read how to set the app up. It is the GitHub Pages site of this repository.
+
+Its files are in `website`: `index.html`, `styles.css` and the pictures in `website/assets`. As
+it stands there, the page names no version, and its download button leads to the
+[latest release](https://github.com/abhijithkm/new-download-manager/releases/latest).
+
+The build, `scripts/build-website.mjs`, copies `website` to a folder of its own, asks GitHub for
+the newest release, and fills in what the page shows of it: the installer's own address for the
+download button, the file's name, the version, the size, the date, and the SHA-256 when the
+release states one. When it cannot read the release, or the page has no place for these, it stops
+with the reason and leaves no page behind.
+
+The workflow `.github/workflows/website.yml`, named Website, runs the build and publishes the
+result. It runs on a push to `main` that changes `website`, the build script or the workflow
+itself, when a release is published, and when it is started by hand.
+
+To look at the page on this computer, build it from the answer of GitHub that is kept for the
+tests. That build asks GitHub nothing:
+
+```powershell
+node scripts/build-website.mjs --release tests/fixtures/website/release-latest.json
+```
+
+Then open `dist/website/index.html` in a browser. Without `--release` the build asks GitHub, and
+`--out <folder>` names another folder. It empties that folder first, and refuses one that has
+files it did not write itself.
+
+The page loads nothing from other servers: no fonts, scripts, pictures or counters. Its links to
+GitHub are links only. The tests in `tests/main/website-page.test.ts` hold it to that, and
+`npm test` runs them.
 
 ## Where things live
 
