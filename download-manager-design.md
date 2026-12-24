@@ -228,10 +228,17 @@ As built (calls):
   one of four places: 8 px inside the player's top right corner, the top
   left corner, the right edge at a third of the player's height, the left
   edge at a third. A place is free when all of it is in the window and no
-  link, button, field or small frame of the page is there. What holds the
-  player or lies over more than half of it does not count. When no place is
-  free there is no button. While its list is open the button stays where it
-  is.
+  link, button, field or small frame of the page is there. A click sheet
+  does not count: what holds the player, lies over more than half of it, or
+  is a link or button that takes the clicks at three or more of nine points
+  spread over it. A frame is a sheet only when it lies over more than half.
+  When no place is free there is no button. While its list is open the
+  button stays where it is.
+- The button never comes up under the pointer or within 8 px of it, because
+  the click on its way there is for something else. Such a place counts as
+  taken until the button stands there.
+- The worker is told of a player also when the page keeps it invisible, so
+  that the popup's search knows its frame.
 - A click opens the list under the button, with "Looking for video…" until
   the app has answered. It has up to three kinds of row: the qualities, as
   in section 5.3; "This player's file", when the clicked player plays one
@@ -257,11 +264,13 @@ As built (calls):
   "Download Manager is not running", and without an answer for 90 seconds,
   or 20 after a pick, "Download Manager did not answer". A pick without an
   answer may still have started its download.
-- Two of the reasons come with a hint. After "No video found on this page"
-  the button's list adds "Reload the page and try again.": after a reload
-  of the extension, or after going back to a page, the worker has no notes
-  about it. After "This video needs a login" the hint names the switch,
-  unless it is on for that site already:
+- Three of the reasons come with a hint. After "No video found on this
+  page" the button's list adds "Reload the page and try again.": after a
+  reload of the extension, or after going back to a page, the worker has no
+  notes about it. After the words of the several videos it adds
+  `"Find video on this page" in the extension's popup lists what it finds here.`
+  After "This video needs a login" the hint names the switch, unless it is
+  on for that site already:
   `Switch on "Use my login on this site" in the extension's popup and try again.`,
   or for a player of another site inside the page
   `Open <site> in a tab, switch on "Use my login on this site" in the extension's popup there, and try again.`
@@ -508,19 +517,35 @@ As built for a question from a browser's tab (calls):
 - Who is asked: the page, and for a player inside a frame the frame's
   address before it, and two streams of the tab, all at once. The clicked
   player's own stream comes first, then those of its frame, then the
-  others, and in each group those noted since the last change of the
-  address before the older ones. When the engine is not up yet, or is down,
-  the app waits for its start before the first question of a list.
+  others; in each group those seen after the latest change of the address
+  (section 7.7) come first, and then the order in which they were first
+  seen counts. When the engine is not up yet, or is down, the app waits for
+  its start before the first question of a list.
 - Whose answer counts. One video from a site `yt-dlp` knows by name gives
   the qualities; else the clicked player's own stream; else the first that
-  has video, in the order above and not by speed.
+  has video, in the order above and not by speed. When the clicked player's
+  own stream is live, protected or needs a login, only such a site's answer
+  still counts: any other belongs to another video.
+- Parts of a stream. A player loads the main list of an HLS stream and the
+  own list of each quality it plays, and the worker sees them all. An own
+  list tells no height, and not that its sound is elsewhere. So a stream
+  whose list stands in the answer to another stream is a part of that one,
+  and that one's answer is taken in its place; addresses are compared
+  without what follows `?` and `#`. When the qualities would come from a
+  stream that tells no height and names no other list, and the other of the
+  two does not name it, the app asks about all the other noted streams at
+  once and takes the first that does. When none does, its one row stands,
+  as `Original`, perhaps without sound. In DASH nothing names a part, so
+  this is for HLS only.
 - What the button leaves out, because it can be another video than the one
   that was clicked: the first video of a known site's list that does not
   hold exactly one, and, when the clicked player and another one in its
   document are both fed by a script, every stream and every answer that is
-  not from a known site. When nothing else is left, the list says that the
-  page has several videos. The popup is asked for no certain player and
-  still takes the first.
+  not from a known site. The other player counts only when it is at least
+  half as large on the screen: a small one beside a film is a preview or an
+  advert. When nothing else is left, the list says why the page itself gave
+  nothing, or else that the page has several videos. The popup is asked for
+  no certain player and still takes the first.
 - The same question asked again while its answer is being looked for starts
   nothing new: both get the one answer. At most eight programs run for
   these questions, whoever asks; the others wait their turn.
@@ -884,23 +909,33 @@ As built (calls):
 - The threshold: a file known to be smaller than 102400 bytes (100 KB) is
   left out, as page sounds and tiny loops are. A file of unknown size is
   kept. The file the clicked player plays is offered whatever its size.
-- A tab remembers at most 8 streams (the first ones stay, because a
-  stream's main list is asked for first), 12 files (the newest stay) and
-  10 frames with a player, in the browser's session storage. So the notes
+- A tab remembers at most 8 streams, 12 files (the newest stay) and 10
+  frames with a player, in the browser's session storage. So the notes
   outlive the worker being put to sleep and are gone when the browser
   closes. A page load empties them, and so does a change of the address to
   another site or path without a load. A change of only the part after `?`
   or `#` keeps them, because many sites tidy their address right after
-  loading, but marks them as old: newer streams are asked about first, and
-  a new one takes the place of the oldest old one when there are 8. Known
-  limits: on a page that plays an advert first, the qualities can be the
-  advert's; on one that goes on to the next video at the same path, they
-  can be the earlier video's when no new stream was noted.
+  loading.
+- Such a change can still mean another video. It counts as one when the
+  part after `?` changes, or when the new part after `#` begins with `/` or
+  `!`, as a page made by a script names what it shows. Each stream carries
+  the number of the change it was last seen after, and the highest number
+  is asked about first. When there are 8 streams, a new one takes the place
+  of the oldest from before the last change; the first of each number,
+  which can be a main list, goes only when nothing else from before is
+  left. When all 8 are from after the last change, the new one is not
+  noted.
+- Known limits: on a page that plays an advert first, the qualities can be
+  the advert's; on one that goes on to the next video at the same path,
+  they can be the earlier video's when no new stream was noted; and a main
+  list that is not among the notes cannot be found, so that one quality is
+  offered as `Original` (section 7.4).
 - The question to the app holds the tab's address and title, one or two
   pages to ask about, at most 20 noted media with the page that asked for
   each, which of them the clicked player plays, a file or a stream, whether
-  its document holds several players fed by a script, the user agent, and
-  with the login switch on at most 300 cookies in at most 600000 bytes.
+  its document holds another player fed by a script that is at least half
+  as large, the user agent, and with the login switch on at most 300
+  cookies in at most 600000 bytes.
   None of this goes to the app before the owner has clicked. What the app
   hears without it: a captured download and "Download later" name the page
   they came from, and the popup's capture switch names the site.
@@ -1438,29 +1473,40 @@ What covers the browser's half of video, as built:
   its list in a page made by jsdom; the popup; the app's answers, the order
   of the rows and of the reasons; the cookie file and its life, the
   arguments with a login, and error texts that hold one. Against the real
-  `yt-dlp`: a login reaches the server, and an ordinary page with one
-  `<video>` counts as a page of no known site.
+  `yt-dlp`: a login reaches the server, an ordinary page with one `<video>`
+  counts as a page of no known site, and the main list of a stream is found
+  from the own list of one quality.
 - Tests that join both halves, without a browser: what the extension's
   worker sends for a click goes through the app's own check into the app's
   own search.
 - The script in the page was also tried in a hidden Electron window with
   pages from `127.0.0.1`: strict content rules of a page, real clicks and
   keys, frames, a video marked as encrypted, the four places of the button
-  with links, buttons and frames of the page in them, and videos the page
-  keeps invisible.
+  with links, buttons and frames of the page in them, click sheets, a
+  control that comes up under the pointer, and videos the page keeps
+  invisible.
 - A rehearsal on the unpacked build on 2026-12-24, by a script kept outside
   the repository, with a data and a download folder of its own and media on
-  `127.0.0.1`. It ran twice, with every check passed both times, before the
-  last changes of that day: whose answer counts, the reasons that go before
-  stray files, the cookies of one host, and the button's places. A plain
+  `127.0.0.1`. It ran twice, with every check passed both times. A plain
   script plays the first browser; for a second one the extension's real
-  worker runs, with a stand-in for the browser around it. It showed:
+  worker runs, with a stand-in for the browser around it. Sites with a
+  subdomain have made-up names, which the script's own server answers. It
+  showed:
   - The list, a pick of a file and a pick of a quality, from the button and
     from the popup; the file arrives byte for byte, with its mark of a file
     from the internet; an old list is refused; no button with capture off,
     and the popup's button works all the same.
+  - Two presses at once cost the server the requests of one. Of two streams
+    the one the clicked player plays is listed, and its pieces alone are
+    downloaded. With several players fed by a script the list says so, and
+    no stream is asked for. After two changes of the address the main list
+    is found behind the lists of two qualities, and the file has a picture
+    and a sound.
   - Which cookies, `Referer` and `User-Agent` reach the server; a cookie of
-    another site reaches nobody.
+    another site reaches nobody, and one of a single host does not reach
+    its subdomain, neither with the question nor with the download. A
+    player of another site gets none of the page's cookies, and the hint
+    after "This video needs a login" names its site.
   - A video that needs a login fails without the switch and comes with it.
     The login is in files only while programs run, and nowhere in the data
     folder after the last download and after a quit. The sealed cookies of
@@ -1657,16 +1703,23 @@ Settled while building the video button (sections 5.2, 7.4, 7.7 and 8):
 - The threshold: a file known to be under 102400 bytes is left out; one of
   unknown size is kept.
 - What a tab remembers: 8 streams, 12 files and 10 frames with a player,
-  when it forgets them, and that a stream from before the last change after
-  `?` or `#` is asked about last (section 7.7).
+  when it forgets them, and which change of the address each stream was
+  last seen after (section 7.7).
 - Who is asked: the page, a player's frame before it, and two streams, the
   clicked player's own first, all at once; section 7.4 says whose answer
   counts. Noted files are rows of their own, at most four.
+- The other noted streams are asked about only when all there is is a list
+  that may be one quality of another stream. A download without sound is a
+  fault nobody sees coming, so that is worth some seconds on such pages;
+  ordinary pages cost nothing more.
 - A wrong video is worse than one more click. The button takes nothing from
   a known site's list that does not hold exactly one video, and no stream
   and no general answer when several players of a page are fed by scripts;
   it says "This page has several videos. Open the one you want on its own
-  page and press the button there." The popup still takes the first.
+  page and press the button there." A player of less than half the size of
+  the clicked one does not count, so that a film beside a small preview is
+  offered; known limit: the preview's stream can then be taken for the
+  film's. The popup still takes the first.
 - The same question asked again while it runs is answered once, and at most
   eight programs run for these questions.
 - "This player's file" comes first and is chosen first, unless `yt-dlp`
@@ -1710,11 +1763,17 @@ Settled while building the video button (sections 5.2, 7.4, 7.7 and 8):
 - Where the button shows: section 5.2. It follows the capture switch, which
   is also the way to be rid of it.
 - The button has four places and shows at none when all are taken: a click
-  meant for the page must not meet it. A small frame counts as a control,
-  since a sign-in box is often one. Known limits: a part of the page that
-  only a script makes clickable cannot be told from the rest, and Chromium
-  116 to 120 may show the button over a video the page has made
-  transparent.
+  meant for the page must not meet it. That is also why it never comes up
+  under the pointer, nor when it moves to another place or player. A small
+  frame counts as a control, since a sign-in box is often one. A sheet that
+  takes the clicks for much of the player does not: many players have one,
+  and would have no button.
+- Known limits of the places: a part of the page that only a script makes
+  clickable cannot be told from the rest. A title bar along the whole edge
+  that is deeper than a sixth of the player counts as a sheet, so on a low
+  player the button can lie over the title's end; the same goes for a
+  player of which only a strip is in the window. Chromium 116 to 120 may
+  show the button over a video the page has made transparent.
 - The page cannot use the button (section 7.7). The extension's own popup is
   known by its address, also when it is opened in a tab, and is never taken
   for a page.
@@ -1724,16 +1783,19 @@ Settled while building the video button (sections 5.2, 7.4, 7.7 and 8):
   protected goes when no protected player is left in it.
 - The order of the reasons, when there are no qualities: the first page is
   protected; the clicked player's own stream is protected, live or needs a
-  login; the page has several videos; anything else is protected; the first
-  page's own reason; a live stream; the first other reason; "No video found
-  on this page". So a page that plays a live stream says why, and not that
-  it has no video.
-- A certain reason goes before stray files. Protected, live, a login and
-  several videos are certain. When the button asks for a player that names
-  no address of its own, such a reason is said although the tab has loaded
-  files: those are other clips and sounds of the page. When the player
-  plays a stream, this holds only for what that stream itself came to. A
-  player that plays a file keeps its list, and the popup lists the files.
+  login; when something was left out because it can be another video, the
+  first page's own reason, or else that the page has several videos;
+  anything else is protected; the first page's own reason; a live stream;
+  the first other reason; "No video found on this page". So a page that
+  plays a live stream says why, and not that it has no video, and nobody is
+  sent to a video's own page who is there already.
+- A certain reason goes before stray files. Protected, live and a login are
+  certain. When the button asks for a player that names no address of its
+  own, such a reason is said although the tab has loaded files, and so is
+  any reason when something was left out: those files are other clips and
+  sounds of the page. When the player plays a stream, this holds only for
+  what that stream itself came to. A player that plays a file keeps its
+  list, and the popup lists the files.
 - Known limit: pieces of a stream that the player loads itself can stand in
   the list as files, behind the qualities, when neither type nor ending
   tells what they are. To hide them could hide a real file from the popup.

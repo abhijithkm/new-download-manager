@@ -220,9 +220,10 @@ changed, it starts again from zero and the row says so.
 ### Video in the browser
 
 Move the pointer onto a video in a page. A **Download video** button appears in the top right
-corner of its player. If that corner is out of sight, or has a link or a button of the page, it
-takes the top left corner or a place at one side instead. Click it: a list opens, and after some
-seconds of "Looking for video…" it has its rows. Click a row, and the download starts in the app.
+corner of its player. If that corner is out of sight, has a link or a button of the page, or has
+the pointer in it already, the button takes the top left corner or a place at one side instead.
+Click it: a list opens, and after some seconds of "Looking for video…" it has its rows. Click a
+row, and the download starts in the app.
 
 The list can hold these rows. The highlighted one is what the app would choose.
 
@@ -280,6 +281,8 @@ Good to know:
 - On a page that plays an advert first, the qualities can be the advert's. On one that goes on to
   the next video without loading a new page, they can now and then be the video's before. Reload
   the page with the video itself and look again.
+- When a list has only `Original · MP4`, the page may have hidden the video's other qualities, and
+  the file can be without sound. It can help to reload the page before you press the button.
 - A site can turn yt-dlp away when it is asked too often, for example with "The site is limiting
   requests. Try again later." That is the site's answer and not a fault of the app.
 - A page can tell that the button is there and that it was pressed. It cannot read the list, and
@@ -350,10 +353,10 @@ Good to know:
   or while that download is running, the other site gets the cookies too.
 - To know which video a tab plays, the extension looks at the headers of the answers that web
   pages, players and page scripts get: the kind of file and its size. It never reads what is in
-  those answers. In the page itself it looks at the video players, and at what lies under the
-  place of its button. For each tab it notes the streams, the media files and the frames with a
-  player, in the browser's memory. These notes go when the tab opens another page or is closed,
-  and with the browser.
+  those answers. In the page itself it looks at the video players, and at what lies over them, so
+  that its button keeps off the page's own. For each tab it notes the streams, the media files
+  and the frames with a player, in the browser's memory. These notes go when the tab opens
+  another page or is closed, and with the browser.
 - About the video in a tab the app is told nothing until you click **Download video** or **Find
   video on this page**. That click sends the app the address and title of the tab, the address of
   the frame the player is in, the noted streams and files (address, kind, size and the page that
@@ -716,7 +719,7 @@ new version.
 3. Make the release. The tag is the version with a `v` in front, and all three files go in:
 
    ```powershell
-   gh release create v0.3.0 dist/download-manager-0.3.0-setup.exe dist/download-manager-0.3.0-setup.exe.blockmap dist/latest.yml --title "Download Manager 0.3.0" --notes "What changed"
+   gh release create v0.4.0 dist/download-manager-0.4.0-setup.exe dist/download-manager-0.4.0-setup.exe.blockmap dist/latest.yml --title "Download Manager 0.4.0" --notes "What changed"
    ```
 
 A release without `latest.yml` is invisible to installed apps. A draft or a pre-release is not
