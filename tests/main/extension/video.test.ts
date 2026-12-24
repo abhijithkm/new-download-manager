@@ -773,6 +773,21 @@ describe('a pick', () => {
     expect(heard.mock.calls).toEqual([[{ ok: false, message: NO_ANSWER }]])
   })
 
+  it('ends its list when the app does not answer: a late answer tells no other row anything', async () => {
+    const r = rig()
+    const askId = await listed(r)
+    const first = r.flow.pick(askId, 0, 5)
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(await first).toEqual({ ok: false, message: NO_ANSWER })
+    const sent = r.sent.length
+    const second = r.flow.pick(askId, 1, 5)
+    await flush()
+    // This is about the first row, but it names only the list.
+    r.flow.app({ type: 'videoAdded', askId, ok: true, message: 'Download started' })
+    expect(await second).toEqual({ ok: false, message: OUT_OF_DATE })
+    expect(r.sent).toHaveLength(sent)
+  })
+
   it('hears that the app is not running when nothing can be sent, or when the link goes', async () => {
     const r = rig()
     const askId = await listed(r)

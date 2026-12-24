@@ -171,6 +171,8 @@ declare namespace chrome {
       get(key: string): Promise<Record<string, unknown>>
       set(items: Record<string, unknown>): Promise<void>
       remove(key: string): Promise<void>
+      /** Who may use this storage: with this level no content script. Not every browser has it. */
+      setAccessLevel?(options: { accessLevel: 'TRUSTED_CONTEXTS' }): Promise<void>
     }
 
     /** Outlives the worker, and goes when the browser closes. */

@@ -833,6 +833,26 @@ describe("a message about video from the extension's script in a page", () => {
     expect(b.session.get('tab:5')).toMatchObject({ players: { 0: WATCH } })
   })
 
+  it('leaves nothing of its frame to the next page, also when the app is slow to show', async () => {
+    const b = start()
+    const embed = { ...PLAYER, frameId: 3, url: 'https://embed.test/p/9' }
+    b.message({ type: 'video-here' }, embed)
+    await flush()
+    expect(b.session.get('tab:5')).toMatchObject({ players: { 3: 'https://embed.test/p/9' } })
+    // The tab loads another page before it is known whether the app is there.
+    const next = 'https://www.video.test/next'
+    b.tabs[5] = { ...VIDEO_TAB, url: next }
+    b.fire('onCommitted', { tabId: 5, frameId: 0, url: next })
+    await flush()
+    b.port().say(RUNNING)
+    b.port().say(VIDEO_STATE)
+    await flush()
+    expect(b.session.get('tab:5')).toMatchObject({ address: next, players: {} })
+    void answers(b, { type: 'video-find', tabId: 5 }, POPUP)
+    await flush()
+    expect(videoAsk(b).pages).toEqual([next])
+  })
+
   it('asking for the button of an app without video hears no', async () => {
     expect(await answers(connected(), { type: 'video-here' }, PLAYER)).toEqual([{ button: false }])
   })
@@ -1005,6 +1025,49 @@ describe("a message about video from the extension's script in a page", () => {
     b.message({ type: 'status' }, POPUP, respond)
     await flush()
     expect(respond).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('the storage the list of logins is in', () => {
+  /** Starts a worker in a browser with this for the storage's setAccessLevel. */
+  function startWith(setAccessLevel: unknown): Browser {
+    const b = fakeBrowser()
+    Object.assign(b.api.storage.local, { setAccessLevel })
+    wire(b.api, 'edge', 'UA/1')
+    return b
+  }
+
+  it("is closed to the extension's script in web pages the moment the worker starts", () => {
+    const setAccessLevel = vi.fn(async () => undefined)
+    startWith(setAccessLevel)
+    expect(setAccessLevel.mock.calls).toEqual([[{ accessLevel: 'TRUSTED_CONTEXTS' }]])
+  })
+
+  it.each<[string, (() => unknown) | undefined]>([
+    ['cannot be asked for it', undefined],
+    [
+      'throws at it',
+      () => {
+        throw new Error('This storage has no access level.')
+      }
+    ],
+    ['refuses it', () => Promise.reject(new Error('This storage has no access level.'))]
+  ])('is no matter for the worker when the browser %s', async (_name, does) => {
+    // An error nobody caught would fail this test. Counted by hand: vi.fn catches a rejection.
+    let calls = 0
+    const b = startWith(
+      does &&
+        (() => {
+          calls++
+          return does()
+        })
+    )
+    await flush()
+    expect(calls).toBe(does ? 1 : 0)
+    expect(Object.values(b.listeners())).toEqual([1, 1, 1, 1, 1, 1])
+    expect(await answers(b, { type: 'login', host: 'www.video.test', on: true }, POPUP)).toEqual([
+      { on: true }
+    ])
   })
 })
 

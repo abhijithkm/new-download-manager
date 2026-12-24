@@ -43,8 +43,17 @@ export type VideoList =
 
 /** What happens between a tab with a video in it and the app. No call rejects. */
 export interface VideoFlow {
-  /** A frame holds a player: whether the button may show there. */
-  here(tab: TabInfo, frameId: number, frameUrl: string | null): Promise<{ button: boolean }>
+  /**
+   * A frame holds a player: whether the button may show there. appKnown: over once it is known
+   * whether the app is there. The frame is noted before that: the tab can show another page by
+   * then, and the frame must not end up among that page's.
+   */
+  here(
+    tab: TabInfo,
+    frameId: number,
+    frameUrl: string | null,
+    appKnown?: Promise<void>
+  ): Promise<{ button: boolean }>
   find(tab: TabInfo, from: AskedFrom): Promise<VideoList>
   /** by: the tab the pick comes from, or 'popup'. */
   pick(
@@ -204,7 +213,9 @@ function mediaOf(
     noted.findIndex((one) => one.kind === kind && mediaKey(one) === mediaKey({ kind, url: src }))
   const file = placeOf('file')
   if (file >= 0) return { media: noted, here: file }
-  // A stream is no file to download as it is: the app makes its qualities of it.
+  // A stream is no file to download as it is: the app makes its qualities of it. An address that
+  // differs from a stream's only after the "?" counts as that stream, with another token. The
+  // cost: a file at such an address that was never noted gets no row, although it is playing.
   if (placeOf('stream') >= 0) return { media: noted, here: null }
   const own: SniffedMedia = {
     kind: 'file',
@@ -284,8 +295,9 @@ export function createVideoFlow(env: VideoFlowEnv): VideoFlow {
   }
 
   return {
-    async here(tab, frameId, frameUrl) {
+    async here(tab, frameId, frameUrl, appKnown) {
       void env.media.player(tab.id, frameId, webAddress(frameUrl))
+      await appKnown
       const rules = env.link.rules()
       const site = siteOf(webAddress(tab.url))
       const connected = env.link.status() === 'connected' && env.link.video()
@@ -342,6 +354,8 @@ export function createVideoFlow(env: VideoFlowEnv): VideoFlow {
       const cookie = await cookieFor(list, row)
       const answer = await ask(adding, { type: 'videoPick', askId, choice, cookie }, VIDEO_ADD_MS)
       list.picking = false
+      // The answer can still come, and would then be taken for that to the next row picked.
+      if (answer === NO_ANSWER) lists.delete(askId)
       if (typeof answer === 'string') return { ok: false, message: answer }
       return { ok: answer.ok, message: answer.message }
     },

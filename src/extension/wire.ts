@@ -95,6 +95,18 @@ export function wire(api: typeof chrome, browser: BrowserName, userAgent: string
     api.contextMenus.update(MENU_ID, { enabled: link.status() === 'connected' }, ignoreError)
   }
 
+  /**
+   * Keeps the extension's script in web pages out of the storage the list of logins is in, which
+   * it may read and write otherwise: a page that got hold of that script could switch a login on.
+   */
+  async function closeLoginStorage(): Promise<void> {
+    try {
+      await api.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })
+    } catch {
+      // This browser does not do it for this storage: it stays open, as it was.
+    }
+  }
+
   /** The sites whose login the owner lets the video engine use. */
   async function loginSites(): Promise<string[]> {
     const kept = (await api.storage.local.get(LOGIN_SITES))[LOGIN_SITES]
@@ -166,7 +178,7 @@ export function wire(api: typeof chrome, browser: BrowserName, userAgent: string
     if (!tab || typeof tabId !== 'number' || typeof frameId !== 'number') return null
     switch (m.type) {
       case 'video-here':
-        return appKnown().then(() => video.here(tabInfo(tabId, tab), frameId, frameUrl))
+        return video.here(tabInfo(tabId, tab), frameId, frameUrl, appKnown())
       case 'video-protected':
         if (typeof m.on === 'boolean') void tabMedia.protectedPlayer(tabId, frameId, m.on)
         return null
@@ -262,6 +274,8 @@ export function wire(api: typeof chrome, browser: BrowserName, userAgent: string
 
   api.tabs.onRemoved.addListener((tabId) => void tabMedia.closed(tabId))
   api.tabs.onReplaced.addListener((_added, removed) => void tabMedia.closed(removed))
+
+  void closeLoginStorage()
 
   // A browser that was closed while the link stood has kept the entry as it was then.
   showMenu()
