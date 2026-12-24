@@ -771,6 +771,41 @@ describe('nothing to offer', () => {
     const asked = { pages: [FRAME, PAGE], media: [STREAM, STREAM_2] }
     expect(await rig(answers).find(asked)).toEqual({ ok: false, message, protected: false })
   })
+
+  describe('next to a file nobody asked about', () => {
+    const SOUND: SniffedMedia = { ...FILE, url: 'https://site.test/intro-sound.mp3', mime: null }
+    const SOUND_LINE = 'intro-sound.mp3 · MP3 · 5.0 MB'
+    const media = [STREAM, SOUND]
+
+    it.each<[string, Answers, string]>([
+      ['the page needs a login', { [PAGE]: LOGIN }, 'This video needs a login'],
+      ['the stream needs a login', { [STREAM.url]: LOGIN }, 'This video needs a login'],
+      ['the page is live', { [PAGE]: ON_AIR }, LIVE],
+      ['the stream is live', { [STREAM.url]: ON_AIR }, LIVE],
+      ['the stream is protected', { [STREAM.url]: GUARDED }, PROTECTED]
+    ])('tells the button what is certain: %s', async (_name, answers, message) => {
+      const none = { ok: false, message, protected: message === PROTECTED }
+      expect(await rig(answers).find({ player: 'one', media })).toEqual(none)
+      // The popup clicked no player: there the file can be what is wanted.
+      expect(linesOf(await rig(answers).find({ player: null, media }))).toEqual([SOUND_LINE])
+    })
+
+    it.each<[string, Answers]>([
+      ['there is no video', {}],
+      ['the site could not be reached', { [PAGE]: UNREACHED }],
+      [
+        'the site could not be reached, and the stream is live',
+        { [PAGE]: UNREACHED, [STREAM.url]: ON_AIR }
+      ]
+    ])('leaves the button the file when all that is known is that %s', async (_name, answers) => {
+      expect(linesOf(await rig(answers).find({ player: 'one', media }))).toEqual([SOUND_LINE])
+    })
+
+    it('leaves the clicked player the file it plays, whatever the page came to', async () => {
+      const offer = await rig({ [PAGE]: LOGIN }).find({ here: 1, media: [SOUND, FILE] })
+      expect(linesOf(offer)).toEqual([HERE_LINE, SOUND_LINE])
+    })
+  })
 })
 
 describe('an engine that is not up yet', () => {

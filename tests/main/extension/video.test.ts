@@ -58,6 +58,8 @@ const PROTECTED = "Protected video, can't download"
 const OUT_OF_DATE = 'That list is out of date. Press the button again.'
 const NEEDS_LOGIN = 'This video needs a login'
 const LOGIN_HINT = 'Switch on "Use my login on this site" in the extension\'s popup and try again.'
+const EMBED_HINT =
+  'Open embed.test in a tab, switch on "Use my login on this site" in the extension\'s popup there, and try again.'
 
 function refusal(message: string, over: Partial<VideoList> = {}): unknown {
   return { ok: false, message, protected: false, hint: null, ...over }
@@ -679,15 +681,37 @@ describe('what the asker hears', () => {
     expect(await answer).toEqual(refusal(message, { protected: isProtected }))
   })
 
-  it.each<[string, string[], string | null]>([
-    ['how to use the login, when none was sent', [], LOGIN_HINT],
-    ['nothing more, when one was sent', ['www.video.test'], null]
-  ])('is, for a video that needs a login, %s', async (_name, sites, hint) => {
+  const IN_FRAME: AskedFrom = { frameId: 3, frameUrl: EMBED, src: null, player: 'one' }
+  const SAME_SITE: AskedFrom = { ...IN_FRAME, frameUrl: 'https://www.video.test/player/1' }
+
+  it.each<[string, AskedFrom, string[], string | null]>([
+    ['the switch, for the page itself', TOP, [], LOGIN_HINT],
+    ['the switch, for a frame of the same site', SAME_SITE, [], LOGIN_HINT],
+    ['the switch, for the popup', 'popup', [], LOGIN_HINT],
+    ['the switch, when only another site has it on', TOP, ['embed.test'], LOGIN_HINT],
+    ['nothing more, when it is on', TOP, ['www.video.test'], null],
+    ['nothing more, when it is on, for the popup', 'popup', ['www.video.test'], null],
+    ["the player's own site, for one inside the page", IN_FRAME, [], EMBED_HINT],
+    ["the player's site, also when the tab's has it on", IN_FRAME, ['www.video.test'], EMBED_HINT],
+    ["nothing more, when the player's site has it on", IN_FRAME, ['embed.test'], null]
+  ])('names, for a video that needs a login, %s', async (_name, from, sites, hint) => {
     const r = rig()
     r.sites = sites
-    const { answer } = await asked(r)
+    // The popup asks about this frame as well, but after the page.
+    r.state.players = { 3: EMBED }
+    const { answer } = await asked(r, from)
     r.flow.app({ type: 'videoNone', askId: 1, message: NEEDS_LOGIN, protected: false })
     expect(await answer).toEqual(refusal(NEEDS_LOGIN, { hint }))
+  })
+
+  it.each<[string, AskedFrom, string | null]>([
+    ['to reload the page, for the button', TOP, 'Reload the page and try again.'],
+    ['nothing, for the popup', 'popup', null]
+  ])('says, when the app found no video, %s', async (_name, from, hint) => {
+    const r = rig()
+    const { answer } = await asked(r, from)
+    r.flow.app({ type: 'videoNone', askId: 1, message: NO_VIDEO, protected: false })
+    expect(await answer).toEqual(refusal(NO_VIDEO, { hint }))
   })
 
   it('is each its own answer, in whatever order they come', async () => {

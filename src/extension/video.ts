@@ -107,6 +107,7 @@ const OUT_OF_DATE = 'That list is out of date. Press the button again.'
 /** The app's words. */
 const NEEDS_LOGIN = 'This video needs a login'
 const LOGIN_HINT = 'Switch on "Use my login on this site" in the extension\'s popup and try again.'
+const RELOAD_HINT = 'Reload the page and try again.'
 
 type VideoMessage = Extract<ExtensionMessage, { type: 'video' }>
 type PickMessage = Extract<ExtensionMessage, { type: 'videoPick' }>
@@ -243,6 +244,18 @@ function mediaOf(
   return { media: sent, here: here < 0 ? null : here }
 }
 
+/**
+ * How a login can be switched on for a video that needs one. The popup's switch counts for the
+ * site of the tab it is opened over, so a player inside another site's page is opened by itself
+ * for it. null when the switch of the page's site is on already.
+ */
+function loginHint(page: string, tabUrl: string, sitesOn: string[]): string | null {
+  const site = siteOf(page)
+  if (site === null || sitesOn.includes(site)) return null
+  if (site === siteOf(tabUrl)) return LOGIN_HINT
+  return `Open ${site} in a tab, switch on "Use my login on this site" in the extension's popup there, and try again.`
+}
+
 function refused(message: string, isProtected = false, hint: string | null = null): VideoList {
   return { ok: false, message, protected: isProtected, hint }
 }
@@ -281,14 +294,17 @@ export function createVideoFlow(env: VideoFlowEnv): VideoFlow {
     }
   }
 
-  /** The cookies of those pages whose login the owner switched on. null: of none of them. */
-  async function loginFor(pages: string[]): Promise<SiteCookie[] | null> {
-    let sites: string[]
+  /** The sites whose login the owner switched on. None when the browser does not say. */
+  async function sitesWithLogin(): Promise<string[]> {
     try {
-      sites = await env.loginSites()
+      return await env.loginSites()
     } catch {
-      return null
+      return []
     }
+  }
+
+  /** The cookies of those pages whose site is among these. null: there is no such page. */
+  async function loginFor(pages: string[], sites: string[]): Promise<SiteCookie[] | null> {
     const allowed = pages.filter((page) => sites.includes(siteOf(page) ?? ''))
     if (allowed.length === 0) return null
     const cookies = (await Promise.all(allowed.map(cookiesOf))).flat()
@@ -331,7 +347,8 @@ export function createVideoFlow(env: VideoFlowEnv): VideoFlow {
 
       const pages = pagesOf(tabUrl, from, state)
       const { media, here } = mediaOf(tabUrl, from, state)
-      const login = await loginFor(pages)
+      const sitesOn = await sitesWithLogin()
+      const login = await loginFor(pages, sitesOn)
       const askId = nextAskId++
       const answer = await ask(
         finding,
@@ -351,7 +368,11 @@ export function createVideoFlow(env: VideoFlowEnv): VideoFlow {
       )
       if (typeof answer === 'string') return refused(answer)
       if (answer.type === 'videoNone') {
-        const hint = answer.message === NEEDS_LOGIN && login === null ? LOGIN_HINT : null
+        let hint: string | null = null
+        if (answer.message === NEEDS_LOGIN) hint = loginHint(pages[0], tabUrl, sitesOn)
+        // What the tab was answered is forgotten when the extension is reloaded, and after "Back"
+        // to a page the browser kept: a reload shows it again.
+        if (answer.message === NO_VIDEO && from !== 'popup') hint = RELOAD_HINT
         return refused(answer.message, answer.protected, hint)
       }
       const { title, rows, preferred } = answer

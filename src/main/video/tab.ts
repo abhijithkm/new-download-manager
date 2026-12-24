@@ -64,6 +64,10 @@ const NO_VIDEO = 'No video found on this page'
 const LIVE = 'Live streams are not supported'
 const SEVERAL =
   'This page has several videos. Open the one you want on its own page and press the button there.'
+/** The engine's words. */
+const NEEDS_LOGIN = 'This video needs a login'
+/** The reasons that say something certain about the video, not only that nothing was found. */
+const CERTAIN = [PROTECTED, NEEDS_LOGIN, LIVE, SEVERAL]
 const HERE = "This player's file"
 
 const MAX_STREAMS = 2
@@ -369,14 +373,16 @@ export function createTabSearch(deps: {
       }
 
       const files = fileEntries(ask)
-      // The other files of the page are no more the clicked player's than what was left out.
-      if (best === null && leftOut && (ask.here === null || files.length === 0)) {
-        return { ok: false, message: SEVERAL, protected: false }
-      }
-      if (best === null && files.length === 0) {
-        if (isProtected) return { ok: false, message: PROTECTED, protected: true }
-        const message = firstPageReason ?? (isLive ? LIVE : (otherReason ?? NO_VIDEO))
-        return { ok: false, message, protected: false }
+      if (best === null) {
+        let message = firstPageReason ?? (isLive ? LIVE : (otherReason ?? NO_VIDEO))
+        if (isProtected) message = PROTECTED
+        if (leftOut) message = SEVERAL
+        // A clicked player that plays no address of its own: the files are other sounds and clips
+        // of the page, and a reason that is certain says more than they do.
+        const beatsFiles = ask.player !== null && ask.here === null && CERTAIN.includes(message)
+        if (files.length === 0 || beatsFiles) {
+          return { ok: false, message, protected: message === PROTECTED }
+        }
       }
       return offerOf(ask, best, files, deps.quality())
     }
