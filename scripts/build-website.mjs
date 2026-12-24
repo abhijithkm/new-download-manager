@@ -9,6 +9,7 @@
 // Plain JavaScript: a function's return type cannot be written down here.
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -20,6 +21,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 
 /** The repository: the folder above scripts/. */
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -30,7 +32,10 @@ const MARKER = '.built-by-build-website'
 const MARKER_TEXT =
   'Made by scripts/build-website.mjs. The next build deletes everything in this folder.\n'
 
+const USAGE = 'node scripts/build-website.mjs [--out <folder>] [--release <file.json>]'
 const REPOSITORY = 'abhijithkm/new-download-manager'
+/** Where GitHub says which release is the newest. */
+const NEWEST = `https://api.github.com/repos/${REPOSITORY}/releases/latest`
 /** Every file of a release is below this address. */
 const DOWNLOADS = `https://github.com/${REPOSITORY}/releases/download/`
 const MB = 1024 * 1024
@@ -380,6 +385,12 @@ export function refusal(folder, root = ROOT) {
   return 'it is not empty and no build of the website left it'
 }
 
+/** An error for a folder that must not be the output folder. */
+function mustBeOwn(folder, root) {
+  const why = refusal(folder, root)
+  if (why !== null) throw new Error(`The folder ${resolve(folder)} is left alone: ${why}.`)
+}
+
 /**
  * Makes a folder the empty output folder, with the marker in it. Before anything is deleted
  * the folder is checked, and a folder that is refused is an error: nothing in it is touched.
@@ -387,11 +398,146 @@ export function refusal(folder, root = ROOT) {
  * the next build still knows as its own.
  */
 export function emptyOutput(folder, root = ROOT) {
-  const why = refusal(folder, root)
-  if (why !== null) throw new Error(`The folder ${resolve(folder)} is left alone: ${why}.`)
+  mustBeOwn(folder, root)
   mkdirSync(folder, { recursive: true })
   writeFileSync(join(folder, MARKER), MARKER_TEXT)
   for (const name of readdirSync(folder)) {
     if (name !== MARKER) rmSync(join(folder, name), { recursive: true, force: true })
   }
 }
+
+/** A file's text, or an error that says in a sentence which file could not be read. */
+function textOf(file, what) {
+  try {
+    return readFileSync(file, 'utf8')
+  } catch (error) {
+    throw new Error(`${what} ${resolve(file)} could not be read: ${error.message}`, {
+      cause: error
+    })
+  }
+}
+
+/** GitHub's answer for the newest release, from a file that holds it. */
+function releaseFrom(file) {
+  const text = textOf(file, 'The release file')
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new Error(`The release file ${resolve(file)} is not JSON.`)
+  }
+}
+
+/**
+ * GitHub's answer for the newest release. With a token the question is signed, which GitHub
+ * answers more often in an hour; the token goes to GitHub only and into no message.
+ */
+export async function newestRelease(token, ask = fetch) {
+  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'website-build' }
+  if (token) headers.Authorization = `Bearer ${token}`
+  let answer
+  try {
+    answer = await ask(NEWEST, { headers, signal: AbortSignal.timeout(30000) })
+  } catch (error) {
+    const reason = error.cause?.message ? ` (${error.cause.message})` : ''
+    throw new Error(`GitHub could not be asked for the newest release: ${error.message}${reason}`, {
+      cause: error
+    })
+  }
+  if (!answer.ok) {
+    throw new Error(`GitHub answered ${answer.status} when asked for the newest release.`)
+  }
+  try {
+    return await answer.json()
+  } catch {
+    throw new Error("GitHub's answer for the newest release is not JSON.")
+  }
+}
+
+/**
+ * Copies the files and folders of the page, all but one. A link is an error: it could bring
+ * in something that is not in website/, and so was never meant for everybody.
+ */
+function copy(from, to, except) {
+  mkdirSync(to, { recursive: true })
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const source = join(from, entry.name)
+    if (source === except) continue
+    if (entry.isDirectory()) copy(source, join(to, entry.name), except)
+    else if (entry.isFile()) copyFileSync(source, join(to, entry.name))
+    else
+      throw new Error(`${source} is neither a file nor a folder. The page's folder has no links.`)
+  }
+}
+
+/**
+ * Builds the page: website/ of the repository, copied into the output folder, with the facts
+ * of the newest release filled into index.html. The release is GitHub's answer, read from a
+ * file when one is named and asked of GitHub otherwise.
+ *
+ * Everything that can be wrong is found out before anything is written: a folder that must
+ * not be emptied, a release that is not right, a page that cannot be filled. An earlier
+ * build then stays as it was. The page itself is written last, so a build that is stopped
+ * halfway leaves no folder that could be taken for a good one; and what a failed build did
+ * write is taken away again.
+ */
+export async function build({
+  out,
+  release,
+  root = ROOT,
+  token = process.env.GITHUB_TOKEN,
+  ask = fetch
+} = {}) {
+  const from = join(root, 'website')
+  const folder = resolve(out ?? join(root, 'dist', 'website'))
+  mustBeOwn(folder, root)
+  const answer = release === undefined ? await newestRelease(token, ask) : releaseFrom(release)
+  const facts = releaseFacts(answer)
+  const page = fillRelease(textOf(join(from, 'index.html'), 'The page'), facts)
+
+  emptyOutput(folder, root)
+  try {
+    copy(from, folder, join(from, 'index.html'))
+    writeFileSync(join(folder, 'index.html'), page)
+  } catch (error) {
+    emptyOutput(folder, root)
+    throw error
+  }
+  return { folder, facts }
+}
+
+/** What the program was told: a folder, a release file, both or neither, and nothing else. */
+function optionsOf(args) {
+  const options = { out: { type: 'string' }, release: { type: 'string' } }
+  try {
+    return parseArgs({ args, options }).values
+  } catch (error) {
+    throw new Error(`${error.message}. It is run as: ${USAGE}`, { cause: error })
+  }
+}
+
+/** The program: builds, and says in one line what was built or why nothing was. */
+async function main(args) {
+  try {
+    const { folder, facts } = await build(optionsOf(args))
+    const size = formatSize(facts.bytes)
+    const day = formatDate(facts.publishedAt)
+    console.log(
+      `The website is built in ${folder}: version ${facts.version}, ${size}, released on ${day}.`
+    )
+  } catch (error) {
+    console.error(`The website was not built. ${error.message}`)
+    process.exitCode = 1
+  }
+}
+
+/** True when this file was started as a program, and false when another file takes it in. */
+function isProgram() {
+  try {
+    const started = realpathSync.native(process.argv[1])
+    return started === realpathSync.native(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
+}
+
+if (isProgram()) await main(process.argv.slice(2))

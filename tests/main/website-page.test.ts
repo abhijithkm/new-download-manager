@@ -1,7 +1,8 @@
 // The landing page, judged as a reader's browser meets it: what it loads, where its links
 // lead, what it must not give away and how much it weighs. The checks run on the page's
-// source in website/. They are also tried on small pages that are wrong: a check that sees
-// nothing would pass every page, and nobody would notice.
+// source in website/ and on a build made from the fixture. They are also tried on small
+// pages that are wrong: a check that sees nothing would pass every page, and nobody would
+// notice.
 import {
   existsSync,
   mkdirSync,
@@ -15,9 +16,12 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { JSDOM } from 'jsdom'
+import { build } from '../../scripts/build-website.mjs'
 
 const root = join(__dirname, '..', '..')
 const WEBSITE = join(root, 'website')
+/** GitHub's answer for the release 0.4.0, cut down. The build in these tests is made from it. */
+const FIXTURE = join(root, 'tests', 'fixtures', 'latest-release.json')
 const REPOSITORY = 'https://github.com/abhijithkm/new-download-manager'
 /** Where a download link leads in the page's source: to whatever release is the newest. */
 const LATEST = `${REPOSITORY}/releases/latest`
@@ -25,6 +29,16 @@ const LATEST = `${REPOSITORY}/releases/latest`
 const ADDRESS = 'https://abhijithkm.space/new-download-manager/'
 /** The whole page, pictures included, weighs less than this many bytes. */
 const LIMIT = 1_500_000
+/** Where a download link leads in a build from the fixture: to the installer itself. */
+const INSTALLER = `${REPOSITORY}/releases/download/v0.4.0/download-manager-0.4.0-setup.exe`
+/** What a build from the fixture shows in each place. */
+const SHOWN: Record<string, string> = {
+  version: '0.4.0',
+  size: '228 MB',
+  date: '24 December 2026',
+  sha256: '51fad6f525f7d5dac5aade2cb14ab7894141807ca64e7ef1b3545b6e68136a52',
+  file: 'download-manager-0.4.0-setup.exe'
+}
 
 /** A check looks at a page's folder and says what is wrong with it. */
 type Check = (folder: string) => string[]
@@ -241,31 +255,95 @@ function sourceProblems(folder: string): string[] {
   return problems
 }
 
-describe('the page in website/', () => {
+/** The built page: download links to the installer itself, and every fact of the release. */
+function builtProblems(folder: string): string[] {
+  const page = pageOf(folder)
+  const problems: string[] = []
+  const links = page.querySelectorAll('[data-release="installer"]')
+  if (links.length === 0) problems.push('the page has no download link')
+  for (const link of links) {
+    const address = link.getAttribute('href')
+    if (address !== INSTALLER)
+      problems.push(`a download link leads to ${address}, not to ${INSTALLER}`)
+  }
+  for (const place of page.querySelectorAll('[data-release]:not([data-release="installer"])')) {
+    const name = place.getAttribute('data-release')!
+    const text = JSON.stringify(place.textContent)
+    if (place.textContent !== SHOWN[name]) {
+      problems.push(`the place for ${name} holds ${text}, not ${SHOWN[name]}`)
+    }
+    if (place.hasAttribute('hidden')) problems.push(`the place for ${name} is hidden`)
+    const date = place.getAttribute('datetime') ?? undefined
+    if (place.localName === 'time' && date !== '2026-12-24') {
+      problems.push(`the day has the date ${date} for programs, not 2026-12-24`)
+    }
+  }
+  for (const text of page.querySelectorAll('[data-release-shown][hidden]')) {
+    const begins = text.textContent!.trim().slice(0, 40)
+    problems.push(`a text that needs the facts is hidden: ${begins}`)
+  }
+  return problems
+}
+
+/** A page without all that a build may change: what is left is the same before and after. */
+function unfilled(folder: string): string {
+  const page = pageOf(folder)
+  for (const marked of page.querySelectorAll('[data-release], [data-release-shown]')) {
+    marked.removeAttribute('hidden')
+    if (marked.getAttribute('data-release') === 'installer') {
+      marked.removeAttribute('href')
+    } else if (marked.hasAttribute('data-release')) {
+      marked.removeAttribute('datetime')
+      marked.textContent = ''
+    }
+  }
+  return page.documentElement.outerHTML
+}
+
+let temp: string
+/** The page as the build makes it from the fixture. */
+let built: string
+
+beforeAll(async () => {
+  temp = mkdtempSync(join(tmpdir(), 'dm-page-'))
+  built = join(temp, 'built')
+  await build({ out: built, release: FIXTURE })
+})
+
+afterAll(() => {
+  rmSync(temp, { recursive: true, force: true })
+})
+
+describe.each<[string, () => string]>([
+  ['the page in website/', () => WEBSITE],
+  ['the page as the build makes it', () => built]
+])('%s', (_name, folder) => {
   it('loads nothing from elsewhere, and every file it loads is there', () => {
-    expect(loadProblems(WEBSITE)).toEqual([])
+    expect(loadProblems(folder())).toEqual([])
   })
 
   it('links only to its repository, to places in itself and to its own files', () => {
-    expect(linkProblems(WEBSITE)).toEqual([])
+    expect(linkProblems(folder())).toEqual([])
   })
 
   it('names no address in full but its own', () => {
-    expect(addressProblems(WEBSITE)).toEqual([])
+    expect(addressProblems(folder())).toEqual([])
   })
 
   it('has one h1, says its language, and gives every picture an alt text and a size', () => {
-    expect(outlineProblems(WEBSITE)).toEqual([])
+    expect(outlineProblems(folder())).toEqual([])
   })
 
   it('gives away no email address and no path of a computer', () => {
-    expect(privacyProblems(WEBSITE)).toEqual([])
+    expect(privacyProblems(folder())).toEqual([])
   })
 
   it('weighs less than 1.5 MB with everything in it', () => {
-    expect(weightProblems(WEBSITE)).toEqual([])
+    expect(weightProblems(folder())).toEqual([])
   })
+})
 
+describe('the page in website/', () => {
   it('leads to the newest release, and shows nothing of a release before the build', () => {
     expect(sourceProblems(WEBSITE)).toEqual([])
   })
@@ -277,8 +355,26 @@ describe('the page in website/', () => {
   })
 })
 
+describe('the page as the build makes it', () => {
+  it('leads to the installer itself, and shows every fact of the release', () => {
+    expect(builtProblems(built)).toEqual([])
+  })
+
+  it('has every file of website/, and all but the page itself unchanged', () => {
+    const own = (file: string): boolean => !file.startsWith('.')
+    expect(filesOf(built).filter(own)).toEqual(filesOf(WEBSITE).filter(own))
+    for (const file of filesOf(WEBSITE)) {
+      if (file === 'index.html') continue
+      expect(readFileSync(join(built, file)).equals(readFileSync(join(WEBSITE, file)))).toBe(true)
+    }
+  })
+
+  it('differs from the source of the page in the facts of the release only', () => {
+    expect(unfilled(built)).toBe(unfilled(WEBSITE))
+  })
+})
+
 describe('the checks of the page', () => {
-  let temp: string
   let count = 0
   const PICTURE = Buffer.from('the bytes of a picture')
   const ELSEWHERE = 'https://cdn.example.com'
@@ -301,14 +397,6 @@ describe('the checks of the page', () => {
     }
     return folder
   }
-
-  beforeAll(() => {
-    temp = mkdtempSync(join(tmpdir(), 'dm-page-'))
-  })
-
-  afterAll(() => {
-    rmSync(temp, { recursive: true, force: true })
-  })
 
   it.each<[string, Check, Files | string, RegExp]>([
     [
@@ -658,6 +746,57 @@ describe('the checks of the page', () => {
       `<a data-release="installer" href="${LATEST}">Download</a>` +
         '<p data-release-shown>Version <span data-release="version" hidden></span></p>',
       /a text that needs the facts is not hidden: Version/
+    ],
+    [
+      'a built page whose download link still leads to the newest release',
+      builtProblems,
+      `<a data-release="installer" href="${LATEST}">Download</a>`,
+      /a download link leads to .*\/releases\/latest, not to .*-setup\.exe/
+    ],
+    [
+      'a built page without a download link',
+      builtProblems,
+      `<a href="${INSTALLER}">Download</a>`,
+      /the page has no download link/
+    ],
+    [
+      'a built page with a place that was not filled',
+      builtProblems,
+      `<a data-release="installer" href="${INSTALLER}">Download</a>` +
+        '<span data-release="version" hidden></span>',
+      /the place for version holds "", not 0\.4\.0\n.*the place for version is hidden/
+    ],
+    [
+      'a built page with another size than the app shows',
+      builtProblems,
+      `<a data-release="installer" href="${INSTALLER}">Download</a>` +
+        '<span data-release="size">239.5 MB</span>',
+      /the place for size holds "239\.5 MB", not 228 MB/
+    ],
+    [
+      'a built page whose day cannot be read by a program',
+      builtProblems,
+      `<a data-release="installer" href="${INSTALLER}">Download</a>` +
+        '<time data-release="date">24 December 2026</time>',
+      /the day has the date undefined for programs, not 2026-12-24/
+    ],
+    [
+      'a built page that hides a text for the facts',
+      builtProblems,
+      `<a data-release="installer" href="${INSTALLER}">Download</a>` +
+        '<p data-release-shown hidden>Version <span data-release="version">0.4.0</span></p>',
+      /a text that needs the facts is hidden: Version 0\.4\.0/
+    ],
+    [
+      'a built page that still holds the page of the source',
+      builtProblems,
+      {
+        'index.html': page(
+          `<a data-release="installer" href="${LATEST}">Download</a>` +
+            '<p data-release-shown hidden><code data-release="sha256" hidden></code></p>'
+        )
+      },
+      /download link leads to[^]*the place for sha256 is hidden[^]*facts is hidden/
     ]
   ])('find %s', (_what, check, files, problem) => {
     expect(check(site(files)).join('\n')).toMatch(problem)
@@ -748,6 +887,17 @@ describe('the checks of the page', () => {
         '<span data-release="size" hidden></span>, <time data-release="date" hidden></time>, ' +
         '<span data-release="file" hidden></span> <code data-release="sha256" hidden> </code></p>' +
         `<a data-release="installer" href="${LATEST}">Download again</a>`
+    ],
+    [
+      'a built page with the installer behind every link and every fact in its place',
+      builtProblems,
+      `<a data-release="installer" href="${INSTALLER}">Download</a>` +
+        '<p data-release-shown>Version <span data-release="version">0.4.0</span>, ' +
+        '<span data-release="size">228 MB</span>, ' +
+        '<time data-release="date" datetime="2026-12-24">24 December 2026</time>, ' +
+        '<span data-release="file">download-manager-0.4.0-setup.exe</span> ' +
+        `<code data-release="sha256">${SHOWN.sha256}</code></p>` +
+        `<a data-release="installer" href="${INSTALLER}">Download again</a>`
     ]
   ])('accept %s', (_what, check, files) => {
     expect(check(site(files))).toEqual([])

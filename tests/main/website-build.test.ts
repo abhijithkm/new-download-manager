@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -14,10 +15,12 @@ import { dirname, join, parse } from 'node:path'
 import { JSDOM } from 'jsdom'
 import { formatBytes, MB } from '../../src/shared/format'
 import {
+  build,
   emptyOutput,
   fillRelease,
   formatDate,
   formatSize,
+  newestRelease,
   refusal,
   releaseFacts
 } from '../../scripts/build-website.mjs'
@@ -594,5 +597,296 @@ describe('the output folder', () => {
   ])('refuses %s and deletes nothing', (_name, folder, message) => {
     expect(() => emptyOutput(folder(), repo)).toThrow(message)
     expect(kept()).toHaveLength(KEPT.length + 1)
+  })
+})
+
+/** What a stand-in for GitHub was asked, and with which headers. */
+interface Asked {
+  address: string
+  headers: Record<string, string>
+}
+
+type Ask = (address: string, options: { headers: Record<string, string> }) => Promise<Response>
+
+/** A stand-in for GitHub that gives one answer and notes what it was asked. */
+function github(status: number, body: string): { asked: Asked[]; ask: Ask } {
+  const asked: Asked[] = []
+  return {
+    asked,
+    ask: async (address, options) => {
+      asked.push({ address, headers: options.headers })
+      return new Response(body, { status })
+    }
+  }
+}
+
+describe('newestRelease', () => {
+  const TOKEN = 'a-t0ken-that-must-stay-secret'
+
+  it('asks GitHub for the newest release of the repository, and gives its answer', async () => {
+    const { asked, ask } = github(200, readFileSync(FIXTURE, 'utf8'))
+    expect(await newestRelease(undefined, ask)).toEqual(answer())
+    expect(asked.map((one) => one.address)).toEqual([
+      'https://api.github.com/repos/abhijithkm/new-download-manager/releases/latest'
+    ])
+  })
+
+  it('says in plain words who asks, and shows no token when it has none', async () => {
+    for (const token of [undefined, '']) {
+      const { asked, ask } = github(200, '{}')
+      await newestRelease(token, ask)
+      expect(asked[0].headers['User-Agent']).toMatch(/^[a-z-]+$/)
+      expect(asked[0].headers.Accept).toBe('application/vnd.github+json')
+      expect(Object.keys(asked[0].headers)).not.toContain('Authorization')
+    }
+  })
+
+  it('shows the token when it has one', async () => {
+    const { asked, ask } = github(200, '{}')
+    await newestRelease(TOKEN, ask)
+    expect(asked[0].headers.Authorization).toBe(`Bearer ${TOKEN}`)
+  })
+
+  it.each([
+    [404, /GitHub answered 404 when asked for the newest release/],
+    [403, /GitHub answered 403 when asked for the newest release/],
+    [500, /GitHub answered 500 when asked for the newest release/]
+  ])('says so when GitHub answers %i', async (status, message) => {
+    const failed = newestRelease(TOKEN, github(status, '{"message":"No"}').ask)
+    await expect(failed).rejects.toThrow(message)
+    await expect(failed).rejects.not.toThrow(TOKEN)
+  })
+
+  it('says so when GitHub cannot be reached, with the reason', async () => {
+    const ask: Ask = async () => {
+      throw new TypeError('fetch failed', { cause: new Error('getaddrinfo ENOTFOUND') })
+    }
+    const failed = newestRelease(TOKEN, ask)
+    await expect(failed).rejects.toThrow(
+      /GitHub could not be asked for the newest release: fetch failed \(getaddrinfo ENOTFOUND\)/
+    )
+    await expect(failed).rejects.not.toThrow(TOKEN)
+  })
+
+  it('says so when the answer is no JSON', async () => {
+    await expect(newestRelease(undefined, github(200, '<html>').ask)).rejects.toThrow(
+      /GitHub's answer for the newest release is not JSON/
+    )
+  })
+})
+
+describe('build', () => {
+  let base: string
+  /** A stand-in for the repository, with a small page in its website folder. */
+  let repo: string
+  let site: string
+
+  /** The files below a folder, without the build's own marker. */
+  function files(folder: string): string[] {
+    return (readdirSync(folder, { recursive: true }) as string[])
+      .map((name) => name.replaceAll('\\', '/'))
+      .filter((name) => !name.startsWith('.'))
+      .sort()
+  }
+
+  /** A release file in the temporary folder: the fixture with one thing changed. */
+  function release(change: (release: Answer) => void): string {
+    const file = join(base, 'release.json')
+    writeFileSync(file, JSON.stringify(changed(change)))
+    return file
+  }
+
+  beforeEach(() => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), 'dm-website-')))
+    repo = join(base, 'repo')
+    site = join(base, 'site')
+    mkdirSync(join(repo, 'website', 'assets'), { recursive: true })
+    mkdirSync(join(repo, 'src'))
+    writeFileSync(join(repo, 'src', 'kept.txt'), 'kept')
+    writeFileSync(join(repo, 'website', 'index.html'), PAGE)
+    writeFileSync(join(repo, 'website', 'styles.css'), 'body { margin: 0 }')
+    writeFileSync(join(repo, 'website', 'assets', 'icon.svg'), '<svg/>')
+  })
+
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true })
+  })
+
+  it('copies the files of the page and fills the page', async () => {
+    const built = await build({ root: repo, out: site, release: FIXTURE })
+    expect(built).toEqual({ folder: site, facts: FACTS })
+    expect(files(site)).toEqual(['assets', 'assets/icon.svg', 'index.html', 'styles.css'])
+    expect(readFileSync(join(site, 'styles.css'), 'utf8')).toBe('body { margin: 0 }')
+    expect(readFileSync(join(site, 'assets', 'icon.svg'), 'utf8')).toBe('<svg/>')
+    expect(readFileSync(join(site, 'index.html'), 'utf8')).toBe(fillRelease(PAGE, FACTS))
+    expect(readFileSync(join(repo, 'website', 'index.html'), 'utf8')).toBe(PAGE)
+  })
+
+  it('builds into dist/website of the repository when no folder is named', async () => {
+    const built = await build({ root: repo, release: FIXTURE })
+    expect(built.folder).toBe(join(repo, 'dist', 'website'))
+    expect(files(join(repo, 'dist', 'website'))).toContain('index.html')
+  })
+
+  it('builds again into its own folder, and leaves nothing of the build before', async () => {
+    await build({ root: repo, out: site, release: FIXTURE })
+    writeFileSync(join(site, 'left-over.html'), 'old')
+    rmSync(join(repo, 'website', 'styles.css'))
+    await build({ root: repo, out: site, release: FIXTURE })
+    expect(files(site)).toEqual(['assets', 'assets/icon.svg', 'index.html'])
+  })
+
+  it('asks GitHub when no release file is given, with the token it has', async () => {
+    const { asked, ask } = github(200, readFileSync(FIXTURE, 'utf8'))
+    const built = await build({ root: repo, out: site, token: 'a-t0ken', ask })
+    expect(built.facts).toEqual(FACTS)
+    expect(asked).toHaveLength(1)
+    expect(asked[0].headers.Authorization).toBe('Bearer a-t0ken')
+    expect(readFileSync(join(site, 'index.html'), 'utf8')).toBe(fillRelease(PAGE, FACTS))
+  })
+
+  it('refuses a folder that is not its own before it asks GitHub, and deletes nothing', async () => {
+    const { asked, ask } = github(200, readFileSync(FIXTURE, 'utf8'))
+    await expect(build({ root: repo, out: join(repo, 'src'), ask })).rejects.toThrow(
+      /src is left alone: it is the repository's folder src/
+    )
+    expect(asked).toHaveLength(0)
+    expect(readFileSync(join(repo, 'src', 'kept.txt'), 'utf8')).toBe('kept')
+    expect(files(join(repo, 'src'))).toEqual(['kept.txt'])
+  })
+
+  it.each<[string, () => string, RegExp]>([
+    ['a release that is a draft', () => release((r) => (r.draft = true)), /v0\.4\.0 is a draft/],
+    ['a release without the installer', () => release((r) => r.assets.shift()), /no file named/],
+    ['a release file that is not there', () => join(base, 'none.json'), /could not be read/],
+    [
+      'a release file that is no JSON',
+      () => {
+        writeFileSync(join(base, 'release.json'), '<html>')
+        return join(base, 'release.json')
+      },
+      /release\.json is not JSON/
+    ]
+  ])('writes nothing for %s', async (_name, file, message) => {
+    await expect(build({ root: repo, out: site, release: file() })).rejects.toThrow(message)
+    expect(existsSync(site)).toBe(false)
+  })
+
+  it('writes nothing for a page that it cannot fill', async () => {
+    writeFileSync(join(repo, 'website', 'index.html'), '<h1>No download link</h1>')
+    await expect(build({ root: repo, out: site, release: FIXTURE })).rejects.toThrow(
+      /no download link/
+    )
+    expect(existsSync(site)).toBe(false)
+  })
+
+  it('writes nothing when the page is missing', async () => {
+    rmSync(join(repo, 'website', 'index.html'))
+    await expect(build({ root: repo, out: site, release: FIXTURE })).rejects.toThrow(
+      /The page .*index\.html could not be read/
+    )
+    expect(existsSync(site)).toBe(false)
+  })
+
+  it('leaves the build before as it was when the new one cannot be made', async () => {
+    await build({ root: repo, out: site, release: FIXTURE })
+    const before = readFileSync(join(site, 'index.html'), 'utf8')
+    const draft = release((r) => (r.draft = true))
+    await expect(build({ root: repo, out: site, release: draft })).rejects.toThrow(/draft/)
+    expect(files(site)).toEqual(['assets', 'assets/icon.svg', 'index.html', 'styles.css'])
+    expect(readFileSync(join(site, 'index.html'), 'utf8')).toBe(before)
+  })
+
+  it('follows no link in the folder of the page, and leaves nothing half made', async () => {
+    mkdirSync(join(base, 'private'))
+    writeFileSync(join(base, 'private', 'notes.txt'), 'not for everybody')
+    symlinkSync(join(base, 'private'), join(repo, 'website', 'zz-shared'), 'junction')
+    await expect(build({ root: repo, out: site, release: FIXTURE })).rejects.toThrow(
+      /zz-shared is neither a file nor a folder/
+    )
+    expect(files(site)).toEqual([])
+    expect(refusal(site, repo)).toBeNull()
+    expect(readFileSync(join(base, 'private', 'notes.txt'), 'utf8')).toBe('not for everybody')
+  })
+})
+
+describe('the program', () => {
+  let base: string
+
+  /** Runs the script as a program, from the temporary folder. */
+  function run(...args: string[]): { status: number | null; stdout: string; stderr: string } {
+    const script = join(root, 'scripts', 'build-website.mjs')
+    const { status, stdout, stderr } = spawnSync(process.execPath, [script, ...args], {
+      cwd: base,
+      encoding: 'utf8',
+      windowsHide: true
+    })
+    return { status, stdout, stderr }
+  }
+
+  beforeEach(() => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), 'dm-website-')))
+  })
+
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true })
+  })
+
+  it('builds the page of this repository from a release file, and says so', () => {
+    const { status, stdout, stderr } = run('--out', join(base, 'site'), '--release', FIXTURE)
+    expect(stderr).toBe('')
+    expect(stdout).toMatch(/built in .*site: version 0\.4\.0, 228 MB, released on 24 December 2026/)
+    expect(stdout.trim().split('\n')).toHaveLength(1)
+    expect(status).toBe(0)
+    const built = dom(readFileSync(join(base, 'site', 'index.html'), 'utf8'))
+    const links = [...built.querySelectorAll('a[data-release="installer"]')]
+    expect(links.length).toBeGreaterThan(0)
+    for (const link of links) expect(link.getAttribute('href')).toBe(FACTS.url)
+    expect(readFileSync(join(base, 'site', 'styles.css'), 'utf8')).toBe(
+      readFileSync(join(root, 'website', 'styles.css'), 'utf8')
+    )
+  })
+
+  it('takes a folder that is named from where the program was started', () => {
+    expect(run('--out', 'here', '--release', FIXTURE).status).toBe(0)
+    expect(existsSync(join(base, 'here', 'index.html'))).toBe(true)
+  })
+
+  it.each<[string, string[], RegExp]>([
+    ['an option it does not know', ['--force'], /Unknown option '--force'\. /],
+    ['a word that is no option', ['site'], /Unexpected argument 'site'\. /],
+    ['a folder that is not named', ['--release', FIXTURE, '--out'], /'--out <value>' argument/],
+    ['a release file that is not named', ['--out', 'site', '--release'], /'--release <value>'/]
+  ])('ends with an error and says how it is run for %s', (_name, args, message) => {
+    const { status, stdout, stderr } = run(...args)
+    expect(status).toBe(1)
+    expect(stdout).toBe('')
+    expect(stderr).toMatch(/^The website was not built\. /)
+    expect(stderr).toMatch(message)
+    expect(stderr).toContain(
+      'It is run as: node scripts/build-website.mjs [--out <folder>] [--release <file.json>]'
+    )
+    expect(stderr.trim().split('\n')).toHaveLength(1)
+    expect(existsSync(join(base, 'site'))).toBe(false)
+  })
+
+  it('ends with an error and a sentence for a release file that is not there', () => {
+    const { status, stdout, stderr } = run('--out', 'site', '--release', 'no.json')
+    expect(status).toBe(1)
+    expect(stdout).toBe('')
+    expect(stderr).toMatch(/^The website was not built\. The release file .*no\.json could not be/)
+    expect(stderr.trim().split('\n')).toHaveLength(1)
+    expect(existsSync(join(base, 'site'))).toBe(false)
+  })
+
+  it('ends with an error for a folder that is not its own, and deletes nothing', () => {
+    mkdirSync(join(base, 'full'))
+    writeFileSync(join(base, 'full', 'kept.txt'), 'kept')
+    const { status, stdout, stderr } = run('--out', 'full', '--release', FIXTURE)
+    expect(status).toBe(1)
+    expect(stdout).toBe('')
+    expect(stderr).toMatch(/^The website was not built\. The folder .*full is left alone: it is no/)
+    expect(readdirSync(join(base, 'full'))).toEqual(['kept.txt'])
+    expect(readFileSync(join(base, 'full', 'kept.txt'), 'utf8')).toBe('kept')
   })
 })
