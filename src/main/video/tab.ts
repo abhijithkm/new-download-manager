@@ -1,4 +1,5 @@
 /** What can be downloaded from a browser's tab, as one list of qualities and files. */
+import { isDeepStrictEqual } from 'node:util'
 import {
   endingOf,
   type ClickedPlayer,
@@ -70,6 +71,8 @@ const NEEDS_LOGIN = 'This video needs a login'
 const CERTAIN = [PROTECTED, NEEDS_LOGIN, LIVE, SEVERAL]
 const HERE = "This player's file"
 
+/** So many questions run at a time, for all asks together. Each is a program of its own. */
+const MAX_ASKING = 8
 const MAX_STREAMS = 2
 const MAX_FILES = 4
 const MAX_TITLE = 120
@@ -327,64 +330,105 @@ export function createTabSearch(deps: {
     return { found: null, reason, isProtected: asked.protected === true }
   }
 
+  /** The looks that are running, by what was asked. */
+  const looks = new Map<TabAsk, Promise<TabOffer>>()
+  /** The questions of all looks that wait for their turn, the first ones first. */
+  let waiting: Array<{ ask: TabAsk; start: () => Promise<void> }> = []
+  let asking = 0
+
+  function startNext(): void {
+    while (asking < MAX_ASKING) {
+      const next = waiting.shift()
+      if (!next) return
+      asking++
+      void next.start().finally(() => {
+        // Only after the look has heard the answer: when that ends it, its other questions are
+        // no longer among those that wait.
+        setImmediate(() => {
+          asking--
+          startNext()
+        })
+      })
+    }
+  }
+
+  /** Never settles when the look is over before the question had its turn. */
+  function hearInTurn(question: Question, ask: TabAsk): Promise<Heard> {
+    return new Promise((resolve) => {
+      waiting.push({ ask, start: async () => resolve(await hear(question, ask.cookies)) })
+      startNext()
+    })
+  }
+
+  async function look(ask: TabAsk): Promise<TabOffer> {
+    const questions = questionsFor(ask)
+    if (questions.length > 0) {
+      try {
+        await deps.up()
+      } catch {
+        // Asked all the same: the engine's own answer says what is wrong.
+      }
+    }
+    const answers = questions.map((question) => hearInTurn(question, ask))
+
+    let best: Best | null = null
+    let firstPageReason: string | null = null
+    let otherReason: string | null = null
+    let isProtected = false
+    let isLive = false
+    // Whether something is left out because it can be another video's than the clicked player's.
+    let leftOut = ask.player === 'several' && ask.media.some(({ kind }) => kind === 'stream')
+    const played = questions.findIndex((question) => question.isHere)
+    // In the order of the questions, whichever is answered first. Those after the best are left.
+    for (const [i, question] of questions.entries()) {
+      // Found already. Only the clicked player's own stream, or a site known by name, is surer.
+      if (best !== null && i > played) break
+      const heard = await answers[i]
+      if (question.isPage && heard.found !== null && canBeAnothers(ask.player, heard.found)) {
+        leftOut = true
+        continue
+      }
+      if (heard.found !== null && !heard.found.live) {
+        const isSure = i === played || (question.isPage && !heard.found.generic)
+        if (best === null || isSure) best = { question, found: heard.found }
+        if (isSure) break
+        continue
+      }
+      if (question.isPage && question.url === ask.pages[0]) {
+        if (heard.isProtected) return { ok: false, message: PROTECTED, protected: true }
+        firstPageReason = heard.reason
+      } else otherReason ??= heard.reason
+      isProtected ||= heard.isProtected
+      isLive ||= heard.found !== null
+    }
+
+    const files = fileEntries(ask)
+    if (best === null) {
+      let message = firstPageReason ?? (isLive ? LIVE : (otherReason ?? NO_VIDEO))
+      if (isProtected) message = PROTECTED
+      if (leftOut) message = SEVERAL
+      // A clicked player that plays no address of its own: the files are other sounds and clips
+      // of the page, and a reason that is certain says more than they do.
+      const beatsFiles = ask.player !== null && ask.here === null && CERTAIN.includes(message)
+      if (files.length === 0 || beatsFiles) {
+        return { ok: false, message, protected: message === PROTECTED }
+      }
+    }
+    return offerOf(ask, best, files, deps.quality())
+  }
+
   return {
-    async find(given) {
+    find(given) {
+      // The button pressed again and again: one look answers all of them.
+      for (const [other, offer] of looks) if (isDeepStrictEqual(other, given)) return offer
       // Cleaned here once: the title that is shown and the names of the files are made from it.
       const ask = { ...given, title: plain(given.title) }
-      const questions = questionsFor(ask)
-      if (questions.length > 0) {
-        try {
-          await deps.up()
-        } catch {
-          // Asked all the same: the engine's own answer says what is wrong.
-        }
-      }
-      const answers = questions.map((question) => hear(question, ask.cookies))
-
-      let best: Best | null = null
-      let firstPageReason: string | null = null
-      let otherReason: string | null = null
-      let isProtected = false
-      let isLive = false
-      // Whether something is left out because it can be another video's than the clicked player's.
-      let leftOut = ask.player === 'several' && ask.media.some(({ kind }) => kind === 'stream')
-      const played = questions.findIndex((question) => question.isHere)
-      // In the order of the questions, whichever is answered first. Those after the best are left.
-      for (const [i, question] of questions.entries()) {
-        // Found already. Only the clicked player's own stream, or a site known by name, is surer.
-        if (best !== null && i > played) break
-        const heard = await answers[i]
-        if (question.isPage && heard.found !== null && canBeAnothers(ask.player, heard.found)) {
-          leftOut = true
-          continue
-        }
-        if (heard.found !== null && !heard.found.live) {
-          const isSure = i === played || (question.isPage && !heard.found.generic)
-          if (best === null || isSure) best = { question, found: heard.found }
-          if (isSure) break
-          continue
-        }
-        if (question.isPage && question.url === ask.pages[0]) {
-          if (heard.isProtected) return { ok: false, message: PROTECTED, protected: true }
-          firstPageReason = heard.reason
-        } else otherReason ??= heard.reason
-        isProtected ||= heard.isProtected
-        isLive ||= heard.found !== null
-      }
-
-      const files = fileEntries(ask)
-      if (best === null) {
-        let message = firstPageReason ?? (isLive ? LIVE : (otherReason ?? NO_VIDEO))
-        if (isProtected) message = PROTECTED
-        if (leftOut) message = SEVERAL
-        // A clicked player that plays no address of its own: the files are other sounds and clips
-        // of the page, and a reason that is certain says more than they do.
-        const beatsFiles = ask.player !== null && ask.here === null && CERTAIN.includes(message)
-        if (files.length === 0 || beatsFiles) {
-          return { ok: false, message, protected: message === PROTECTED }
-        }
-      }
-      return offerOf(ask, best, files, deps.quality())
+      const offer = look(ask).finally(() => {
+        looks.delete(given)
+        waiting = waiting.filter((one) => one.ask !== ask)
+      })
+      looks.set(given, offer)
+      return offer
     }
   }
 }

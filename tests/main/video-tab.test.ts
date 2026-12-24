@@ -881,6 +881,142 @@ describe('a question that goes wrong', () => {
   })
 })
 
+describe('presses that come at once', () => {
+  /** An engine that answers a question only when it is told to. */
+  function held(): Rig & {
+    asked: string[]
+    answer(url: string, asked: Asked): Promise<void>
+    /** How many questions have been asked and not been answered. */
+    open(): number
+  } {
+    const r = rig()
+    const open: Array<{ url: string; resolve: (asked: Asked) => void }> = []
+    const asked: string[] = []
+    r.ask.mockImplementation((url) => {
+      asked.push(url)
+      return new Promise((resolve) => open.push({ url, resolve }))
+    })
+    return {
+      ...r,
+      asked,
+      async answer(url, answer) {
+        const [question] = open.splice(
+          open.findIndex((one) => one.url === url),
+          1
+        )
+        question.resolve(answer)
+        await pause(5)
+      },
+      open: () => open.length
+    }
+  }
+
+  /** An ask of its own: two pages and two streams, four questions. */
+  function four(n: number): Partial<TabAsk> {
+    return {
+      pages: [`https://site.test/frame/${n}`, `https://site.test/page/${n}`],
+      media: [
+        { ...STREAM, url: `https://cdn.test/${n}/a.m3u8` },
+        { ...STREAM, url: `https://cdn.test/${n}/b.m3u8` }
+      ]
+    }
+  }
+
+  it('start the questions of the very same ask once, and all get its answer', async () => {
+    const r = held()
+    const over = { ...four(1), cookies: [SID] }
+    // Each with objects of its own, as a browser's messages have them.
+    const presses = [1, 2, 3, 4].map(() => r.find(structuredClone(over)))
+    await pause(5)
+    presses.push(r.find(structuredClone(over)))
+    await pause(5)
+    expect(r.asked).toHaveLength(4)
+    expect(r.up).toHaveBeenCalledTimes(1)
+    await r.answer(`https://site.test/frame/1`, YOUTUBE)
+    for (const offer of await Promise.all(presses)) {
+      expect(linesOf(offer)).toEqual(['1080p · MP4', '720p · MP4'])
+    }
+    expect(r.asked).toHaveLength(4)
+  })
+
+  it.each<[string, Partial<TabAsk>]>([
+    ['tab', { tab: `${PAGE}#2` }],
+    ['title', { title: 'Another' }],
+    ['pages', { pages: [FRAME] }],
+    ['media', { media: [{ ...STREAM, totalBytes: 1 }] }],
+    ['here', { here: 0 }],
+    ['player', { player: 'one' }],
+    ['userAgent', { userAgent: 'UA 2' }],
+    ['cookies', { cookies: [{ ...SID, value: 'abd' }] }]
+  ])('ask for themselves when their %s differs', async (_, over) => {
+    const r = held()
+    const same = { media: [STREAM], player: null, cookies: [SID] }
+    void r.find(same)
+    void r.find({ ...same, ...over })
+    await pause(5)
+    expect(r.asked).toHaveLength(4)
+  })
+
+  it('ask again once the look is over, whatever it came to', async () => {
+    const r = held()
+    for (const answer of [YOUTUBE, NOT_FOUND, YOUTUBE]) {
+      const finding = r.find({ media: [] })
+      await pause(5)
+      expect(r.open()).toBe(1)
+      await r.answer(PAGE, answer)
+      expect((await finding).ok).toBe(answer.ok)
+    }
+    expect(r.asked).toHaveLength(3)
+  })
+
+  it('have eight questions running at most: the rest wait their turn, in their order', async () => {
+    const r = held()
+    const presses = [1, 2, 3, 4].map((n) => r.find(four(n)))
+    await pause(5)
+    expect(r.asked).toHaveLength(8)
+    // One that is answered makes room for one.
+    await r.answer('https://cdn.test/2/b.m3u8', NOT_FOUND)
+    expect(r.asked.slice(8)).toEqual(['https://site.test/frame/3'])
+    await r.answer('https://site.test/frame/1', NOT_FOUND)
+    expect(r.asked.slice(8)).toEqual(['https://site.test/frame/3', 'https://site.test/page/3'])
+    while (r.asked.length < 16 || r.open() > 0) {
+      expect(r.open()).toBeLessThanOrEqual(8)
+      await r.answer(r.asked.findLast((url) => url.includes('site.test')) ?? '', NOT_FOUND)
+    }
+    for (const offer of await Promise.all(presses)) expect(offer).toMatchObject({ ok: false })
+    expect(new Set(r.asked).size).toBe(16)
+  })
+
+  it('never start a question whose look is over', async () => {
+    const r = held()
+    void r.find(four(1))
+    void r.find({ ...four(2), media: four(2).media?.slice(1) })
+    const third = r.find(four(3))
+    const fourth = r.find(four(4))
+    await pause(5)
+    // Seven of the first two asks, and the first question of the third.
+    expect(r.asked).toHaveLength(8)
+    expect(r.asked.at(-1)).toBe('https://site.test/frame/3')
+    await r.answer('https://site.test/frame/3', YOUTUBE)
+    expect((await third).ok).toBe(true)
+    expect(r.asked.slice(8)).toEqual(['https://site.test/frame/4'])
+    await r.answer('https://site.test/frame/4', YOUTUBE)
+    expect((await fourth).ok).toBe(true)
+    // Nobody waits: the next ask has the place.
+    void r.find(four(5))
+    await pause(5)
+    expect(r.asked.slice(9)).toEqual(['https://site.test/frame/5'])
+  })
+
+  it('go on when a question goes wrong', async () => {
+    const r = rig()
+    r.ask.mockRejectedValue(new Error('boom'))
+    const presses = [1, 2, 3, 4, 5].map((n) => r.find(four(n)))
+    for (const offer of await Promise.all(presses)) expect(offer).toMatchObject({ ok: false })
+    expect(r.ask).toHaveBeenCalledTimes(20)
+  })
+})
+
 describe('fileLine', () => {
   const clip = (over: Partial<SniffedMedia>): SniffedMedia => ({ ...FILE, ...over })
   const PLAYBACK = 'https://cdn.test/videoplayback'
