@@ -127,7 +127,14 @@ export function createVideoService(deps: {
   async function inspect(url: string): Promise<Inspection> {
     if (webAddress(url) === null) return { ok: false, reason: NO_VIDEO }
     const remembered = kept.findLast((item) => item.asked === url && age(item) < SAME_ANSWER_MS)
-    if (remembered) return { ok: true, offer: remembered.offer }
+    if (remembered) {
+      // "Preferred quality" may have been changed since the offer was made.
+      const { offer } = remembered
+      return {
+        ok: true,
+        offer: { ...offer, preferred: preferredIndex(offer.choices, deps.quality()) }
+      }
+    }
     const running = asking.get(url)
     if (running) return running
     const next = question(url).finally(() => asking.delete(url))

@@ -41,6 +41,8 @@ interface Rig {
   up: ReturnType<typeof vi.fn<() => Promise<void>>>
   /** Moves the clock on. */
   later(ms: number): void
+  /** Changes "Preferred quality". */
+  prefer(quality: VideoQuality): void
 }
 
 function rig(
@@ -57,6 +59,9 @@ function rig(
     up,
     later(ms) {
       at += ms
+    },
+    prefer(next) {
+      quality = next
     }
   }
 }
@@ -96,6 +101,19 @@ describe('inspect', () => {
     r.later(2 * MINUTE)
     expect(await r.service.inspect(PAGE)).toMatchObject({ ok: true, offer: { id: 2 } })
     expect(r.ask).toHaveBeenCalledTimes(2)
+  })
+
+  it('hands a remembered offer out with the quality that is preferred at that moment', async () => {
+    const r = rig()
+    const first = await r.service.inspect(PAGE)
+    expect(first).toMatchObject({ ok: true, offer: { id: 1, preferred: 1 } })
+    r.prefer('360p')
+    expect(await r.service.inspect(PAGE)).toEqual({
+      ok: true,
+      offer: { ...(first.ok && first.offer), preferred: 3 }
+    })
+    expect(r.ask).toHaveBeenCalledTimes(1)
+    expect(r.service.resolve(1, '18').ok).toBe(true)
   })
 
   it('asks once when the same address is asked twice before the answer comes', async () => {
