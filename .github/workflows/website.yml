@@ -1,0 +1,59 @@
+# Publishes the landing page on GitHub Pages.
+#
+# The page's source is the folder website/. The build fills in the facts of the newest
+# release: the version, the size, the day, the checksum and the address of the installer.
+# So the page is built again when it changes and when a release is published.
+# By hand: gh workflow run website.yml --ref main
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - website/**
+      - scripts/build-website.mjs
+      - .github/workflows/website.yml
+  release:
+    types: [published]
+  workflow_dispatch:
+
+# The jobs may read the repository. The deploy job alone gets more, below.
+permissions:
+  contents: read
+
+# One deployment at a time. One that has begun is never stopped halfway.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      # Always the page of main: a run that a release started would check out the tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      # Plain Node and no packages, so nothing is installed. With the token GitHub answers
+      # the question for the newest release more often in an hour; it gives no other right.
+      - name: Build the page with the newest release filled in
+        run: node scripts/build-website.mjs --out _site
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

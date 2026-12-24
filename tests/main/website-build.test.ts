@@ -890,3 +890,87 @@ describe('the program', () => {
     expect(readFileSync(join(base, 'full', 'kept.txt'), 'utf8')).toBe('kept')
   })
 })
+
+// The workflow cannot be run here. These tests hold on to what must not slip in a later edit:
+// which programs it runs with which rights, and that nothing of an event reaches a command.
+describe('the workflow that publishes the website', () => {
+  /** The workflow's text, with the line ends of every system read as one. */
+  function workflow(): string {
+    const file = join(root, '.github', 'workflows', 'website.yml')
+    return readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
+  }
+
+  /** What follows a key on its line, for every line with that key. */
+  function values(key: string): string[] {
+    return [...workflow().matchAll(new RegExp(`^ *(?:- )?${key}: (.*)$`, 'gm'))].map((m) => m[1])
+  }
+
+  it('starts when the page changes on main, when a release is published, and by hand', () => {
+    const on = /^on:\n((?: .*\n|\n)+)/m.exec(workflow())![1]
+    expect(on).toBe(
+      '  push:\n' +
+        '    branches: [main]\n' +
+        '    paths:\n' +
+        '      - website/**\n' +
+        '      - scripts/build-website.mjs\n' +
+        '      - .github/workflows/website.yml\n' +
+        '  release:\n' +
+        '    types: [published]\n' +
+        '  workflow_dispatch:\n\n'
+    )
+    for (const path of ['website', 'scripts/build-website.mjs', '.github/workflows/website.yml']) {
+      expect(existsSync(join(root, path))).toBe(true)
+    }
+  })
+
+  it("uses only GitHub's own actions, each fixed to a commit with its version beside it", () => {
+    const actions = values('uses')
+    expect(actions.map((action) => action.split('@')[0])).toEqual([
+      'actions/checkout',
+      'actions/upload-pages-artifact',
+      'actions/deploy-pages'
+    ])
+    for (const action of actions) {
+      expect(action).toMatch(/^actions\/[a-z-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/)
+    }
+  })
+
+  it('runs one command: the build, into the folder that is published', () => {
+    expect(values('run')).toEqual(['node scripts/build-website.mjs --out _site'])
+    expect(values('path')).toEqual(['_site'])
+    expect(workflow()).not.toMatch(/^ *run: *[|>]/m)
+  })
+
+  it('writes nothing of an event into a command or anywhere else', () => {
+    const expressions = [...workflow().matchAll(/\$\{\{(.*?)\}\}/g)].map((m) => m[1].trim())
+    expect(expressions).toEqual(['github.token', 'steps.deployment.outputs.page_url'])
+    expect(values('GITHUB_TOKEN')).toEqual(['${{ github.token }}'])
+    expect(values('url')).toEqual(['${{ steps.deployment.outputs.page_url }}'])
+  })
+
+  it('may only read the repository, and the deploy job alone may publish', () => {
+    expect(workflow()).toContain('\npermissions:\n  contents: read\n\n')
+    const rights = [...workflow().matchAll(/^ +([a-z-]+): (read|write|none)$/gm)].map((m) => m[0])
+    expect(rights).toEqual(['  contents: read', '      pages: write', '      id-token: write'])
+    expect(workflow()).toContain(
+      '\n  deploy:\n' +
+        '    needs: build\n' +
+        '    runs-on: ubuntu-latest\n' +
+        '    permissions:\n' +
+        '      pages: write\n' +
+        '      id-token: write\n' +
+        '    environment:\n' +
+        '      name: github-pages\n'
+    )
+    expect(workflow()).not.toMatch(/write-all|secrets\./)
+  })
+
+  it('builds the page of main without keeping the token, also when a release started it', () => {
+    expect(values('ref')).toEqual(['main'])
+    expect(values('persist-credentials')).toEqual(['false'])
+  })
+
+  it('lets a deployment finish before the next one begins', () => {
+    expect(workflow()).toContain('\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n\n')
+  })
+})
