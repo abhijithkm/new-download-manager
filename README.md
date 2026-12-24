@@ -7,8 +7,10 @@ folders by type.
 It has a list with pause, resume and delete, a Settings screen, a speed limit, a schedule for
 downloads marked "Download later", a tray icon, and it updates itself from this repository's
 releases. With its extension loaded in Chrome, Edge or Brave it takes over the downloads you
-start there (see [Browser capture](#browser-capture)). Video capture and torrents come in later
-plans. The design is in [download-manager-design.md](download-manager-design.md).
+start there (see [Browser capture](#browser-capture)). Paste the address of a page with a video
+into it and it downloads the video as one MP4 file, in a quality you choose (see [Video](#video)).
+The button over a video player in the browser, and torrents, come in later plans. The design is
+in [download-manager-design.md](download-manager-design.md).
 
 ## Install
 
@@ -41,10 +43,21 @@ npm install
 pwsh scripts/fetch-tools.ps1
 ```
 
-The second command downloads aria2, the program that does the downloading, checks it against the
-SHA-256 in `scripts/tools.lock.json`, and puts `aria2c.exe` and its licence text in
-`resources/bin`. The app opens
-without it, but shows "Download engine could not start" and cannot download.
+The second command downloads four programs, about 190 MB in all:
+
+- aria2, which downloads ordinary files (`aria2c.exe`)
+- yt-dlp, which finds the video on a page and downloads it (`yt-dlp.exe`)
+- FFmpeg, which joins a video's picture and sound into one MP4 file (`ffmpeg.exe` and
+  `ffprobe.exe`)
+- Deno, which runs the scripts some sites, YouTube among them, need before yt-dlp can read
+  their video (`deno.exe`)
+
+It checks every download against the SHA-256 in `scripts/tools.lock.json` before it unpacks or
+copies anything, and puts the programs and their licence texts in `resources/bin`. A program
+that is already there in its version is skipped; `pwsh scripts/fetch-tools.ps1 -Force` fetches
+everything again. The app opens without the programs, but without aria2 it shows "Download
+engine could not start" and cannot download, and as long as it has no yt-dlp a page address is
+refused with "Video engine could not start".
 
 ## Run
 
@@ -53,6 +66,7 @@ npm run dev
 ```
 
 Click **Add URL**, paste an address that starts with `http`, `https` or `ftp`, and press Enter.
+The address of a page with a video offers a list of qualities first (see [Video](#video)).
 
 - Select rows with a click, Ctrl+click or Shift+click, then use **Resume**, **Pause** or
   **Delete**. The arrow keys, Delete and Ctrl+A work too.
@@ -68,7 +82,10 @@ Click **Add URL**, paste an address that starts with `http`, `https` or `ftp`, a
   app.
 - The installed app takes a web address on its command line:
   `download-manager.exe https://example.com/file.zip`. If the app is already running, the
-  download is added to it.
+  download is added to it. The address of a page with a video is added without asking, in the
+  quality that **Preferred quality** in Settings chooses first. Give such an address to the app
+  while it is running: the video engine needs a few seconds after the app's start, and until then
+  a page is answered with "Video engine could not start".
 
 ## Settings
 
@@ -76,15 +93,16 @@ The **Settings** button is in the header. A change is saved when you leave the f
 Enter; tick boxes save at once. A value the app cannot use is refused with the reason under the
 field.
 
-| Group           | What it sets                                                                                                                                                                                                |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Downloads       | Connections per download (1 to 16), downloads at the same time (1 to 10), the download folder, and what the window does when a download starts from outside it: show, minimize, or stay in the system tray. |
-| Speed limit     | A limit in KB/s for all downloads together.                                                                                                                                                                 |
-| Schedule        | The days and hours in which downloads marked "Download later" run, shut down Windows when downloads are done, and start with Windows.                                                                       |
-| Capture         | Browser capture on or off, the file endings the browser keeps, a smallest size, and the sites where capture is off. See [Browser capture](#browser-capture).                                                |
-| Browser link    | Whether Chrome, Edge and Brave are connected, **Repair browser link** and **Show extension folder**.                                                                                                        |
-| Folders by type | Which file endings count as Video, Music and so on, and a folder of its own for each kind.                                                                                                                  |
-| Updates         | The installed version, **Check now**, and **Update automatically**.                                                                                                                                         |
+| Group           | What it sets                                                                                                                                                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Downloads       | Connections per download (1 to 16), downloads at the same time (1 to 10), the download folder, and what the window does when a download starts from outside it: show, minimize, or stay in the system tray.             |
+| Speed limit     | A limit in KB/s for all file downloads together. Each video gets the whole limit to itself, from its start; see [Video](#video).                                                                                        |
+| Schedule        | The days and hours in which downloads marked "Download later" run, shut down Windows when downloads are done, and start with Windows.                                                                                   |
+| Capture         | Browser capture on or off, the file endings the browser keeps, a smallest size, and the sites where capture is off. See [Browser capture](#browser-capture).                                                            |
+| Browser link    | Whether Chrome, Edge and Brave are connected, **Repair browser link** and **Show extension folder**.                                                                                                                    |
+| Video           | **Preferred quality**, the quality chosen first when a video offers several (1080p unless you change it), the video engine's version and the day it was last checked, and **Update video engine**. See [Video](#video). |
+| Folders by type | Which file endings count as Video, Music and so on, and a folder of its own for each kind.                                                                                                                              |
+| Updates         | The installed version, **Check now**, and **Update automatically**.                                                                                                                                                     |
 
 Notes on the schedule group:
 
@@ -250,8 +268,127 @@ Once, in any one browser: leave the browser open while the app installs an updat
 update**). The update goes through, and the extension's button says it is connected again within
 a minute of the app coming back. No check here has run a real installer, so this one counts.
 
-The design's list also names three video checks: a direct video, an HLS stream and a protected
-video. They wait for video capture.
+The design's list also names three video checks in the browser: a direct video, an HLS stream and
+a protected video. They wait for the button over the video player, which comes with the next
+plan. The checks of video added by its address are in [Check video by hand](#check-video-by-hand).
+
+## Video
+
+Click **Add URL**, paste the address of a page that plays a video, and press Enter. While the app
+asks, the dialog says "Checking the address…"; that can take some seconds. When the page has a
+video, the dialog shows its title and a list of qualities: one line per picture height, highest
+first, at most eight, such as `1080p60 · MP4 · 58 MB`. A size is shown only where the site states it, with "about" when it is the site's estimate; a stream's size is not known before
+it is downloaded. A video whose height is not known offers one line, **Original**. The line
+chosen first follows **Preferred quality** in Settings: that quality, else the next lower one,
+else the lowest. Choose a line and click **Download**. **Back** returns to the address, and
+**Download later** works as for any download. A list can be chosen from for 30 minutes; after
+that the dialog says "That list is out of date. Add the address again."
+
+The video arrives as one MP4 file, named after its title, in the Video folder (the folder for
+files ending in `mp4` under **Folders by type**). Picture and sound that the site sends apart are
+joined into that file. A title is cut to 120 characters, and a title with nothing usable in it
+gives `video.mp4`. In the list a video is a download like any other: the queue, pause, resume,
+**Restart**, **Delete** and the schedule work as for a file.
+
+Which addresses are asked about: the app asks the server for the address first, as for any
+download. When the answer is a web page, or a list of streams (HLS or DASH, or an address that
+ends in `.m3u8` or `.mpd`), yt-dlp is asked what it offers. Any other file downloads as before.
+An address whose server keeps the app's request back, for example with status 403, is asked about
+too, because yt-dlp often gets through where a plain request does not.
+
+What is refused, and the words for it. Nothing is added then:
+
+- a page without a video: "No video found on this page". (Before, the page itself would have been
+  saved as an `.html` file.)
+- a protected video, which is encrypted (DRM): "Protected video, can't download". The app does
+  not try to get round the protection.
+- a live stream: "Live streams are not supported"
+- a video that needs a login: "This video needs a login". yt-dlp runs without any login of yours;
+  "Use my login on this site" comes with the next plan.
+
+Some other reasons a video can stop with: "Video not found", "This video is not available in
+your country", "The site's video could not be read. Try "Update video engine" in Settings.", and
+"That quality is no longer offered. Remove the download and add it again."
+
+Good to know:
+
+- A playlist gives its first video only.
+- Pause ends the video's program; resume starts it again, and it carries on with the parts it
+  has. Until the video is done, its parts are kept in a folder `.video-parts` in the same folder,
+  so no half file ever stands under the final name. That folder goes when the video is done,
+  restarted or removed. Removing an unfinished video always removes its parts; the finished file
+  goes only when you choose to delete files.
+- The speed limit holds for a video from its start, and each video gets the whole limit to
+  itself: it is not shared with the other downloads. A limit changed while a video runs reaches
+  it after you pause and resume it.
+- **Connections per download** is how many pieces of a stream are fetched at once. A video that
+  is one plain file comes over one connection.
+- When a video's program ends without saying why, the app starts it again after two seconds, up
+  to three times. After that the row fails with "Video engine stopped unexpectedly".
+- **Quit** ends the programs of the videos that run and keeps their parts. The next time the app
+  starts, those videos carry on by themselves.
+- If the app is ended from outside while a video downloads, yt-dlp runs on. The next time the app
+  starts it ends those programs before the video carries on.
+
+### The video engine
+
+The app runs its own copy of yt-dlp, `%APPDATA%\download-manager\video-engine\yt-dlp.exe`. The
+copy inside the installed app is the spare: it is put there when there is no copy, when an app
+update brings a newer version, and when the copy does not run. FFmpeg and Deno are always the
+ones inside the app; a yt-dlp, FFmpeg, Deno or Node that is installed on the PC is never used,
+and neither are your own yt-dlp settings.
+
+Sites change often, and yt-dlp changes with them. **Update video engine** in Settings > Video
+replaces only that copy, with the newest yt-dlp from yt-dlp's own releases. The app, FFmpeg and
+Deno stay as they are.
+
+- It says "Video engine is up to date." or "Video engine updated to <version>.", and the line
+  above the button shows the version and the day of the last check.
+- While a video downloads, or waits to be started again, it says "Pause the video downloads
+  first". Paused videos do not count.
+- While the update runs, videos wait, and a page address is answered with "The video engine is
+  being updated. Try again in a moment."
+- The copy it replaces is kept beside it as `yt-dlp.previous.exe`, and is put back when the new
+  one does not run.
+- When it fails, it says "Could not update the video engine:" and why: "the update server did not
+  answer", "the update did not finish", "the new version does not run", "the current copy could
+  not be kept" (the copy could not be saved beside itself, and nothing was changed), or yt-dlp's
+  own reason, such as "Could not reach the site".
+
+Once a week the app does the same update by itself, when no video downloads: it looks 60 seconds
+after it starts and every 6 hours after that, and updates when the last check is 7 days old.
+When yt-dlp's update ran and failed, it waits a day. A copy put in place from the app counts as a
+check, so the first one comes a week after the app's first start.
+
+The button over a video player in the browser, the list of the page's videos in the extension's
+popup and "Use my login on this site" come with the next plan,
+[the video button](docs/superpowers/plans/2026-12-23-video-button.md). Until then a video is
+added by its address.
+
+### Check video by hand
+
+The tests use media they make on this computer and never reach a video site. Go through this list
+once with the installed app, and again after a change to the video engine:
+
+1. With **Preferred quality** at 1080p, paste the address of a YouTube video page. The list shows
+   its qualities, with 1080p chosen first. Download it in 1080p: one MP4 file with picture and
+   sound, which plays.
+2. Do the same with the highest quality the list offers.
+3. Paste the stream `https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8`. Download a quality: one
+   MP4 file that plays.
+4. Paste the stream `https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd`. The same.
+5. Pause a video in the middle and resume it. It carries on and finishes, the file plays, and
+   no `.video-parts` folder is left in the Video folder.
+6. With the schedule off, tick **Download later** on the quality list. The row waits until you
+   resume it.
+7. Switch the speed limit on and add a video. Its speed stays near the limit.
+8. Click **Update video engine** with no video running. It says the engine is up to date or names
+   the new version, and the line above shows today's date.
+9. Paste the page of a film on a service that protects its video. The dialog says "Protected
+   video, can't download", and nothing is added.
+
+Both stream addresses answered on 2026-12-23. When one no longer does, use another public test
+stream of the same kind.
 
 ## Updates
 
@@ -287,6 +424,13 @@ npm test
 Some tests start the real `aria2c.exe` against a server on this computer. They are skipped when
 `resources/bin/aria2c.exe` is missing, so run `fetch-tools.ps1` first to run all of them.
 
+The tests of the video engine against the real yt-dlp, FFmpeg and Deno make their own short
+videos with `ffmpeg.exe` in a temporary folder and serve them from this computer; they open no
+internet address. They are skipped unless `resources/bin` holds `yt-dlp.exe`, `ffmpeg.exe`,
+`ffprobe.exe` and `deno.exe`, so `npm test` passes without the programs too. With them it takes
+about a minute and a half instead of about 46 seconds, because every start of `yt-dlp.exe` costs
+about 3 seconds. No test runs yt-dlp's own update.
+
 ```powershell
 npm run typecheck
 ```
@@ -304,12 +448,17 @@ npm run build:win
 This makes three files in `dist`:
 
 - `download-manager-<version>-setup.exe`, the installer. It installs the app for the current
-  user with `aria2c.exe` inside, so the computer it is installed on needs neither Node.js nor
-  the set-up steps above. It is not signed, so Windows SmartScreen asks before running it.
+  user with `aria2c.exe`, `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe` and `deno.exe` inside, so
+  the computer it is installed on needs neither Node.js nor the set-up steps above. It is not
+  signed, so Windows SmartScreen asks before running it.
 - `download-manager-<version>-setup.exe.blockmap`, which lets an update download only the parts
   that changed.
 - `latest.yml`, which names the version and the SHA-512 of the installer. The app reads it to
   find out whether a newer version exists.
+
+The video programs make the app much larger. Unpacked (`dist\win-unpacked`), the app folder is
+about 708 MB, of which its tools folder `resources\bin` is about 335 MB. The installer of the
+next release is larger than 0.2.0's by the three new programs: yt-dlp, FFmpeg and Deno.
 
 The packing step stops with "could not open file" when the path of the project folder is longer
 than about 170 characters. Move the project to a shorter path, or map the folder above it to a
@@ -343,22 +492,28 @@ signing in.
 
 ## Where things live
 
-| What                                 | Where                                                                                                                                                                              |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Finished files                       | Your `Downloads` folder, in `Video`, `Music`, `Documents`, `Programs`, `Archives` or `Other`, unless Settings says otherwise                                                       |
-| A download in progress               | The same folder, with an `.aria2` file beside it until it is done                                                                                                                  |
-| The list of downloads, settings      | `%APPDATA%\download-manager\downloads.db` (SQLite)                                                                                                                                 |
-| A downloaded update, until installed | `%LOCALAPPDATA%\download-manager-updater`                                                                                                                                          |
-| The browser extension                | `%APPDATA%\download-manager\extension`, copied there from the app each time it starts                                                                                              |
-| The browser link                     | `%APPDATA%\download-manager\browser-link`: the launcher the browsers start, its manifest, `link.json` while the app runs, and a file named `updating` while an update is installed |
+| What                                 | Where                                                                                                                                                                                                           |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Finished files                       | Your `Downloads` folder, in `Video`, `Music`, `Documents`, `Programs`, `Archives` or `Other`, unless Settings says otherwise                                                                                    |
+| A download in progress               | The same folder, with an `.aria2` file beside it until it is done                                                                                                                                               |
+| A video in progress                  | Its parts in a folder of its own inside `.video-parts` in the same folder, until it is done                                                                                                                     |
+| The video engine                     | `%APPDATA%\download-manager\video-engine`: the copy of `yt-dlp.exe` that runs, `yt-dlp.previous.exe` after an update, yt-dlp's cache and temporary files, and the engine's notes on its programs and its checks |
+| The list of downloads, settings      | `%APPDATA%\download-manager\downloads.db` (SQLite)                                                                                                                                                              |
+| A downloaded update, until installed | `%LOCALAPPDATA%\download-manager-updater`                                                                                                                                                                       |
+| The browser extension                | `%APPDATA%\download-manager\extension`, copied there from the app each time it starts                                                                                                                           |
+| The browser link                     | `%APPDATA%\download-manager\browser-link`: the launcher the browsers start, its manifest, `link.json` while the app runs, and a file named `updating` while an update is installed                              |
 
 Nothing is overwritten: a second file with the same name is saved as `name (1).ext`.
 
 ## How it is built
 
 - `src/main` is the Electron main process. It owns the database (`store`), the queue
-  (`downloads/manager.ts`) and the engine (`engine/aria2`), which starts `aria2c.exe` and talks
-  to it on `127.0.0.1` with a secret made new at each start. Settings are checked there
+  (`downloads/manager.ts`), which gives each download to its engine, and the two engines:
+  `engine/aria2` starts `aria2c.exe` and talks to it on `127.0.0.1` with a secret made new at
+  each start, and `engine/ytdlp` runs one `yt-dlp.exe` per video and reads its progress line by
+  line. `video` asks yt-dlp what an address offers and turns the answer into the quality list
+  (`choices.ts`, `service.ts`), and keeps the engine's copy of yt-dlp in place and up to date
+  (`tool.ts`). Settings are checked there
   (`settings`), and so are the schedule and the shut-down countdown (`schedule`), the updater
   (`updates`, on top of `electron-updater`) and the tray, notifications and command line
   (`index.ts`, `shell`).

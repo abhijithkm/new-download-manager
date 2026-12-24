@@ -5,6 +5,9 @@ Status: approved by the owner on 2026-12-22. Changed the same day at the
 owner's request: the app updates itself from its GitHub releases (section
 7.12), and the repository is public. Brought up to date on 2026-12-23 with
 browser capture as it was built: sections 5.1, 7.7, 7.8, 7.11, 8, 10 and 12.
+Brought up to date again on 2026-12-23 with the app's half of video, a
+video downloaded from an address pasted into Add URL: sections 5.3, 7.2,
+7.4, 7.6, 7.11, 9, 10, 11 and 12.
 Working name: "Download manager" (real name not chosen yet)
 
 Throughout this document, "decided" marks something the owner said or picked.
@@ -215,6 +218,44 @@ and does nothing.
 "Add URL" in the header takes a web address, a magnet link or a `.torrent`
 file. Pasting a page address from a video site offers the quality list.
 
+As built (calls):
+
+- What counts as a page. The app makes its own first request for an
+  `http` or `https` address, as for any download. `yt-dlp` is asked about
+  the address only when the first answer counts as a page or a stream: its
+  type says a web page (`text/html`,
+  `application/xhtml+xml`) or a list of streams (an HLS or a DASH type), or
+  the address asked, or the address the answer finally came from, ends in
+  `.m3u8` or `.mpd`. An address the server keeps back (a status below 500
+  other than success, for example 403 for a program that is not a browser)
+  is asked about too, because `yt-dlp` gets through where a plain request
+  does not; when it finds no video there, the add fails with the server's
+  answer, as before. Every other answer is a plain file for `aria2`, as
+  before.
+- While the app asks, the dialog says "Checking the address…". A page with
+  a video turns the dialog to its second step, under the same heading: the
+  video's title, a group of radio buttons named "Quality" with one row per
+  quality (for example `1080p60 · MP4 · 58 MB`, or `· about 5.0 MB` for the
+  site's estimate), the "Download later" tick box as before, and the
+  buttons "Back" and "Download" (the strong one). The row chosen first, which
+  holds the keyboard, follows "Preferred quality" (section 7.11). "Back"
+  returns to the address.
+- A page without video is not added: the dialog says "No video found on
+  this page". (Before, the page itself would have been saved as an `.html`
+  file.) A protected video, a live stream and a video that needs a login
+  are refused with their reasons (section 9) and add nothing either.
+- An offer is kept in the main process for 30 minutes, the newest 20, and
+  the same address asked again within 5 minutes gets the offer it got. The
+  window sends back only the offer's number and the chosen quality, never a
+  file name or an address. A choice from an offer that is gone is answered
+  with "That list is out of date. Add the address again."
+- A web address given to the exe (section 5.1) that turns out to be a page
+  with a video is added in the quality chosen first, without asking. Known
+  limit: the video engine comes up beside the rest of the app and needs a
+  few seconds, and a question does not wait for it. A page address that
+  arrives before that, such as one that starts the app, is answered with
+  "Video engine could not start" and not added.
+
 ### 5.4 Torrents
 
 Magnet links and `.torrent` files clicked in the browser open in the app.
@@ -327,6 +368,27 @@ connections or peers), completion, failure with a reason. Nothing above this
 interface knows which engine runs a job. This is what lets an own engine
 replace `aria2` later.
 
+What it gained with the `yt-dlp` engine (calls):
+
+- A job carries `videoFormat`, the chosen quality in the video engine's own
+  words (for example `137+140`, picture and sound), and `null` for a plain
+  file.
+- `hasLeftovers(file)` says whether an unfinished job for a file left
+  something on disk to carry on from, and `discard(file)` removes it, never
+  the file itself: for `aria2` its control file, for a video its work
+  folder (section 7.4). The download manager asks the row's engine where it
+  used to look for `aria2`'s control file itself: whether to carry on,
+  restarting, removing a row, and whether a file name is taken.
+- The "done" event may carry the finished file's size, when it is not what
+  was counted on the way: for a video, its size on disk.
+- The download manager holds one engine per kind and gives each row to its
+  own. Each engine has its own status and its own listener: a queued row
+  starts only while its own engine is ready, and is passed over otherwise
+  while the rows behind it still start. One engine going down or restarting
+  touches only its own rows. An event reaches only rows of the engine it
+  came from, so the two engines may use the same job ids. The speed limit
+  goes to both engines.
+
 ### 7.3 aria2
 
 - Started by the app as a child process with RPC enabled, bound to
@@ -367,6 +429,102 @@ replace `aria2` later.
 - Known limit: the speed limit is given to a `yt-dlp` job when it starts and
   cannot be changed while it runs; it is per job, not shared with `aria2`.
 
+As built for a pasted address (the app's half of the video step; the
+sniffing, the button and the login switch come with the browser's half,
+section 11). Calls:
+
+- The program is the single file `yt-dlp.exe`, the only Windows form of
+  `yt-dlp` that updates itself. It unpacks itself into a temporary folder
+  at every start and leaves that folder behind when it is ended by force,
+  so every program the engine starts gets `TEMP` and `TMP` set to a
+  `temp` folder of the engine's own, and the engine removes the `_MEI…`
+  folders there whenever none of its programs runs.
+- The working copy and the spare. The `yt-dlp.exe` that runs is a copy in
+  the folder `video-engine` of the app's data folder, so it can update
+  itself without an update of the app. The one inside the app is the spare:
+  it is copied in place when there is no copy, when an app update brings a
+  newer one, and when the copy gives no version. When the engine is down
+  after its first start, the app puts the spare in place once more and
+  tries again. The app notes the spare's size and time, so it looks at
+  versions only when the spare has changed. All this happens once, when
+  the app starts, beside the rest: the window does not wait for it, and
+  video rows wait in the queue until the engine is ready.
+- The tools are named by path at every question and every job, both inside
+  the app: `--no-js-runtimes --js-runtimes deno:<path>` and
+  `--ffmpeg-location <folder>`. `ffmpeg.exe` and `ffprobe.exe` both ship. A
+  Deno, Node, FFmpeg or `yt-dlp` that happens to be on the PC is never
+  used, and every run has `--ignore-config`, so the owner's own `yt-dlp`
+  settings are never read. No run has cookies or a browser login.
+- Every program is started with its arguments as an array, never through a
+  shell. The address is always the last argument, after `--`, and a value
+  that could begin with `-` is passed as `--name=value`.
+- Asking: `--dump-single-json`, at most 60 seconds and 50 MB of answer,
+  `--socket-timeout 20`, and `--no-playlist --playlist-items 1`, so a
+  playlist stands for its first video. An answer that is not one JSON value
+  is not an answer. A question counts as work of the engine, like a job.
+- A job: the chosen format, `--merge-output-format mp4 --remux-video mp4`
+  (always one MP4; a stream that MP4 cannot hold fails with a plain reason),
+  `--concurrent-fragments` from "Connections per download" (1 to 16),
+  `--match-filters !is_live`, `--limit-rate` when a limit is on, and a fixed
+  progress template that prints one line of known shape at most every 0.5
+  seconds. Picture and sound are counted as two parts and added up. After
+  the move to its final place `yt-dlp` prints the file's path on a line of
+  its own; the file must stand under the row's name, and is renamed to it
+  if `yt-dlp` named it otherwise. `--no-quiet` stands right after
+  `--no-simulate`: with `--print` `yt-dlp` is quiet otherwise, and then it
+  does not say "does not pass filter", by which the engine knows a live
+  stream (`yt-dlp` then ends with code 0 and no file).
+- The work folder. `yt-dlp`'s partial files live in
+  `<download folder>\.video-parts\<12 hex digits>` (from the SHA-1 of the
+  file's name in small letters), never beside the final name, so no half
+  file ever stands under it. It goes when the download is done, restarted
+  or removed. The engine deletes only the files directly inside a job's own
+  work folder, then that folder and `.video-parts` when they are empty; it
+  never walks into a folder inside it.
+- Pause ends the job's program and everything it started
+  (`taskkill /t /f`). Resume starts it again, and `yt-dlp` carries on with
+  the partial files in the work folder; so does a start after the app was
+  closed. A resume is a start like any other and gets the speed limit that
+  holds at that moment; the restarts after a crash (section 9) keep the
+  arguments the job had. So a new speed limit reaches a video that is
+  already running only after pause and resume, where `aria2` applies it to
+  every download at once.
+- Quitting stops the video engine beside `aria2`, and the app waits for
+  both: every program of the video engine is ended, the work folders stay,
+  and the videos that ran carry on by themselves at the next start.
+- Programs left running. When the app is ended from outside while a video
+  downloads, `yt-dlp` runs on. The engine notes the process number of every
+  job's program in `jobs.json` in its folder, and at its next start ends
+  those that are still a `yt-dlp.exe`, before any video carries on. Known
+  limit: if Windows has given such a number to a `yt-dlp.exe` the owner
+  started themselves, that one is ended.
+- The weekly check is the self-update: `yt-dlp` cannot only look whether a
+  newer version exists. 60 seconds after the app starts and every 6 hours
+  the app looks whether a check is due (the last finished one 7 days old,
+  and the last try 24 hours old), and if so, and no video work runs, it
+  runs the same self-update as "Update video engine". A copy put in place
+  from the app counts as a check, so the first one is due 7 days after it.
+  There is no switch for it.
+- The update (the button and the weekly check alike) runs only while the
+  engine is ready and idle. It saves the working copy beside itself as
+  `yt-dlp.previous.exe`, holds the engine, runs `--update` (at most 180
+  seconds), asks the new copy for its version, puts the previous copy back
+  when the new one does not run, and only then lets the engine go. While it
+  is held the engine starts no job, no resume and no restart: a start or a
+  resume in those seconds is refused with "Video engine is not ready" and
+  the row goes back to the queue, a paused video stays paused, and a
+  question is answered with "The video engine is being updated. Try again
+  in a moment." How it fails is in section 9.
+- What the engine may delete, and nothing else: the files directly inside
+  a job's own work folder, then that folder and `.video-parts`; the
+  `_MEI…` folders in its own `temp` folder; its own notes.
+
+The arguments were first checked against `yt-dlp`'s own README. Two things
+only the real program showed, while the engine was built: `--no-quiet` is
+needed, and a live stream is known by the line "does not pass filter". The
+test against the real programs and the rehearsal (section 10) then forced
+no further change to the arguments or the engine.
+
 ### 7.5 Queue
 
 The app owns the queue for both engines. Settings holds "downloads at the
@@ -379,10 +537,15 @@ SQLite in the app's data folder. One table for downloads (address, file
 name, folder, category, size, status, engine, engine job id, added and
 finished times, error text, the request headers needed to resume, and for a
 download from a browser: that it is one, the page it came from and the type
-of the server's first answer) and one for settings. The list in the window
-is read from here, so it is complete after a restart. A database written by
-an older version is brought up to date when it is opened: what is missing is
-added, and a download in it that has a source page is one from a browser.
+of the server's first answer; for a video: the quality it was asked for, in
+the video engine's own words, in the column `video_format`) and one for
+settings. The list in the window is read from here, so it is complete after
+a restart. A database written by an older version is brought up to date when
+it is opened: what is missing is added, and a download in it that has a
+source page is one from a browser. A row from before `video_format` (the
+database's version 4) reads as a plain file. A video row has the engine
+`ytdlp`; the work folder its engine keeps is not in the store, because it
+follows from the file's name (section 7.4).
 
 ### 7.7 Browser extension
 
@@ -616,7 +779,23 @@ Same card style as the main window. Groups:
   browser" with "Smaller than (KB)" (off by default), and "Sites where
   capture is off".
 - Folders by type: endings and folder per category.
-- Video: preferred quality, "Update video engine".
+- Video: preferred quality, "Update video engine". As built: a list box
+  "Preferred quality" with Best available, 2160p (4K), 1440p, 1080p (the
+  default), 720p, 480p and 360p, and the hint "Chosen first when a video
+  offers several qualities. If a video has no such quality, the next lower
+  one is chosen." It decides only which row of a video's list is chosen
+  first: the highest one not above it, else the lowest. Under it a status
+  line, once the main process has said how the engine stands: "Video
+  engine version 2026.12.12. Last checked on 20 December 2026." (the date
+  in English, in the PC's local time, left out when there has been no check),
+  "Updating the video engine…" while it updates, or "Video engine could not
+  start." when it is down, which it also says in the seconds after the
+  app's start until the engine is up. Then a plain button "Update video
+  engine", off unless the engine is ready. After a click a second line says
+  "Video engine is up to date." or "Video engine updated to <version>.", or the
+  reason it could not, for example "Pause the video downloads first". The
+  group asks for the status when the screen opens and listens while it is
+  open, as "Browser link" does.
 - Browser link: for each of Chrome, Edge and Brave one of "Connected", "Not
   connected" (linked, but the browser is closed or has no extension loaded)
   and "Not linked" (the registry value is missing or names another copy);
@@ -627,16 +806,21 @@ Same card style as the main window. Groups:
   when an update is ready.
 
 A group appears in Settings when the part it controls exists. Capture and
-Browser link arrived with the extension; Video arrives with the video work.
-(Call.)
+Browser link arrived with the extension; Video arrived with the app's half
+of the video work, and sits between Browser link and Folders by type on the
+screen. (Call.)
 
 Values are checked in the main process before they are saved: connections 1
 to 16, downloads at the same time 1 to 10, speed limit a whole number of
 KB/s, times as HH:MM, folders as full paths, file endings as letters and
 digits, no ending in two categories, the smallest size to capture a whole
-number of KB from 1 to 1000000, and sites as plain names such as
-`example.com`, without `http://` or a path. A refused value shows its
+number of KB from 1 to 1000000, sites as plain names such as
+`example.com`, without `http://` or a path, and the preferred quality one
+of its list ("Choose a quality from the list"). A refused value shows its
 reason next to the field. (Call.)
+
+In every dialog the Tab key stays inside the dialog, and a group of radio
+buttons, such as the quality list, counts as one stop. (Call.)
 
 ### 7.12 App updates
 
@@ -729,6 +913,53 @@ which is public (decided).
 - `yt-dlp` cannot handle a site: the row suggests "Update video engine".
 - Disk full: running jobs pause and the app says which drive.
 
+As built for video (calls):
+
+- `yt-dlp` has no engine process of its own to restart: each job is its own
+  program. A job's program that ends without an `ERROR:` line and without
+  being asked to (ended from outside, a crash) is started again after 2000
+  ms with the same arguments, up to 3 times per job; then the row fails
+  with "Video engine stopped unexpectedly". A job that waits out those 2000
+  ms counts as busy.
+- A program that ends with an `ERROR:` line fails the row with a plain
+  reason; the last `ERROR:` line decides. The reasons are "Protected video,
+  can't download", "No video found on this page", "That quality is no longer
+  offered. Remove the download and add it again.", "This video is not
+  available in your country", "This video needs a login", "Live streams are
+  not supported", "Video not found" (404), "The site refused the download"
+  (403), "The site is limiting requests. Try again later." (429), "This
+  video is not available", "Could not reach the site", "The disk is full",
+  "Video tools are missing", "Could not turn the video into an MP4 file" and
+  "The site's video could not be read. Try "Update video engine" in
+  Settings."; anything else is the line itself, cut to 200 characters. The
+  work folder is kept, so "Retry" carries on.
+- Code 0 and no file: "Live streams are not supported" when `yt-dlp` said
+  the filter left the video out, else "Video download failed".
+- A question that takes longer than 60 seconds: "The site took too long to
+  answer". An answer that cannot be read: "The site's answer could not be
+  read".
+- The video engine does not start (its copy gives no version): the spare is
+  put in place once more and tried again. If it is still down, Settings
+  says "Video engine could not start.", a page address is refused with
+  "Video engine could not start", and video rows wait in the queue. Plain
+  downloads go on.
+- A failed update. It is refused with "Pause the video downloads first"
+  while a video runs or waits to be started again, or an address is being
+  asked about, and with "Video engine could not start" while the engine is
+  down. Otherwise a failure is said as "Could not update the video engine:
+  <reason>". The reason is one of these:
+  - "the current copy could not be kept": the working copy could not be
+    saved as `yt-dlp.previous.exe`. Nothing is changed, and the engine goes
+    on with the copy it has.
+  - "the update server did not answer": 180 seconds passed.
+  - `yt-dlp`'s own reason, in the plain words above.
+  - "the update did not finish": it failed without a reason.
+  - "the new version does not run": the previous copy is put back.
+
+  When the self-update itself ran and failed, that is noted, and the weekly
+  check then waits 24 hours before it tries again. A finished one notes the
+  day shown in Settings.
+
 ## 10. Testing
 
 - Unit tests for the queue, the scheduler's time logic, category matching,
@@ -753,14 +984,92 @@ which is public (decided).
   a blocked type; `Alt` held; the app closed; the popup's switch; "Download
   later" from the link's menu; "Save page as" stays in the browser;
   Settings shows "Connected". The README has the list with what to expect.
-  Three more checks wait for the video step: direct video, HLS video,
-  protected video.
+  Three more checks wait for the video step's browser half (the button):
+  direct video, HLS video, protected video.
 - Video capture has no fixed site list (decided: the owner named "not
   specific sites"). It counts as working when it passes on one example of
   each kind (call): YouTube through `yt-dlp`; a page with a plain MP4 file;
   a page with an HLS stream; a page with a DASH stream; a login-protected
   video with "Use my login on this site" switched on; and a DRM-protected
   page, which must show the protected message. The builder picks the pages.
+
+What covers the app's half of video, as built:
+
+- Unit tests, with stand-ins for the programs and real temporary folders:
+  reading `yt-dlp`'s progress lines, errors and version; the quality list
+  from `yt-dlp`'s answer; the exact arguments; the video engine's jobs
+  (progress, the finished file, the work folder, pause, resume, cancel, the
+  three restarts, programs left running, the `_MEI…` folders); questions,
+  the working copy and the self-update, including an update that fails or
+  whose new copy does not run; offers and adding a video; the manager with
+  two engines; the Add dialog's quality step; Settings > Video. No test runs
+  the real self-update.
+- A test against the real programs, skipped unless the four programs are in
+  `resources\bin`. The bundled `ffmpeg.exe` makes its media from its own
+  test picture and tone: HLS streams at two sizes with a list naming both,
+  a live stream, a DASH stream, a short MP4 file, a page with a `<video>`
+  element and a page without one, served from `127.0.0.1`; it opens no
+  internet address. Its cases: the HLS list offers its two sizes, the
+  larger first; the larger one, fetched over several connections, becomes
+  one MP4 and its work folder goes; picture and sound of the DASH stream
+  are one choice and are joined into one MP4; pause ends the program and
+  what it started and keeps the work folder, and resume finishes the file;
+  cancel and discard leave nothing; a file name in Cyrillic and Japanese is
+  kept exactly; the page's video is found and becomes an MP4; "No video
+  found on this page" and "Video not found"; a live stream is refused and
+  leaves no file; a second engine ends the program a first one left
+  running; no `_MEI…` folder is left; and `yt-dlp --verbose` names Deno as
+  its JS runtime, so the bundled Deno is found by its path. Every case
+  passed with `yt-dlp` 2026.12.12, FFmpeg 9.1 and Deno 2.9.10; none was
+  skipped and none needed a ruling.
+- A rehearsal on the unpacked build, by a script kept outside the
+  repository, with a data folder and a download folder of its own and media
+  on `127.0.0.1`. Every check passed. It showed:
+  - A new data folder gets its working copy at the first start; the engine
+    is ready with version 2026.12.12, and the window is told by itself.
+  - A stream with two qualities answers "Choose a quality" and arrives as
+    an MP4 in the Video folder, with no `.video-parts` left. A page without
+    video answers "No video found on this page" and makes no row. A plain
+    file still goes to `aria2`.
+  - With the heights 480 and 240 on offer and 360p preferred, the 240 row
+    is the one chosen first. An address given from outside the window while
+    the app runs becomes a row in that quality, and no window is shown when
+    "When a download starts" is the system tray.
+  - Pause ends the program and keeps the work folder, and the resumed
+    program carries the speed limit of that moment. After a resume, and
+    after a quit and restart, only the piece that was in flight is asked
+    for again.
+  - A quit with a video running ends the app and leaves none of its
+    `yt-dlp.exe`. At the next start the video carries on by itself and
+    finishes.
+  - The first look of the weekly check starts no update when none is due.
+    No `_MEI…` folder is left in the engine's `temp` folder.
+
+  It did not touch a real site, the real self-update or the installer.
+
+- Measured with the pinned `yt-dlp` 2026.12.12 against a server on
+  `127.0.0.1`: the formats of an HLS list naming several sizes come without
+  codec fields, and are offered by their height; a page with a plain
+  `<video>` element gives one choice, "Original"; a bare HLS media list has
+  one format, with no height, so the app offers one quality, "Original"; a
+  list without its end mark is live to `yt-dlp`, and a job on it ends with
+  code 0, no file and "does not pass filter", which the app says as "Live streams are not supported"; a
+  question that fails prints `null`, with the `ERROR:` line on the error
+  output and exit code 1, and a 404 becomes "Video not found"; after a
+  short HLS download `yt-dlp` leaves the work folder behind, and the engine
+  removes it.
+- The test servers keep away from the ports that `fetch` refuses, because
+  Windows sometimes hands one out.
+- Waiting for the owner, by hand (the README has the list): a YouTube page
+  in 1080p and in the highest quality offered; a public HLS and a public
+  DASH test stream; pause and resume in the middle; "Download later" with
+  the schedule off; the speed limit on; "Update video engine"; and a film's
+  page on a service that protects its video, which must say "Protected
+  video, can't download". Of the examples above, the page with a plain MP4
+  file is covered by the test against the real programs, and so are an HLS
+  and a DASH stream given by their own address, not through a page; YouTube
+  and the protected page wait for the owner's check; the login-protected
+  video waits for "Use my login on this site" in the browser's half.
 
 ## 11. Suggested order of work
 
@@ -778,6 +1087,13 @@ Order as built: step 4 came second, straight after step 1, together with
 the tray, "Start with Windows" and app updates (7.12), because the schedule
 and the "when a download starts" choice need the tray. Step 2 came third.
 Steps 3 and 5 follow; what is left of step 6 is error handling polish.
+
+Step 3 is split into two plans. The first, the app's half, came fourth:
+`yt-dlp`, Deno and FFmpeg, the quality list for a pasted address, the
+video engine behind the engine interface, and Settings > Video. It touches
+no extension code. The second, the browser's half, follows: finding video
+on a page, the button over the player, the list in the popup and "Use my
+login on this site" (`docs/superpowers/plans/2026-12-23-video-button.md`).
 
 ## 12. Left to the builder
 
@@ -801,3 +1117,94 @@ Settled while building browser capture:
 - The registry key for Brave is the one named in section 7.8. That Brave
   reads it is confirmed by the hand list in section 10, not by a test; the
   app writes Chrome's and Edge's keys as well.
+
+Settled while building the app's half of video (sections 5.3, 7.4, 9):
+
+- Which `yt-dlp`: the single file `yt-dlp.exe`, the only Windows form that
+  updates itself; its makers mark the zipped form "no auto-update". Cost:
+  it unpacks itself into a temporary folder at every start (a second or
+  two) and leaves that folder behind when it is ended by force, so the
+  engine gives it a temporary folder of the app's own and empties it.
+- Where it runs from: a copy at `<app data>\video-engine\yt-dlp.exe`. The
+  one inside the installed app is the spare: it is copied when there is no
+  copy, when an app update brings a newer one, and when the copy does not
+  run.
+- Deno and FFmpeg: named to `yt-dlp` by full path at every run. A Deno,
+  Node or FFmpeg that happens to be on the PC is never used. `ffmpeg.exe`
+  and `ffprobe.exe` both ship.
+- Which versions: `yt-dlp` 2026.12.12, Deno 2.9.10 and FFmpeg 9.1, pinned
+  with their SHA-256 in `scripts/tools.lock.json`, fetched with their
+  licence texts by `scripts/fetch-tools.ps1` and listed in
+  `THIRD-PARTY-NOTICES.md`.
+- Which FFmpeg: the "essentials" build 9.1 from gyan.dev, taken from its
+  GitHub releases: one file per version at a fixed address, with its
+  licence and build notes inside. `yt-dlp`'s own FFmpeg builds are rolling
+  daily builds of FFmpeg's development branch; a build with a version number
+  pins better.
+- Size: the unpacked app folder is about 708 MB, of which its tools folder
+  is about 335 MB (measured). The installer of the next release is larger
+  than 0.2.0's by the three new programs, by an estimate of 100 to 140 MB;
+  none has been built with them yet.
+- One MP4, always: `--merge-output-format mp4 --remux-video mp4`. A rare
+  stream whose sound or picture MP4 cannot hold fails with a plain reason
+  rather than landing as another kind of file.
+- The quality list: one row per picture height, highest first, at most 8.
+  Within a height: H.264 first, then the higher frame rate, then the higher
+  bitrate. A picture-only format is paired with the best sound-only format
+  (the original language first, then AAC, then the higher bitrate). A
+  format marked as protected is left out. A page with sound only counts as
+  having no video. A label is the height, with the frame rate added from
+  50 on (`1080p60`), or "Original" when the height is not known.
+- Size in the list: shown only where the site states it; "about" when it
+  is the site's estimate. Sizes of streams are not guessed: `yt-dlp` itself
+  stopped estimating them because they were far off.
+- Preferred quality (Settings > Video): Best available, 2160p, 1440p,
+  1080p (the default), 720p, 480p, 360p. It only decides which row of the
+  list is chosen first: the highest one not above it, else the lowest.
+- What counts as a page: the server's first answer is a web page or a list
+  of streams, by its type or by the ending `.m3u8` or `.mpd` of the address
+  asked or of the one the answer came from. Only then is `yt-dlp` asked; a
+  plain file goes to `aria2` as before. An address the server keeps back is
+  asked about too (section 5.3).
+- A page without video is not added. The dialog says "No video found on
+  this page".
+- Playlists: the first video only. Live streams: refused with "Live
+  streams are not supported".
+- Pause and resume: pause ends the job's program and everything it
+  started; resume starts it again and `yt-dlp` carries on with its partial
+  files. They live in a work folder
+  `<download folder>\.video-parts\<12 hex digits>\`, so no half file ever
+  stands under the final name. The work folder goes when the download is
+  done, restarted or removed.
+- Removing an unfinished download always clears what its engine keeps for
+  carrying on: for a video its parts, for a plain file `aria2`'s small
+  control file. The file itself goes only with "delete files", as before.
+- Speed limit: given to a video job when its program starts (section 7.4).
+  Each video job gets the whole limit, not a share of it.
+- Connections: "Connections per download" is the number of stream pieces
+  fetched at once (`--concurrent-fragments`). A video that is one plain
+  file comes over one connection.
+- Programs left running: the engine notes each job's process number in a
+  file and, at its next start, ends those that are still a `yt-dlp.exe`.
+- A job that ends without an error message is started again, up to 3
+  times, 2000 ms apart (section 9), then fails with "Video engine stopped
+  unexpectedly".
+- The weekly check is the self-update. `yt-dlp` cannot only look. Once a
+  week, when no video work runs, the app runs the same self-update the
+  button runs. A fresh copy counts as checked. There is no extra switch:
+  the Video group holds the two things this document puts in it.
+- Update only while idle: refused with "Pause the video downloads first"
+  while a video job runs or waits to be started again. While the update
+  runs, video rows wait.
+- A video file's name: from its title. Every `/` and `\` becomes `-`, white
+  space becomes one space, then the name is cleaned like any other and cut
+  to 120 characters; a title with nothing usable in it gives `video.mp4`.
+- Login: `yt-dlp` runs without any browser login (section 7.4's default).
+  A video that needs one fails with "This video needs a login". The
+  per-site login switch comes with the browser's half.
+- An address given to the exe that turns out to be a video page is added
+  in the quality chosen first, without asking, once the video engine is up
+  (section 5.3).
+- Offers are remembered in the main process for 30 minutes (the newest
+  20). The window sends back the offer's number and the chosen format only,
+  never a file name or an address.
