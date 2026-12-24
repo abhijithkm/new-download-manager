@@ -174,6 +174,45 @@ interface Heard {
   isProtected: boolean
 }
 
+interface Answered {
+  question: Question
+  heard: Heard
+}
+
+/** A list's address as others name it: without what follows the "?", which can be a token. */
+function listAddress(url: string): string | null {
+  try {
+    const { origin, pathname } = new URL(url)
+    return origin + pathname
+  } catch {
+    return null
+  }
+}
+
+/** The lists of the qualities and sounds that a stream's answer names, but not the stream itself. */
+function partsOf({ question, heard }: Answered): string[] {
+  const own = listAddress(question.url)
+  const lists = (heard.found?.lists ?? []).flatMap((url) => listAddress(url) ?? [])
+  return lists.filter((list) => list !== own)
+}
+
+/**
+ * The answer to a question. A player loads the main list of a stream and the own list of each
+ * quality it plays, and the browser sees them all. Such an own list tells no height, and not that
+ * its sound is elsewhere: so when another stream asked about names it, that one's answer is taken.
+ */
+async function answerFor(answers: Array<Promise<Answered>>, i: number): Promise<Answered> {
+  const own = await answers[i]
+  // A list that names others is a main list, and no part.
+  if (own.question.isPage || partsOf(own).length > 0) return own
+  const address = listAddress(own.question.url) ?? ''
+  for (const answer of answers) {
+    const other = await answer
+    if (!other.question.isPage && partsOf(other).includes(address)) return other
+  }
+  return own
+}
+
 /** Why there is no video to download in what was heard, when that is certain. */
 function certainReason({ found, reason, isProtected }: Heard): string | null {
   if (isProtected) return PROTECTED
@@ -376,7 +415,10 @@ export function createTabSearch(deps: {
         // Asked all the same: the engine's own answer says what is wrong.
       }
     }
-    const answers = questions.map((question) => hearInTurn(question, ask))
+    const answers = questions.map(async (question) => ({
+      question,
+      heard: await hearInTurn(question, ask)
+    }))
 
     let best: Best | null = null
     let firstPageReason: string | null = null
@@ -389,10 +431,10 @@ export function createTabSearch(deps: {
     let leftOut = ask.player === 'several' && ask.media.some(({ kind }) => kind === 'stream')
     const played = questions.findIndex((question) => question.isHere)
     // In the order of the questions, whichever is answered first. Those after the best are left.
-    for (const [i, question] of questions.entries()) {
+    for (const i of questions.keys()) {
       // Found already. Only the clicked player's own stream, or a site known by name, is surer.
       if (best !== null && i > played) break
-      const heard = await answers[i]
+      const { question, heard } = await answerFor(answers, i)
       if (question.isPage && heard.found !== null && canBeAnothers(ask.player, heard.found)) {
         leftOut = true
         continue

@@ -25,6 +25,7 @@ describe('foundIn', () => {
       live: false,
       generic: false,
       several: false,
+      lists: [],
       choices: [
         { format: '313+140', label: '2160p', height: 2160, totalBytes: null, approximate: false },
         {
@@ -98,6 +99,30 @@ describe('foundIn', () => {
   ])('tells whether a list can hold more than one video: %s', (_name, over, several) => {
     const entries = [answer([pic('a', 720)], { n_entries: 1, playlist_index: 1 })]
     expect(foundIn({ _type: 'playlist', entries, ...over })?.several).toBe(several)
+  })
+
+  // The addresses as yt-dlp 2026.12.12 gives them. In DASH each format names the manifest itself.
+  it('names the own list of each quality and sound of an HLS stream', () => {
+    const own = (name: string, over: Raw = {}): Raw => ({
+      protocol: 'm3u8_native',
+      url: `https://cdn.test/${name}.m3u8`,
+      manifest_url: 'https://cdn.test/master.m3u8',
+      ...over
+    })
+    const formats = [
+      snd('snd-English', own('audio')),
+      pic('748', 720, own('v720', { has_drm: true })),
+      pic('2752', 1080, own('v1080', { protocol: 'm3u8' })),
+      pic('dash', 480, own('manifest', { protocol: 'http_dash_segments' })),
+      pic('file', 360, own('clip', { protocol: 'https' })),
+      pic('odd', 240, own('x', { url: 7 })),
+      null
+    ]
+    expect(foundIn(answer(formats))?.lists).toEqual([
+      'https://cdn.test/audio.m3u8',
+      'https://cdn.test/v720.m3u8',
+      'https://cdn.test/v1080.m3u8'
+    ])
   })
 
   it('leaves out protected formats', () => {

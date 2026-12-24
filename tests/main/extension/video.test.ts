@@ -471,10 +471,10 @@ describe("what the button's own player plays", () => {
     [
       'of a player in a frame without any',
       playing(null),
-      ['f3new', 'f7new', 'f3old', 'f7old'],
+      ['f3new', 'f3old', 'f7new', 'f7old'],
       null
     ],
-    ['of the popup', 'popup', ['f3new', 'f7new', 'f3old', 'f7old'], null]
+    ['of the popup', 'popup', ['f3new', 'f3old', 'f7new', 'f7old'], null]
   ])('puts the streams in the order %s', async (_name, from, names, here) => {
     const r = rig()
     const note = (name: string, frameId: number, old: boolean): MediaNote => ({
@@ -501,6 +501,59 @@ describe("what the button's own player plays", () => {
       ...files.map((file) => file.url)
     ])
     expect(message.here).toBe(here)
+  })
+
+  // A quality's own list, loaded after the address changed, must not go without its main list.
+  it.each<[string, AskedFrom, string]>([
+    ['the popup', 'popup', 'new1 old3 new2 new7 old3b old7 old7b'],
+    ['a player in no frame of theirs', playing(null), 'new1 old3 new2 new7 old3b old7 old7b'],
+    ['a player in the one frame', playing(null, 3, EMBED), 'new1 old3 new2 old3b new7 old7 old7b'],
+    ['a player in the other', playing(null, 7, EMBED), 'new7 old7 old7b new1 new2 old3 old3b'],
+    [
+      'a player that plays a file',
+      playing(FILE.url, 3, EMBED),
+      'new1 old3 new2 old3b new7 old7 old7b'
+    ],
+    [
+      'a player that plays a new one itself',
+      playing('https://cdn.test/new2.m3u8', 3, EMBED),
+      'new2 new1 old3 old3b new7 old7 old7b'
+    ],
+    [
+      'a player that plays an old one itself',
+      playing('https://cdn.test/old3b.m3u8', 3, EMBED),
+      'old3b new1 new2 old3 new7 old7 old7b'
+    ]
+  ])('puts the first old stream behind the first new one, for %s', async (_name, from, names) => {
+    const r = rig()
+    const notes = ['old3', 'old3b', 'old7', 'new1', 'new2', 'old7b', 'new7']
+    r.state.notes = [
+      ...notes.map((name) => ({
+        ...STREAM,
+        url: `https://cdn.test/${name}.m3u8`,
+        frameId: name.includes('7') ? 7 : 3,
+        old: name.startsWith('old')
+      })),
+      FILE
+    ]
+    const { message } = await asked(r, from)
+    const sent = message.media.filter((one) => one.kind === 'stream')
+    expect(sent.map((one) => /(\w+)\.m3u8/.exec(one.url)?.[1]).join(' ')).toBe(names)
+  })
+
+  it('leaves the order when no stream of the same frame is old', async () => {
+    const r = rig()
+    r.state.notes = [
+      { ...STREAM, url: 'https://cdn.test/advert.m3u8', frameId: 3, old: true },
+      { ...STREAM, url: 'https://cdn.test/a.m3u8', frameId: 7 },
+      { ...STREAM, url: 'https://cdn.test/b.m3u8', frameId: 7 }
+    ]
+    const { message } = await asked(r, playing(null, 7, EMBED))
+    expect(message.media.map((one) => one.url)).toEqual([
+      'https://cdn.test/a.m3u8',
+      'https://cdn.test/b.m3u8',
+      'https://cdn.test/advert.m3u8'
+    ])
   })
 
   it.each<[string, AskedFrom, string]>([

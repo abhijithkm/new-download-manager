@@ -2,27 +2,13 @@
  * The extension's worker and the app, joined the way a browser joins them: what one side sends
  * reaches the other as JSON. Made up are only the browser itself and the video engine's answers.
  */
-import { createTabMedia, type TabMedia } from '../../src/extension/tab-media'
-import {
-  createVideoFlow,
-  type AskedFrom,
-  type VideoFlow,
-  type VideoList
-} from '../../src/extension/video'
-import type { Peer } from '../../src/main/capture/messages'
-import { createCapture } from '../../src/main/capture/service'
-import { defaultSettings } from '../../src/main/settings/settings'
-import { createTabSearch } from '../../src/main/video/tab'
+import type { AskedFrom, VideoList } from '../../src/extension/video'
 import type { ClickedPlayer } from '../../src/shared/capture'
+import { joinSides, TAB_ID, type BothSides } from '../helpers/both-sides'
 
-const TAB_ID = 5
 const NO_VIDEO = 'No video found on this page'
 const SEVERAL =
   'This page has several videos. Open the one you want on its own page and press the button there.'
-
-function asJson<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T
-}
 
 /** The engine's answer for a video, in one quality that tells whose it is. */
 function video(height: number, over: Record<string, unknown> = {}): Record<string, unknown> {
@@ -33,109 +19,11 @@ function video(height: number, over: Record<string, unknown> = {}): Record<strin
 /** What the engine answers by address; a text is the reason why there is nothing. */
 type Engine = Record<string, Record<string, unknown> | string>
 
-interface World {
-  media: TabMedia
-  /** The browser starts to get a stream for a frame of the tab. */
-  stream(url: string, frameId?: number): Promise<void>
-  file(url: string, frameId?: number): Promise<void>
-  /** Somebody presses the button of a player, or opens the popup. */
-  find(from: AskedFrom, title?: string): Promise<VideoList>
-  /** Picks the row that is chosen first, and says which address is downloaded. */
-  pick(list: VideoList, by?: 'popup'): Promise<string>
-  /** The addresses the engine was asked about. */
-  asked: string[]
-}
-
-function world(address: string, engine: Engine): World {
-  const asked: string[] = []
-  const downloads: string[] = []
-  let tabUrl = address
-  let flow: VideoFlow | null = null
-
-  const search = createTabSearch({
-    up: async () => {},
-    ask: async (url) => {
-      asked.push(url)
-      const answer = engine[url] ?? NO_VIDEO
-      return typeof answer === 'string' ? { ok: false, reason: answer } : { ok: true, answer }
-    },
-    quality: () => 'best'
+function world(address: string, engine: Engine): BothSides {
+  return joinSides(address, async (url) => {
+    const answer = engine[url] ?? NO_VIDEO
+    return typeof answer === 'string' ? { ok: false, reason: answer } : { ok: true, answer }
   })
-  const peer: Peer = { id: 1, browser: 'chrome', send: (message) => flow?.app(asJson(message)) }
-  const capture = createCapture({
-    settings: () => defaultSettings('C:\\Downloads'),
-    updateSettings: () => {},
-    onSettingsChange: () => () => {},
-    peers: () => [peer],
-    addCaptured: async ({ url }) => {
-      downloads.push(url)
-      return { ok: true, id: 1 }
-    },
-    drop: async () => {},
-    engineUp: () => true,
-    stopCountdown: () => {},
-    announce: () => {},
-    refused: () => {},
-    video: {
-      find: search.find,
-      addVideo: async ({ url }) => {
-        downloads.push(url)
-        return { ok: true, id: 2 }
-      }
-    }
-  })
-
-  const kept = new Map<string, unknown>()
-  const media = createTabMedia({
-    get: async (key) => kept.get(key),
-    set: async (key, value) => void kept.set(key, asJson(value)),
-    remove: async (key) => void kept.delete(key)
-  })
-  flow = createVideoFlow({
-    link: {
-      status: () => 'connected',
-      rules: () => ({ capture: true, blockedTypes: [], minBytes: null, offSites: [] }),
-      video: () => true,
-      send: (message) => {
-        capture.message(peer, asJson(message))
-        return true
-      }
-    },
-    media,
-    cookiesFor: async () => [],
-    loginSites: async () => [],
-    userAgent: 'UA 1',
-    setTimeout: (cb, ms) => setTimeout(cb, ms),
-    clearTimeout: (timer) => clearTimeout(timer as NodeJS.Timeout)
-  })
-  const { find, pick } = flow
-
-  const seen = (url: string, frameId: number, type: string, mime: string): Promise<void> =>
-    media.seen(TAB_ID, frameId, undefined, {
-      url,
-      type,
-      statusCode: 200,
-      responseHeaders: [{ name: 'Content-Type', value: mime }]
-    })
-  return {
-    media: {
-      ...media,
-      moved: (tabId, to) => {
-        tabUrl = to
-        return media.moved(tabId, to)
-      }
-    },
-    stream: (url, frameId = 0) => seen(url, frameId, 'xmlhttprequest', 'application/x-mpegurl'),
-    file: (url, frameId = 0) => seen(url, frameId, 'media', 'video/mp4'),
-    find: (from, title = 'The page') => find({ id: TAB_ID, url: tabUrl, title }, from),
-    async pick(list, by = TAB_ID) {
-      if (!list.ok) throw new Error(`nothing to pick: ${list.message}`)
-      const answer = await pick(list.askId, list.preferred, by)
-      expect(answer.ok).toBe(true)
-      return downloads.at(-1) ?? 'nothing'
-    },
-    asked
-  }
 }
 
 /** The button over a player, in the page itself when no frame is named. */
@@ -190,6 +78,58 @@ describe('the one player of a page', () => {
     expect(linesOf(list)).toEqual(["This player's file · MP4"])
     expect(await w.pick(list)).toBe(CLIP)
   })
+
+  describe('that goes up to another quality', () => {
+    const own = (name: string): string => `https://cdn.test/7/${name}.m3u8`
+    /** A format of an HLS stream: its own list, and what the main list says of it. */
+    const format = (name: string, says: Record<string, unknown>): Record<string, unknown> => ({
+      format_id: name,
+      protocol: 'm3u8_native',
+      url: own(name),
+      ...says
+    })
+    const picture = (height: number): Record<string, unknown> =>
+      format(`v${height}`, { height, vcodec: 'avc1', acodec: 'none' })
+    const sound = format('audio', { vcodec: 'none' })
+    const ENGINE: Engine = {
+      [LIST]: { extractor_key: 'Generic', formats: [sound, picture(720), picture(1080)] },
+      // The own list of a quality tells neither its height nor that it is silent.
+      [own('v1080')]: { extractor_key: 'Generic', formats: [format('v1080', {})] }
+    }
+
+    describe.each(['', '#', '#t=95', '#/clip/7', '?t=95'])(
+      'after the address got "%s"',
+      (change) => {
+        it.each<[string, AskedFrom]>([
+          ['the button', over(PAGE, null)],
+          ['the popup', 'popup']
+        ])('keeps all its qualities for %s', async (_name, from) => {
+          const w = world(PAGE, ENGINE)
+          await w.media.loaded(TAB_ID, PAGE)
+          for (const url of [LIST, own('v720'), own('audio')]) await w.stream(url)
+          if (change !== '') await w.media.moved(TAB_ID, PAGE + change)
+          await w.stream(own('v1080'))
+
+          const list = await w.find(from, 'Film 7')
+
+          expect(linesOf(list)).toEqual(['1080p · MP4', '720p · MP4'])
+          expect(await w.pick(list, from === 'popup' ? from : undefined)).toBe(LIST)
+          expect(w.picked.at(-1)?.format).toBe('v1080+audio')
+        })
+      }
+    )
+
+    it('keeps them also when the tab had no room for one more stream', async () => {
+      const w = world(PAGE, ENGINE)
+      await w.media.loaded(TAB_ID, PAGE)
+      await w.stream(LIST)
+      for (let n = 1; n <= 7; n++) await w.stream(own(`v${n}`))
+      await w.media.moved(TAB_ID, `${PAGE}?t=95`)
+      await w.stream(own('v1080'))
+
+      expect(await w.pick(await w.find(over(PAGE, null)))).toBe(LIST)
+    })
+  })
 })
 
 describe('one of several players', () => {
@@ -197,7 +137,7 @@ describe('one of several players', () => {
   const streamOf = (n: number): string => `https://cdn.test/${n}/index.m3u8`
 
   /** A page with so many players, each with a stream of its own; the engine finds the first. */
-  async function feed(players: number): Promise<World> {
+  async function feed(players: number): Promise<BothSides> {
     const numbers = Array.from({ length: players }, (_, i) => i + 1)
     const w = world(FEED, {
       [FEED]: video(100, { webpage_url: FEED }),
@@ -266,7 +206,7 @@ describe('a page whose videos nobody can tell apart', () => {
   const CHANNEL = 'https://video.test/@some/videos'
   const NEWEST = 'https://video.test/watch?v=newest'
 
-  function channel(count: number): World {
+  function channel(count: number): BothSides {
     const entry = video(1080, {
       extractor_key: 'Video',
       title: 'The newest upload',

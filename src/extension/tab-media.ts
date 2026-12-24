@@ -6,8 +6,8 @@ export interface MediaNote extends MediaFound {
   /** The origin that asked for it, when that is a web origin. */
   initiator: string | null
   /**
-   * From before the last change of the tab's address: where only the part after the "?" changes
-   * from one video to the next, it is likely another video's.
+   * From before the last change of the tab's address that can mean another video: where only the
+   * part after the "?" changes from one video to the next, it is likely another video's.
    */
   old: boolean
 }
@@ -92,6 +92,14 @@ function pageOf(address: string): string {
   }
 }
 
+/**
+ * Whether a change of address on the same page can mean another video. After the "#" stands a place
+ * in the page as a rule; a page made by a script names there what it shows, as "#/clip/2" or "#!2".
+ */
+function maybeAnotherVideo(from: string | null, to: string): boolean {
+  return from === null || withoutHash(from) !== withoutHash(to) || /^[^#]*#[/!]/.test(to)
+}
+
 function sameNote(a: MediaNote, b: MediaNote): boolean {
   return (
     a.kind === b.kind &&
@@ -119,8 +127,9 @@ function addNote(state: TabState, seen: Omit<MediaNote, 'old'>): boolean {
   if (known !== null) state.notes.splice(at, 1)
   const ofKind = state.notes.filter((other) => other.kind === note.kind)
   if (ofKind.length >= (note.kind === 'stream' ? MAX_STREAMS : MAX_FILES)) {
-    // The first streams stay: a stream's main list is asked for first. Of the files the newest do.
-    const goes = note.kind === 'stream' ? ofKind.find((other) => other.old) : ofKind[0]
+    // The first streams stay: a stream's main list is asked for first. The very first old one stays
+    // too, since the video can still be the same. Of the files the newest stay.
+    const goes = note.kind === 'stream' ? ofKind.filter((other) => other.old)[1] : ofKind[0]
     if (goes === undefined) return false
     state.notes.splice(state.notes.indexOf(goes), 1)
   }
@@ -206,8 +215,10 @@ export function createTabMedia(store: TabStore): TabMedia {
           return startOver(state, address, () => false)
         }
         if (state.address === address) return false
+        if (maybeAnotherVideo(state.address, address)) {
+          for (const note of state.notes) note.old = true
+        }
         state.address = address
-        for (const note of state.notes) note.old = true
         return true
       })
     },

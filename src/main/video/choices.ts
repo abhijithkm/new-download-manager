@@ -13,6 +13,11 @@ export interface Found {
   generic: boolean
   /** true when this is the first video of a list that holds more, or of which nobody can tell. */
   several: boolean
+  /**
+   * The address of each quality's and each sound's own list, for a stream that has them (HLS). Only
+   * to tell which streams belong together: such an address can hold a secret and goes nowhere else.
+   */
+  lists: string[]
   choices: VideoChoice[]
 }
 
@@ -149,6 +154,14 @@ function webPage(value: unknown): string | null {
   }
 }
 
+/** In DASH a format's address is the manifest's, and a file's is the file's: neither is a list. */
+function listsOf(formats: unknown[]): string[] {
+  return formats.flatMap((format) => {
+    if (!isRaw(format) || !text(format.protocol)?.startsWith('m3u8')) return []
+    return text(format.url) ?? []
+  })
+}
+
 /** Whether yt-dlp's general reader gave this answer. For a page's <video> element it names another. */
 function readGenerally(answer: Raw): boolean {
   const key = text(answer.extractor_key)?.toLowerCase()
@@ -176,6 +189,7 @@ export function foundIn(answer: unknown): Found | null {
     // Only the first entry is asked for, so n_entries is always 1. This is null where a site gives
     // its list page by page: yt-dlp has not looked how many there are.
     several: isList && answer.playlist_count !== 1,
+    lists: listsOf(video.formats),
     choices
   }
 }

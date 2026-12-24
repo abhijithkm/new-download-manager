@@ -577,15 +577,95 @@ describe('a clicked player that plays a stream', () => {
     expect(await from(NOT_FOUND)).toEqual([STREAM.url, FILE.url])
   })
 
-  it('does not wait for the other stream once there is something', async () => {
-    const answers = { [PAGE]: GENERIC, [STREAM.url]: never, [STREAM_2.url]: NOT_FOUND }
-    const offer = await rig(answers).find({ media: streams, here: 1 })
-    expect(offered(offer).title).toBe('Site video')
-  })
-
   it('is no file: nothing of the list itself is offered', async () => {
     const offer = await rig({}).find({ media: [STREAM], here: 0 })
     expect(offer).toEqual({ ok: false, message: NO_VIDEO, protected: false })
+  })
+})
+
+/** What the engine says of an HLS stream: a format for each list it names, a height or sound. */
+function hls(lists: Record<string, number | 'sound' | null>): Asked {
+  const formats = Object.entries(lists).map(([url, kind]) => ({
+    format_id: kind === null ? '0' : `h${kind}`,
+    protocol: 'm3u8_native',
+    url,
+    ...(kind === 'sound' && { vcodec: 'none' }),
+    ...(typeof kind === 'number' && { height: kind, vcodec: 'avc1', acodec: 'none' })
+  }))
+  return { ok: true, answer: { extractor_key: 'Generic', title: 'list', formats } }
+}
+
+describe('a stream that is only a part of another one', () => {
+  const MASTER = 'https://cdn.test/7/master.m3u8'
+  const PART = 'https://cdn.test/7/v1080.m3u8'
+  const WHOLE = hls({
+    'https://cdn.test/7/audio.m3u8': 'sound',
+    'https://cdn.test/7/v720.m3u8': 720,
+    [PART]: 1080
+  })
+  /** The own list of a quality names nothing but itself, and no height. */
+  const ALONE = hls({ [PART]: null })
+  const stream = (url: string): SniffedMedia => ({ ...STREAM, url })
+  const media = [stream(PART), stream(MASTER)]
+
+  it.each<[string, Partial<TabAsk>]>([
+    ['the popup', {}],
+    ['the button', { player: 'one' }],
+    ['the button of a player that plays the part', { here: 0 }]
+  ])('gives way to it, for %s', async (_name, over) => {
+    const offer = await rig({ [PART]: ALONE, [MASTER]: WHOLE }).find({ media, ...over })
+    expect(linesOf(offer)).toEqual(['1080p · MP4', '720p · MP4'])
+    const [pick] = offered(offer).picks
+    expect(pick).toMatchObject({
+      kind: 'video',
+      video: { url: MASTER, format: 'h1080+hsound', headers: STREAM_HEADERS }
+    })
+    // What was looked at to tell is in nothing that goes on.
+    expect(JSON.stringify(offer)).not.toContain('v1080')
+  })
+
+  it('does, whatever stands after the "?", and however the address is written', async () => {
+    const asked = `${PART}?token=2`
+    const named = 'HTTPS://CDN.test:443/x/../7/v1080.m3u8?token=1#x'
+    const answers = { [asked]: hls({ [asked]: null }), [MASTER]: hls({ [named]: 1080 }) }
+    const offer = await rig(answers).find({ media: [stream(asked), stream(MASTER)] })
+    expect(addressesOf(offer)).toEqual([MASTER])
+  })
+
+  it('does, also when the engine is slower with the other one', async () => {
+    const answers = { [PART]: ALONE, [MASTER]: after(40, WHOLE) }
+    expect(addressesOf(await rig(answers).find({ media }))).toEqual([MASTER, MASTER])
+  })
+
+  it.each<[string, Asked]>([
+    ['holds nothing', NOT_FOUND],
+    ['needs a login', LOGIN],
+    ['cannot be reached', UNREACHED]
+  ])('does, also when it %s by itself', async (_name, part) => {
+    const answers = { [PAGE]: GENERIC, [PART]: part, [MASTER]: WHOLE }
+    const offer = await rig(answers).find({ media, here: 0 })
+    expect(addressesOf(offer)).toEqual([MASTER, MASTER])
+  })
+
+  it('stands for itself when the other one does not name it', async () => {
+    const answers = { [PART]: ALONE, [STREAM.url]: hls({ 'https://cdn.test/hls/720.m3u8': 720 }) }
+    const offer = await rig(answers).find({ media: [stream(PART), STREAM] })
+    expect(linesOf(offer)).toEqual(['Original · MP4'])
+    expect(addressesOf(offer)).toEqual([PART])
+  })
+
+  // One names the other as little as itself: they differ only after the "?".
+  it('stands for itself beside another video at the same path', async () => {
+    const [first, second] = ['1', '2'].map((v) => `https://cdn.test/play/index.m3u8?v=${v}`)
+    const answers = { [first]: hls({ [first]: null }), [second]: hls({ [second]: null }) }
+    const offer = await rig(answers).find({ media: [stream(second), stream(first)], here: 0 })
+    expect(addressesOf(offer)).toEqual([second])
+  })
+
+  it('is not looked for when the first stream names lists itself', async () => {
+    const answers = { [MASTER]: WHOLE, [STREAM.url]: never }
+    const offer = await rig(answers).find({ media: [stream(MASTER), STREAM] })
+    expect(addressesOf(offer)).toEqual([MASTER, MASTER])
   })
 })
 

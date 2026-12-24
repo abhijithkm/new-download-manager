@@ -215,8 +215,15 @@ function mediaOf(
     (plays(url) ? 0 : frameId === clicked?.frameId ? 2 : 4) + (old ? 1 : 0)
 
   const streams = state.notes.filter((note) => note.kind === 'stream')
+  streams.sort((a, b) => rank(a) - rank(b))
+  // A player that goes up to another quality loads that one's own list, and the address can have
+  // changed before. The main list is an old one then. So the first old one of the same group
+  // stands second: the app asks about both, and sees that the one is a part of the other.
+  const before = streams.findIndex((note) => note.old && rank(note) === rank(streams[0]) + 1)
+  if (before > 1) streams.splice(1, 0, ...streams.splice(before, 1))
+
   const files = state.notes.filter((note) => note.kind === 'file')
-  const media = [...streams.sort((a, b) => rank(a) - rank(b)), ...files].flatMap(
+  const media = [...streams, ...files].flatMap(
     ({ kind, url, mime, totalBytes, frameId, initiator }): SniffedMedia[] => {
       const address = webAddress(url)
       if (address === null) return []

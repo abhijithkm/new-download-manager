@@ -23,6 +23,7 @@ import { createYtdlpEngine, type YtdlpEngine } from '../../src/main/engine/ytdlp
 import { collect, endTree, imageOf, startTool } from '../../src/main/engine/ytdlp/process'
 import { foundIn, type Found } from '../../src/main/video/choices'
 import type { SiteCookie } from '../../src/shared/capture'
+import { joinSides, TAB_ID } from '../helpers/both-sides'
 import { startMediaServer, type MediaServer, type OwnAnswer } from '../helpers/media-server'
 
 /*
@@ -117,6 +118,31 @@ function hls(folder: string, size: string): string[] {
   ]
 }
 
+/** The picture (v) or the sound (a) of a stream alone, as a list of its own. */
+function halfOf(list: string, half: 'v' | 'a', folder: string, name: string): string[] {
+  return [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    '-i',
+    list,
+    '-map',
+    `0:${half}`,
+    '-c',
+    'copy',
+    '-f',
+    'hls',
+    '-hls_time',
+    '1',
+    '-hls_playlist_type',
+    'vod',
+    '-hls_segment_filename',
+    join(folder, `${name}-%d.ts`),
+    join(folder, `${name}.m3u8`)
+  ]
+}
+
 /** A WebM file of FILE_FRAMES pictures without sound, in this encoding. */
 function webm(encoder: string, file: string): string[] {
   return [
@@ -145,7 +171,8 @@ function pageOf(video: string): string {
 
 /** Makes every file the cases ask for, with the bundled ffmpeg. */
 async function makeMedia(media: string): Promise<void> {
-  for (const name of ['v240', 'v120', 'dash']) mkdirSync(join(media, name), { recursive: true })
+  for (const name of ['v240', 'v120', 'dash', 'halves'])
+    mkdirSync(join(media, name), { recursive: true })
   await Promise.all([
     // MP4 can hold the picture of the first and not of the second.
     run(FFMPEG, webm('libvpx-vp9', join(media, 'vp9.webm'))),
@@ -166,6 +193,23 @@ async function makeMedia(media: string): Promise<void> {
     '#EXTM3U\n' +
       '#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=320x240\nv240/index.m3u8\n' +
       '#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=160x120\nv120/index.m3u8\n'
+  )
+  // The same stream with its sound in a list of its own: the list of each quality is silent.
+  const halves = join(media, 'halves')
+  const [large, small] = ['v240', 'v120'].map((name) => join(media, name, 'index.m3u8'))
+  await Promise.all([
+    run(FFMPEG, halfOf(large, 'v', halves, 'p240')),
+    run(FFMPEG, halfOf(small, 'v', halves, 'p120')),
+    run(FFMPEG, halfOf(large, 'a', halves, 'sound'))
+  ])
+  await writeFile(
+    join(halves, 'master.m3u8'),
+    '#EXTM3U\n' +
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="snd",NAME="One",DEFAULT=YES,URI="sound.m3u8"\n' +
+      '#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=320x240,CODECS="avc1.64000d,mp4a.40.2",AUDIO="snd"\n' +
+      'p240.m3u8\n' +
+      '#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=160x120,CODECS="avc1.64000a,mp4a.40.2",AUDIO="snd"\n' +
+      'p120.m3u8\n'
   )
   // The pieces of v240 in a playlist that does not end: a live stream to yt-dlp.
   const pieces = readFileSync(join(media, 'v240', 'index.m3u8'), 'utf8')
@@ -437,6 +481,33 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
         generic: true,
         several: true
       })
+    },
+    CASE_MS
+  )
+
+  it(
+    'gives a browser the whole stream, with its sound, after the player went up to another quality',
+    async () => {
+      const { engine, seen } = shared
+      const page = server.url + 'empty.html'
+      const own = (name: string): string => `${server.url}halves/${name}.m3u8`
+      const browser = joinSides(page, (url, extra) => engine.ask(url, extra))
+      await browser.media.loaded(TAB_ID, page)
+      for (const name of ['master', 'p120', 'sound']) await browser.stream(own(name))
+      await browser.media.moved(TAB_ID, `${page}?t=95`)
+      await browser.stream(own('p240'))
+
+      const button = { frameId: 0, frameUrl: page, src: null, player: 'one' } as const
+      const list = await browser.find(button)
+
+      expect(list.ok && list.lines.map((line) => line.split(' ')[0])).toEqual(['240p', '120p'])
+      expect(await browser.pick(list)).toBe(own('master'))
+      const { url, format, headers } = browser.picked[0]
+      const id = await engine.start({ ...spec(url, 'whole.mp4', format ?? ''), headers })
+      expect(await seen.outcome(id)).toMatchObject({ type: 'done' })
+      const file = join(downloads, 'whole.mp4')
+      expect((await streamsOf(file)).sort()).toEqual(['audio', 'video'])
+      expect(await framesOf(file)).toBe(FRAMES)
     },
     CASE_MS
   )

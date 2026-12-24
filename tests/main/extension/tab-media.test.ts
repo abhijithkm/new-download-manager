@@ -247,19 +247,45 @@ describe('an address that changes without a load', () => {
   }
   const named = (name: string): ResponseLike => stream(`https://cdn.test/${name}.m3u8`)
 
-  it.each(['https://a.test/watch?v=2', 'https://a.test/watch?v=1#x'])(
-    'tells what was noted before it from what is noted after it: %s',
-    async (address) => {
-      await tabs.loaded(5, FROM)
+  it.each<[string, string]>([
+    [FROM, 'https://a.test/watch?v=2'],
+    [FROM, 'https://a.test/watch?v=1&t=95'],
+    [FROM, 'https://a.test/watch'],
+    [FROM, 'https://a.test/watch?v=2#t=95'],
+    // A page made by a script can name what it shows after the "#".
+    [FROM, `${FROM}#/clip/2`],
+    [FROM, `${FROM}#!clip`],
+    [`${FROM}#/clip/1`, `${FROM}#/clip/2`]
+  ])(
+    'tells what was noted before it from what is noted after it: from %s to %s',
+    async (from, to) => {
+      await tabs.loaded(5, from)
       await see(named('a'), named('b'))
       expect(await streams()).toBe('a b')
 
-      await tabs.moved(5, address)
+      await tabs.moved(5, to)
       await see(named('c'))
 
       expect(await streams()).toBe('(a) (b) c')
     }
   )
+
+  it.each<[string, string]>([
+    [FROM, `${FROM}#`],
+    [FROM, `${FROM}#t=95`],
+    [FROM, `${FROM}#comments/3`],
+    [`${FROM}#t=95`, FROM],
+    [`${FROM}#/clip/1`, `${FROM}#t=95`]
+  ])('is no news when only a place in the page is named: from %s to %s', async (from, to) => {
+    await tabs.loaded(5, from)
+    await see(named('a'), named('b'))
+
+    await tabs.moved(5, to)
+    await see(named('c'))
+
+    expect(await streams()).toBe('a b c')
+    expect((await tabs.read(5)).address).toBe(to)
+  })
 
   it('makes a stream that is seen again a new one, after those already seen since', async () => {
     await tabs.loaded(5, FROM)
@@ -287,16 +313,18 @@ describe('an address that changes without a load', () => {
     ])
   })
 
-  it('gives a new stream the place of the oldest from before, while there is one', async () => {
+  it('gives a new stream the place of the oldest from before but the very first, which stays', async () => {
     await tabs.loaded(5, FROM)
     for (let i = 1; i <= MAX_STREAMS; i++) await see(named(`a${i}`))
     await tabs.moved(5, 'https://a.test/watch?v=2')
-    await see(named('a1'), named('b1'))
-    expect(await streams()).toBe('(a3) (a4) (a5) (a6) (a7) (a8) a1 b1')
+    await see(named('b1'))
+    expect(await streams()).toBe('(a1) (a3) (a4) (a5) (a6) (a7) (a8) b1')
+    await see(named('a1'), named('b2'))
+    expect(await streams()).toBe('(a3) (a5) (a6) (a7) (a8) b1 a1 b2')
 
-    for (let i = 2; i <= MAX_STREAMS; i++) await see(named(`b${i}`))
+    for (let i = 3; i <= MAX_STREAMS; i++) await see(named(`b${i}`))
 
-    expect(await streams()).toBe('a1 b1 b2 b3 b4 b5 b6 b7')
+    expect(await streams()).toBe('(a3) b1 a1 b2 b3 b4 b5 b6')
   })
 
   it('is still known to a worker that was ended and started again', async () => {
