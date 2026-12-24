@@ -1307,9 +1307,8 @@ Settled while building the app's half of video (sections 5.3, 7.4, 9):
   daily builds of FFmpeg's development branch; a build with a version number
   pins better.
 - Size: the unpacked app folder is about 708 MB, of which its tools folder
-  is about 335 MB (measured). The installer of the next release is larger
-  than 0.2.0's by the three new programs, by an estimate of 100 to 140 MB;
-  none has been built with them yet.
+  is about 335 MB (measured). The installer of 0.3.0, the first with the
+  three new programs, is 239 MB, against 123 MB for 0.2.0.
 - One MP4, always: `--merge-output-format mp4 --remux-video mp4`. A rare
   stream whose sound or picture MP4 cannot hold fails with a plain reason
   rather than landing as another kind of file.

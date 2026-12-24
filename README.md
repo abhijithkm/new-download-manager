@@ -17,7 +17,7 @@ in [download-manager-design.md](download-manager-design.md).
 Download `download-manager-<version>-setup.exe` from the
 [latest release](https://github.com/abhijithkm/new-download-manager/releases/latest) and run it.
 It installs for the current user and needs nothing else on the computer. Browser capture and video
-need a version newer than 0.2.0.
+need 0.3.0 or newer.
 
 The installer is not signed, so Windows SmartScreen asks before running it: choose **More info**,
 then **Run anyway**. Each release lists the SHA-256 of its installer, to compare with the file
@@ -269,7 +269,7 @@ this list once in each browser:
 
 Once, in any one browser: leave the browser open while the app installs an update (**Restart and
 update**). The update goes through, and the extension's button says it is connected again within
-a minute of the app coming back. No check here has run a real installer, so this one counts.
+a minute of the app coming back. No check here has installed a real update, so this one counts.
 
 The design's list also names three video checks in the browser: a direct video, an HLS stream and
 a protected video. They wait for the button over the video player, which comes with the next
@@ -424,8 +424,7 @@ page with one it saves the page itself.
 ### Check video by hand
 
 The tests use media they make on this computer and never reach a video site. Go through this list
-once with an installed app newer than 0.2.0 (see [Build the installer](#build-the-installer)), and
-again after a change to the video engine:
+once with an installed app, version 0.3.0 or newer, and again after a change to the video engine:
 
 1. With **Preferred quality** at 1080p, paste the address of a YouTube video page. The list shows
    its qualities, with 1080p chosen first. Download it in 1080p: one MP4 file with picture and
@@ -517,8 +516,8 @@ This makes three files in `dist`:
   find out whether a newer version exists.
 
 The video programs make the app much larger. Unpacked (`dist\win-unpacked`), the app folder is
-about 708 MB, of which its tools folder `resources\bin` is about 335 MB. The installer of the
-next release is larger than 0.2.0's by the three new programs: yt-dlp, FFmpeg and Deno.
+about 708 MB, of which its tools folder `resources\bin` is about 335 MB. The installer of 0.3.0 is
+239 MB, against 123 MB for 0.2.0, which came without yt-dlp, FFmpeg and Deno.
 
 The packing step stops with "could not open file" when the path of the project folder is longer
 than about 170 characters. Move the project to a shorter path, or map the folder above it to a
@@ -543,7 +542,7 @@ new version.
 3. Make the release. The tag is the version with a `v` in front, and all three files go in:
 
    ```powershell
-   gh release create v0.2.0 dist/download-manager-0.2.0-setup.exe dist/download-manager-0.2.0-setup.exe.blockmap dist/latest.yml --title "Download manager 0.2.0" --notes "What changed"
+   gh release create v0.3.0 dist/download-manager-0.3.0-setup.exe dist/download-manager-0.3.0-setup.exe.blockmap dist/latest.yml --title "Download Manager 0.3.0" --notes "What changed"
    ```
 
 A release without `latest.yml` is invisible to installed apps. A draft or a pre-release is not
