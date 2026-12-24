@@ -551,7 +551,11 @@ section 11). Calls:
   engine also deletes an MP4 that stands beside its original, and it is made
   again; at worst that repeats a step that was done. The MP4 of a pair of
   picture and sound is made under another name first, so one that stands
-  beside those two parts is whole and stays.
+  beside those two parts is whole and stays. When the video's address ends
+  in capitals, `.MOV` for one, `yt-dlp` leaves that ending in the MP4's name
+  (`<12 digits>.MOV.mp4`), so for a video that is one file the engine takes
+  that name too, before such a run and at the end, and the row fails when
+  more than one file could be the video.
 - Pause ends the job's program and everything it started
   (`taskkill /t /f`). A video that is just being moved out at that moment is
   finished, and its row ends as done. Resume starts the program again, and
@@ -1135,12 +1139,12 @@ What covers the app's half of video, as built:
 - A test against the real programs, skipped unless the four programs are in
   `resources\bin`. The bundled `ffmpeg.exe` makes its media from its own
   test picture and tone: HLS streams at two sizes with a list naming both,
-  a live stream, a DASH stream, a short MP4 file, two short WebM files,
-  pages with a `<video>` element and a page without one, served from
-  `127.0.0.1`; it opens no internet address. Its cases: the HLS list offers
-  its two sizes, the larger first; the larger one, fetched over several
-  connections, becomes one MP4 and its work folder goes; picture and sound
-  of the DASH stream are one choice and are joined into one MP4; pause ends
+  a live stream, a DASH stream, a short MP4 file, two short WebM files, a
+  short `.MOV` file, pages with a `<video>` element and a page without one,
+  served from `127.0.0.1`; it opens no internet address. Its cases: the HLS
+  list offers its two sizes, the larger first; the larger one, fetched over
+  several connections, becomes one MP4 and its work folder goes; picture
+  and sound of the DASH stream are one choice and are joined into one MP4; pause ends
   the program and what it started and keeps the work folder, and resume
   finishes the file;
   cancel and discard leave nothing; a file name in Cyrillic and Japanese is
@@ -1160,16 +1164,18 @@ What covers the app's half of video, as built:
   file (the finished video's pictures are counted); a stream whose program
   was ended before the last step still becomes an MP4; a WebM file that MP4
   cannot hold fails each time and is kept, and one whose program was ended
-  with an MP4 beside it, half made or whole, becomes a whole MP4; a title
-  and a folder that look like variables, with `$`, `%` and `'` in them, are
+  with an MP4 beside it, half made or whole, becomes a whole MP4; a video
+  whose address ends in `.MOV` becomes an MP4, also after a half-made one,
+  and one in `.WEBM` that MP4 cannot hold fails each time too; a title and
+  a folder that look like variables, with `$`, `%` and `'` in them, are
   kept exactly; and a stream of eight pieces stays near a speed limit. With
   stand-ins: a file that has the video's name, also one that takes it
   between two tries, is left alone; the five more tries; a pause, a removal
   and a quit while the file is moved out; what is deleted before a run that
-  carries on;
-  nothing started after a quit; `taskkill` and `tasklist` from the system
-  folder; the reasons for network trouble, and which reason counts after a
-  refused first request.
+  carries on; which files are taken for the finished video, never a part of
+  a pair and none where two could be meant; nothing started after a quit;
+  `taskkill` and `tasklist` from the system folder; the reasons for network
+  trouble, and which reason counts after a refused first request.
 - A rehearsal on the unpacked build on 2026-12-23, by a script kept outside
   the repository, with a data folder and a download folder of its own and
   media on `127.0.0.1`. Every check passed. It showed:

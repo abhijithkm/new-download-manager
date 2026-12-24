@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { extname, join, resolve } from 'node:path'
 import type { EngineEvent, EngineJobSpec } from '../../src/main/engine/engine'
 import {
   inspectArgs,
@@ -47,7 +47,8 @@ const SLOWER_PIECE_MS = 2000
 /** The streams of the cases: eight pieces of one second, 25 pictures each. */
 const PIECES = 8
 const FRAMES = PIECES * 25
-const WEBM_FRAMES = 75
+/** The single files of the cases: three seconds. */
+const FILE_FRAMES = 75
 
 type EventOf<T extends EngineEvent['type']> = Extract<EngineEvent, { type: T }>
 type Outcome = EventOf<'done'> | EventOf<'failed'>
@@ -113,7 +114,7 @@ function hls(folder: string, size: string): string[] {
   ]
 }
 
-/** A WebM file of WEBM_FRAMES pictures without sound, in this encoding. */
+/** A WebM file of FILE_FRAMES pictures without sound, in this encoding. */
 function webm(encoder: string, file: string): string[] {
   return [
     '-hide_banner',
@@ -134,6 +135,11 @@ function webm(encoder: string, file: string): string[] {
   ]
 }
 
+/** The page that shows this one file. Its name keeps vp8.webm and vp8.WEBM apart on Windows. */
+function pageOf(video: string): string {
+  return `${/[A-Z]$/.test(video) ? 'capitals' : 'small'}-${video}.html`
+}
+
 /** Makes every file the cases ask for, with the bundled ffmpeg. */
 async function makeMedia(media: string): Promise<void> {
   for (const name of ['v240', 'v120', 'dash']) mkdirSync(join(media, name), { recursive: true })
@@ -149,7 +155,8 @@ async function makeMedia(media: string): Promise<void> {
       [...source('320x240', 8), '-f', 'dash', '-seg_duration', '1', 'manifest.mpd'],
       join(media, 'dash')
     ),
-    run(FFMPEG, [...source('320x240', 3), '-movflags', '+faststart', join(media, 'clip.mp4')])
+    run(FFMPEG, [...source('320x240', 3), '-movflags', '+faststart', join(media, 'clip.mp4')]),
+    run(FFMPEG, [...source('320x240', 3), join(media, 'IMG_1.MOV')])
   ])
   await writeFile(
     join(media, 'master.m3u8'),
@@ -166,10 +173,11 @@ async function makeMedia(media: string): Promise<void> {
     join(media, 'page.html'),
     '<!DOCTYPE html>\n<html><body><video src="clip.mp4" controls></video></body></html>\n'
   )
-  for (const name of ['vp8', 'vp9']) {
+  // Windows finds vp8.webm under the address in capitals too.
+  for (const name of ['vp8.webm', 'vp8.WEBM', 'vp9.webm', 'IMG_1.MOV']) {
     await writeFile(
-      join(media, `${name}.html`),
-      `<!DOCTYPE html>\n<html><body><video src="${name}.webm" controls></video></body></html>\n`
+      join(media, pageOf(name)),
+      `<!DOCTYPE html>\n<html><body><video src="${name}" controls></video></body></html>\n`
     )
   }
   await writeFile(
@@ -627,15 +635,15 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
     CASE_MS
   )
 
-  it(
-    'fails each time for a file MP4 cannot hold, and keeps what it fetched',
-    async () => {
+  it.each(['webm', 'WEBM'])(
+    'fails each time for a file MP4 cannot hold, and keeps what it fetched (.%s)',
+    async (ending) => {
       const { engine, seen } = shared
-      const url = server.url + 'vp8.html'
+      const url = server.url + pageOf(`vp8.${ending}`)
       const found = await choicesAt(engine, url)
       const job = spec(url, 'vp8.mp4', found.choices[0].format)
       const file = join(downloads, 'vp8.mp4')
-      const original = madeFileFor(file).replace(/mp4$/, 'webm')
+      const original = madeFileFor(file).replace(/mp4$/, ending)
       for (const continuePartial of [false, true]) {
         const id = await engine.start({ ...job, continuePartial })
         expect(await seen.outcome(id)).toEqual({
@@ -650,29 +658,52 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
     CASE_MS
   )
 
-  it.each([
-    ['half made', 0.5],
-    ['whole', 1]
-  ])(
-    'makes a whole MP4 when the program was ended with one that is %s beside the original',
-    async (_, share) => {
+  it(
+    'makes an MP4 of a file whose address ends in capitals',
+    async () => {
       const { engine, seen } = shared
-      const url = server.url + 'vp9.html'
+      const url = server.url + pageOf('IMG_1.MOV')
       const found = await choicesAt(engine, url)
-      const file = join(downloads, 'vp9.mp4')
-      const made = madeFileFor(file)
-      const original = made.replace(/mp4$/, 'webm')
+      const id = await engine.start(spec(url, 'phone.mp4', found.choices[0].format))
+      const file = join(downloads, 'phone.mp4')
+      expect(await seen.outcome(id)).toEqual({
+        type: 'done',
+        jobId: id,
+        filePath: file,
+        totalBytes: statSync(file).size
+      })
+      expect(isMp4(file)).toBe(true)
+      expect(await framesOf(file)).toBe(FILE_FRAMES)
+      expect(readdirSync(downloads)).toEqual(['phone.mp4'])
+    },
+    CASE_MS
+  )
+
+  it.each([
+    ['half made', 'vp9.webm', 'mp4', 0.5],
+    ['whole', 'vp9.webm', 'mp4', 1],
+    ['half made', 'IMG_1.MOV', 'MOV.mp4', 0.5]
+  ])(
+    'makes a whole MP4 when the program was ended with one that is %s beside the original %s',
+    async (_, video, ending, share) => {
+      const { engine, seen } = shared
+      const url = server.url + pageOf(video)
+      const found = await choicesAt(engine, url)
+      const file = join(downloads, 'again.mp4')
+      const stem = madeFileFor(file).slice(0, -'.mp4'.length)
+      const original = stem + extname(video)
+      const made = `${stem}.${ending}`
       mkdirSync(workFolderFor(file), { recursive: true })
-      await writeFile(original, readFileSync(join(media, 'vp9.webm')))
+      await writeFile(original, readFileSync(join(media, video)))
       await run(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-i', original, '-c', 'copy', made])
       const mp4 = readFileSync(made)
       await writeFile(made, mp4.subarray(0, mp4.length * share))
       const id = await engine.start({
-        ...spec(url, 'vp9.mp4', found.choices[0].format),
+        ...spec(url, 'again.mp4', found.choices[0].format),
         continuePartial: true
       })
       expect(await seen.outcome(id)).toMatchObject({ type: 'done', filePath: file })
-      expect(await framesOf(file)).toBe(WEBM_FRAMES)
+      expect(await framesOf(file)).toBe(FILE_FRAMES)
       expect(existsSync(workFolderFor(file))).toBe(false)
     },
     CASE_MS

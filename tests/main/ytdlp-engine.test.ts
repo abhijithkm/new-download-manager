@@ -138,6 +138,28 @@ async function make(s: Setup, bytes = 1234, fileName = 'My clip.mp4'): Promise<s
   return made
 }
 
+/** A quality that is one file, and one that is a picture and a sound. */
+const SINGLE = { videoFormat: '0' }
+const PAIR = { videoFormat: '137+140' }
+
+type Leave = (s: Setup) => Promise<void>
+
+/** Leaves files with yt-dlp's own neutral name and these endings in the work folder. */
+function leaving(...endings: string[]): Leave {
+  return async (s) => {
+    await mkdir(workFolder(s), { recursive: true })
+    const stem = path.join(workFolder(s), path.basename(workFolder(s)))
+    for (const ending of endings) await writeFile(`${stem}.${ending}`, ending)
+  }
+}
+
+/** The endings of the files in the work folder. */
+function endingsIn(s: Setup): string[] {
+  return readdirSync(workFolder(s))
+    .map((name) => name.slice(name.indexOf('.') + 1))
+    .sort()
+}
+
 /** An error of the file system with this code. */
 function fileError(code: string): Error {
   return Object.assign(new Error(`${code}: raw words of the file system`), { code })
@@ -395,6 +417,77 @@ describe('the end of a run', () => {
     expect(s.engine.has(id)).toBe(false)
     expect(notedPids(s)).toEqual([])
     expect(s.engine.busy()).toBe(false)
+  })
+
+  // yt-dlp takes the old ending off only when it has no capital letter.
+  it.each(['MOV', 'WEBM', 'Mov', 'V2', 'fLv'])(
+    'takes the MP4 of a file whose ending is %s',
+    async (ending) => {
+      const s = await setup()
+      await ready(s)
+      const { id, run } = await startJob(s, SINGLE)
+      await leaving(`${ending}.mp4`)(s)
+      run.end(0)
+      await until(() => jobEvents(s).length > 0)
+      const filePath = finalFile(s)
+      expect(jobEvents(s)).toEqual([
+        { type: 'done', jobId: id, filePath, totalBytes: ending.length + 4 }
+      ])
+      expect(readFileSync(filePath, 'utf8')).toBe(`${ending}.mp4`)
+      expect(existsSync(workFolder(s))).toBe(false)
+    }
+  )
+
+  it.each([
+    ['the parts of a pair', PAIR, ['f1.MOV', 'f2.M4A']],
+    ['a part that is an MP4', PAIR, ['f1.mp4', 'f2.m4a']],
+    ['a part whose number has capitals', PAIR, ['fHD.mp4']],
+    ['what may be made of a part', PAIR, ['f1.MOV.mp4']],
+    // The joined file of a pair always has the one name.
+    ['an MP4 with another name, for a pair', PAIR, ['MOV.mp4']],
+    ['files with the names of parts, for one file', SINGLE, ['f1.MOV', 'f1.MOV.mp4', 'f1.mp4']],
+    ['files yt-dlp was still making', SINGLE, ['MOV.temp.mp4', 'temp.mp4']],
+    ['an original', SINGLE, ['MOV']],
+    ['two that could be meant', SINGLE, ['MOV.mp4', 'mp4']],
+    ['two that could be meant, both with capitals', SINGLE, ['MOV.mp4', 'WEBM.mp4']]
+  ])('fails and leaves all as it is when there is only %s', async (_, format, endings) => {
+    const s = await setup()
+    await ready(s)
+    const { id, run } = await startJob(s, format)
+    await leaving(...endings)(s)
+    run.end(0)
+    await until(() => jobEvents(s).length > 0)
+    expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: id, reason: FAILED }])
+    expect(existsSync(finalFile(s))).toBe(false)
+    expect(endingsIn(s)).toEqual(endings)
+  })
+
+  it('takes the joined file of a pair, and none of its parts', async () => {
+    const s = await setup()
+    await ready(s)
+    const { run } = await startJob(s, PAIR)
+    await leaving('f1.MOV', 'f2.M4A', 'fHD.mp4', 'mp4')(s)
+    run.end(0)
+    await until(() => jobEvents(s).length > 0)
+    expect(jobEvents(s)).toMatchObject([{ type: 'done', totalBytes: 3 }])
+    expect(readFileSync(finalFile(s), 'utf8')).toBe('mp4')
+  })
+
+  it('looks at no file with another name, and at none outside the work folder', async () => {
+    const s = await setup()
+    await ready(s)
+    const { id, run } = await startJob(s, SINGLE)
+    const parts = path.dirname(workFolder(s))
+    const others = [
+      path.join(workFolder(s), 'other.MOV.mp4'),
+      path.join(parts, `${path.basename(workFolder(s))}.MOV.mp4`),
+      path.join(s.downloads, `${path.basename(workFolder(s))}.MOV.mp4`)
+    ]
+    for (const file of others) await writeFile(file, 'a file of the owner')
+    run.end(0)
+    await until(() => jobEvents(s).length > 0)
+    expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: id, reason: FAILED }])
+    for (const file of others) expect(readFileSync(file, 'utf8')).toBe('a file of the owner')
   })
 
   it('never touches a file the output names', async () => {
@@ -820,8 +913,6 @@ describe('carrying on with a stream', () => {
   /** A fetched piece, and the part of a file that does not come in pieces. */
   const KEPT = ['x.f1.m4a.part', 'x.mp4.part-Frag7']
 
-  type Leave = (s: Setup) => Promise<void>
-
   const leaveParts: Leave = async (s) => {
     await mkdir(workFolder(s), { recursive: true })
     for (const name of [NOTE, JOINED, ...KEPT]) {
@@ -829,46 +920,32 @@ describe('carrying on with a stream', () => {
     }
   }
 
-  /** Leaves files with yt-dlp's own neutral name and these endings. */
-  function leaving(...endings: string[]): Leave {
-    return async (s) => {
-      await mkdir(workFolder(s), { recursive: true })
-      const stem = path.join(workFolder(s), path.basename(workFolder(s)))
-      for (const ending of endings) await writeFile(`${stem}.${ending}`, 'x')
-    }
-  }
-
-  /** The endings of the files in the work folder. */
-  function endingsIn(s: Setup): string[] {
-    return readdirSync(workFolder(s))
-      .map((name) => name.slice(name.indexOf('.') + 1))
-      .sort()
-  }
-
   /** A paused job with these files in its work folder. */
-  async function pausedJob(s: Setup, leave = leaveParts): Promise<string> {
-    const { id } = await startJob(s)
+  async function pausedJob(s: Setup, leave = leaveParts, format = PAIR): Promise<string> {
+    const { id } = await startJob(s, format)
     await s.engine.pause(id)
     await leave(s)
     return id
   }
 
+  type Go = (s: Setup, leave?: Leave, format?: { videoFormat: string }) => Promise<unknown>
+
   /** The ways a program is started on what an earlier one left, and how many programs ran then. */
-  const ways: Array<[string, number, (s: Setup, leave?: Leave) => Promise<unknown>]> = [
+  const ways: Array<[string, number, Go]> = [
     [
       'a start that carries on',
       2,
-      async (s, leave = leaveParts) => {
+      async (s, leave = leaveParts, format = PAIR) => {
         await leave(s)
-        await s.engine.start(spec(s.downloads, { continuePartial: true }))
+        await s.engine.start(spec(s.downloads, { ...format, continuePartial: true }))
       }
     ],
-    ['a resume', 3, async (s, leave) => s.engine.resume(await pausedJob(s, leave))],
+    ['a resume', 3, async (s, ...left) => s.engine.resume(await pausedJob(s, ...left))],
     [
       'a restart',
       3,
-      async (s, leave = leaveParts) => {
-        const { run } = await startJob(s)
+      async (s, leave = leaveParts, format = PAIR) => {
+        const { run } = await startJob(s, format)
         await leave(s)
         run.end(1)
       }
@@ -908,30 +985,78 @@ describe('carrying on with a stream', () => {
     expect(endingsIn(s)).toEqual(['webm'])
   })
 
+  it.each(ways)('does so when the ending has capitals before %s', async (_, runs, go) => {
+    const s = await setup()
+    await ready(s)
+    await go(s, leaving('MOV', 'MOV.mp4'), SINGLE)
+    await until(() => s.fake.runs.length === runs)
+    expect(endingsIn(s)).toEqual(['MOV'])
+  })
+
   it.each([
-    ['alone', ['mp4']],
-    // On Windows this is the same name as the one in small letters.
-    ['alone, with its ending in capitals', ['MP4']],
-    ['beside the parts of a pair', ['f1.webm', 'f2.webm', 'mp4']],
-    ['beside unfinished files', ['f1.webm.part', 'mp4', 'part', 'temp.mp4', 'webm.part']]
-  ])('keeps an MP4 that stands %s', async (_, endings) => {
+    [['MOV', 'MOV.mp4', 'mp4'], ['MOV']],
+    [['MOV.mp4', 'webm'], ['webm']],
+    [['fLv', 'fLv.mp4'], ['fLv']],
+    // An address can end like yt-dlp's unfinished files, whose own names have one more dot.
+    [['PART', 'PART.mp4'], ['PART']],
+    [['mp4', 'part'], ['part']],
+    [['mp4', 'ytdl'], []]
+  ])('forgets every MP4 while an original is there: %j', async (endings, left) => {
     const s = await setup()
     await ready(s)
     await leaving(...endings)(s)
-    await startJob(s, { continuePartial: true })
+    await startJob(s, { ...SINGLE, continuePartial: true })
+    expect(endingsIn(s)).toEqual(left)
+  })
+
+  it.each(ways)('gives a whole MP4 the name yt-dlp looks for before %s', async (_, runs, go) => {
+    const s = await setup()
+    await ready(s)
+    await go(s, leaving('MOV.mp4'), SINGLE)
+    await until(() => s.fake.runs.length === runs)
+    expect(endingsIn(s)).toEqual(['mp4'])
+    expect(readFileSync(madeFileFor(finalFile(s)), 'utf8')).toBe('MOV.mp4')
+  })
+
+  it.each([
+    ['alone', SINGLE, ['mp4']],
+    // On Windows this is the same name as the one in small letters.
+    ['alone, with its ending in capitals', SINGLE, ['MP4']],
+    ['beside another that could be meant', SINGLE, ['MOV.mp4', 'mp4']],
+    ['beside the parts of a pair', PAIR, ['f1.webm', 'f2.webm', 'mp4']],
+    ['beside the parts of a pair in capitals', PAIR, ['f1.MOV', 'f2.M4A', 'fHD.mp4', 'mp4']],
+    ['beside unfinished files', PAIR, ['f1.webm.part', 'mp4', 'mp4.part', 'temp.mp4', 'webm.part']]
+  ])('keeps an MP4 that stands %s', async (_, format, endings) => {
+    const s = await setup()
+    await ready(s)
+    await leaving(...endings)(s)
+    await startJob(s, { ...format, continuePartial: true })
     expect(endingsIn(s)).toEqual(endings)
   })
 
-  it('starts nothing when an MP4 beside the file it is made of cannot be deleted', async () => {
+  it('takes no part of a pair for its MP4 when it carries on', async () => {
     const s = await setup()
     await ready(s)
-    await leaving('mp4', 'webm')(s)
+    await leaving('f1.MOV', 'f1.MOV.mp4', 'fHD.mp4')(s)
+    await startJob(s, { ...PAIR, continuePartial: true })
+    expect(endingsIn(s)).toEqual(['f1.MOV', 'f1.MOV.mp4', 'fHD.mp4'])
+  })
+
+  it.each([
+    ['mp4', 'webm'],
+    ['MOV', 'MOV.mp4'],
+    // The file that tells the MP4 may be half made must not go first.
+    ['mp4', 'ytdl']
+  ])('starts nothing when the MP4 of %s and %s cannot be deleted', async (...endings) => {
+    const s = await setup()
+    await ready(s)
+    await leaving(...endings)(s)
     vi.mocked(unlink).mockRejectedValueOnce(fileError('EBUSY'))
-    await expect(s.engine.start(spec(s.downloads, { continuePartial: true }))).rejects.toThrow(
-      FAILED
-    )
+    const again = spec(s.downloads, { ...SINGLE, continuePartial: true })
+    await expect(s.engine.start(again)).rejects.toThrow(FAILED)
+    expect(vi.mocked(unlink).mock.lastCall?.[0]).toMatch(/\.mp4$/)
     expect(s.fake.runs).toHaveLength(1)
-    expect(endingsIn(s)).toEqual(['mp4', 'webm'])
+    expect(endingsIn(s)).toEqual(endings)
   })
 
   it('forgets a joined file whose note is gone, when its pieces are there', async () => {

@@ -24,6 +24,7 @@ const TYPES: Record<string, string> = {
   '.mp4': 'video/mp4',
   '.m4s': 'video/mp4',
   '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
   '.html': 'text/html; charset=utf-8'
 }
 
