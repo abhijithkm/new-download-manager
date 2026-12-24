@@ -100,8 +100,32 @@ const NOT_READ = 'The site\'s video could not be read. Try "Update video engine"
 const FAILED = 'Video download failed'
 /** The reasons that are certain. */
 const DEFINITE = [PROTECTED, LOGIN, LIVE]
+/** So much of yt-dlp's own words is shown. */
+const SHOWN_LENGTH = 200
+/** So much of them is searched for a login: any that begins in the part shown, five times encoded. */
+const READ_LENGTH = 4096
 /** A cookie's value of this length gives a login away by itself, unless it is a plain word. */
 const TELLING_LENGTH = 8
+const PLAIN_WORD = /^[a-z]{1,39}$/
+/** Of a longer value its start is looked for. No plain word is that long. */
+const START_LENGTH = 40
+/** How often encodings are undone. An address is encoded once more for each address it stands in. */
+const ROUNDS = 5
+
+const NEXT = '%[89AB][\\dA-F]'
+/** Percent-encoded characters: one to four bytes each, as UTF-8 allows them. */
+const PERCENT = new RegExp(
+  '(?:%[0-7][\\dA-F]' +
+    `|%(?:C[2-9A-F]|D[\\dA-F])${NEXT}` +
+    `|%(?:E0%[AB][\\dA-F]|E[1-9A-CEF]${NEXT}|ED%[89][\\dA-F])${NEXT}` +
+    `|%(?:F0%[9AB][\\dA-F]|F[1-3]${NEXT}|F4%8[\\dA-F])${NEXT}${NEXT})+`,
+  'gi'
+)
+/** How JSON and Python write a character that cannot stand in quotation marks as it is. */
+const ESCAPE = /\\(?:u([\dA-Fa-f]{4})|x([\dA-Fa-f]{2})|([bfnrt/"'\\]))/g
+const SIGNS: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }
+/** What is left of a code that was cut is shorter than this. */
+const CUT_CODE_LENGTH = 24
 
 /**
  * What yt-dlp says last when it gives a stream up; the second often when several pieces come at
@@ -166,30 +190,74 @@ export function isLostPiece(errorLine: string): boolean {
   return LOST_PIECE.test(wordsOf(errorLine))
 }
 
-/**
- * Whether the text stands in the words with no letter, digit or underscore right before or after
- * it. The end of a code is none of these: Python writes a tab as \t, an address has %3D for "=".
- */
-function holdsWord(words: string, text: string): boolean {
-  if (!words.includes(text)) return false
-  const literal = text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
-  const start = '(?:(?<![\\p{L}\\p{N}_])|(?<=\\\\[nrt]|%[\\dA-Fa-f]{2}))'
-  return new RegExp(`${start}${literal}(?![\\p{L}\\p{N}_])`, 'u').test(words)
+function withoutEscape(_: string, u?: string, x?: string, sign = ''): string {
+  const code = u ?? x
+  return code === undefined ? (SIGNS[sign] ?? sign) : String.fromCharCode(parseInt(code, 16))
 }
 
 /**
- * Whether yt-dlp's words hold a cookie of the login, as it is or as an address has it. A short
- * value ("1", "en") or a plain word ("available") stands in many a sentence: it counts only when
- * the cookie's name is there too.
+ * The text as it is, then with its encodings undone one after the other, until none is left. Half
+ * a character becomes the sign for an unknown one everywhere, as it does in an address.
+ */
+function formsOf(text: string): string[] {
+  const forms = [text.toWellFormed()]
+  for (let round = 0; round < ROUNDS; round++) {
+    const before = forms[forms.length - 1]
+    // Kept too: the end of a folder's name can look like an escape (C:\bin%2Fx).
+    const half = before.replace(PERCENT, (codes) => decodeURIComponent(codes))
+    const after = half.replace(ESCAPE, withoutEscape).toWellFormed()
+    if (after === before) break
+    forms.push(half, after)
+  }
+  return forms
+}
+
+function bare(text: string): string {
+  return formsOf(text).at(-1) ?? text
+}
+
+/** The start of bare(value). Of a long value only as much is decoded as that takes. */
+function bareStart(value: string, size = 400): string {
+  if (value.length <= size) return bare(value).slice(0, START_LENGTH)
+  // What the cut left of a code is no part of the value.
+  const start = bare(value.slice(0, size)).slice(0, -CUT_CODE_LENGTH)
+  return start.length < START_LENGTH ? bareStart(value, size * 2) : start.slice(0, START_LENGTH)
+}
+
+/**
+ * Whether the text stands there with no letter, digit or underscore right before or after it. An
+ * empty text, the name of a cookie without one, always does.
+ */
+function holdsWord(words: string, text: string): boolean {
+  if (text === '') return true
+  for (let at = words.indexOf(text); at !== -1; at = words.indexOf(text, at + 1)) {
+    const end = at + text.length
+    // Some letters take two places.
+    const before = [...words.slice(Math.max(0, at - 2), at)].at(-1) ?? ''
+    const after = [...words.slice(end, end + 2)].at(0) ?? ''
+    if (!/[\p{L}\p{N}_]/u.test(`${before} ${after}`)) return true
+  }
+  return false
+}
+
+/**
+ * Whether yt-dlp's words hold a cookie of the login, however the two are encoded. A short value
+ * ("1", "en") or a plain word ("available") stands in many a sentence: it counts only as a word of
+ * its own, and when the cookie's name is one there too. Any other counts wherever it stands.
  */
 function quotesLogin(words: string, login: SiteCookie[]): boolean {
+  const forms = formsOf(words.slice(0, READ_LENGTH))
   return login.some(({ name, value }) => {
     if (value === '') return false
-    // Half a character, which cannot be encoded, becomes the sign for an unknown one.
-    const encoded = encodeURIComponent(value.toWellFormed())
-    if (!holdsWord(words, value) && !holdsWord(words, encoded)) return false
-    const telling = value.length >= TELLING_LENGTH && !/^[a-z]+$/.test(value)
-    return telling || name === '' || holdsWord(words, name)
+    const starts = [...new Set([value.toWellFormed().slice(0, START_LENGTH), bareStart(value)])]
+    if (value.length >= TELLING_LENGTH && !PLAIN_WORD.test(value)) {
+      return forms.some((form) => starts.some((start) => form.includes(start)))
+    }
+    return forms.some(
+      (form) =>
+        starts.some((start) => holdsWord(form, start)) &&
+        (holdsWord(form, name) || holdsWord(form, bare(name)))
+    )
   })
 }
 
@@ -207,7 +275,7 @@ export function reasonFor(errorOutput: string, login: SiteCookie[] = []): Failur
   if (/\bDRM\b/i.test(text)) return { reason: PROTECTED, protected: true, definite: true }
   const reason = RULES.find(([pattern]) => pattern.test(text))?.[1]
   if (reason === undefined) {
-    return { reason: quotesLogin(words, login) ? FAILED : words.slice(0, 200) }
+    return { reason: quotesLogin(words, login) ? FAILED : words.slice(0, SHOWN_LENGTH) }
   }
   return DEFINITE.includes(reason) ? { reason, definite: true } : { reason }
 }

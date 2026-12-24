@@ -352,6 +352,116 @@ describe('reasonFor', () => {
       })
     })
 
+    describe('however it is encoded', () => {
+      const TELLING = 'Abcd1234efgh'
+      const SIGNS = 'abc/def+gh1=='
+      const encoded = (text: string, times: number): string =>
+        times === 0 ? text : encoded(encodeURIComponent(text), times - 1)
+      const smallHex = (text: string): string => text.replace(/%../g, (code) => code.toLowerCase())
+      /** As much of a login as a browser keeps in one cookie. */
+      const FULL = JSON.stringify({ key: 'Zq9"/é'.repeat(700) }).slice(0, 4096)
+
+      it.each([
+        // Both printed by yt-dlp 2026.12.12 after a redirect to an address it cannot use.
+        [
+          'in an address in an address in an address',
+          TELLING,
+          'Failed to parse: http://127.0.0.1:99999/s?next=https%3A%2F%2Fb.test%2Fc%3Fto%3Dhttps%253A%252F%252Fa.test%252Fv%253Fsid%253DAbcd1234efgh%2526b%253D1'
+        ],
+        [
+          'in an address no program opens',
+          TELLING,
+          "No connection adapters were found for 'app:s?next=https%3A%2F%2Fb.test%2Fc%3Fto%3Dhttps%253A%252F%252Fa.test%252Fv%253Fsid%253DAbcd1234efgh%2526b%253D1'"
+        ],
+        ['short, encoded twice', 'a1b2c3', `Odd ?n=${encoded('?sid=a1b2c3&b=1', 2)}`],
+        ['short, encoded five times', 'a=b', `Odd ?n=${encoded('?sid=a=b&b=1', 5)}`],
+        ['a plain word, encoded twice', 'abcdefghij', `Odd ${encoded('?sid=abcdefghij&b=1', 2)}`],
+        ['after a sign of JSON', TELLING, `Odd "?sid\\u003d${TELLING}\\u0026b"`],
+        ['short, with its name after one', 'ab12', 'Odd "?a=1\\u0026sid=ab12"'],
+        ['short, after a form feed of JSON', 'ab12', 'Odd "sid\\fab12"'],
+        ['short, after a backspace of JSON', 'ab12', 'Odd "sid\\bab12"'],
+        ['short, in JSON that Python quotes', 'ab12', "Odd '\\\\u0026sid\\\\u003dab12'"],
+        ['short, after a hard space of Python', 'ab12', "Odd 'sid\\xa0ab12'"],
+        ['after a control sign of Python', TELLING, `Odd 'sid\\x1f${TELLING}'`],
+        ['with signs JSON has a code for', 'ab"c/d\\e1', 'Odd {"sid":"ab\\"c\\/d\\\\e1"}'],
+        ['with both quotation marks', 'ab"c\'d12', "Odd 'ab\"c\\'d12'"],
+        ['with small hex letters', SIGNS, `Odd ?sid=${smallHex(encoded(SIGNS, 1))}`],
+        ['with small hex letters twice', SIGNS, `Odd ?sid=${smallHex(encoded(SIGNS, 2))}`],
+        ['with a slash left as it is', SIGNS, 'Odd ?sid=abc/def%2Bgh1%3D%3D'],
+        ['decoded by the site', '%7B%22a%22%3A%22bc%22%7D', 'Odd value {"a":"bc"}'],
+        ['with other hex letters than its own', '%7b%22a%22%3a1%7d', 'Odd ?q=%7B%22a%22%3A1%7D'],
+        ['short, decoded by the site', 'a%3Db', 'Odd value sid: "a=b"'],
+        ['in another script', 'ключ', `Odd ?sid=${smallHex(encoded('ключ', 2))}`],
+        ['next to codes that are no text', SIGNS, `Odd %FF${encoded(SIGNS, 1)}%E9%`],
+        ['after a folder', 'bcd/ef12345', 'Odd C:\\a\\bcd%2Fef12345'],
+        ['joined to a word before it', TELLING, `Odd /user_${TELLING}/`],
+        ['joined to a word after it', TELLING, `Odd /${TELLING}_1.m3u8`],
+        ['joined to letters and numbers', TELLING, `Odd x${TELLING}5`],
+        ['joined to another script', TELLING, `Odd é${TELLING}é`],
+        ['of full length', FULL, `Odd ${FULL}`],
+        ['of full length, encoded', FULL, `Odd ${smallHex(encoded(FULL, 1))}`],
+        ['of full length, decoded by the site', encoded(FULL, 1), `Odd ${FULL}`],
+        ['of full length, at the end of what is shown', FULL, `${'Odd '.repeat(48)}${FULL}`],
+        [
+          'of full length, encoded five times, at the end of what is shown',
+          'ю'.repeat(4096),
+          `${'Odd '.repeat(48)}${encoded('ю'.repeat(4096), 5)}`
+        ],
+        // Its 400th character stands inside a code.
+        [
+          'of full length, in signs',
+          `a${encoded('😀'.repeat(200), 2)}`,
+          `Odd a${'😀'.repeat(200)}`
+        ],
+        ['that is one letter many times', 'x'.repeat(300), `Odd ${'x'.repeat(300)}`],
+        ['that ends in half a code, before a number', '%2Fabcd123%', 'Odd ?q=%2Fabcd123%41'],
+        ['with half a character', 'abcd1234\ud800', 'Odd ?sid=abcd1234%EF%BF%BD'],
+        ['with half a character of JSON', 'abcd1234\ud800', 'Odd "abcd1234\\ud800"'],
+        ['with half a character and half a code', '\ud800%2Fabcd1%', 'Odd /\ud800%2Fabcd1%41'],
+        ['short, after a longer word that holds it', 'ab12', 'Odd sid xab12 ab12']
+      ])('never shows one %s', (_, value, words) => {
+        expect(reasonFor(`ERROR: [x] 1: ${words}`, [cookie('sid', value)])).toEqual({
+          reason: 'Video download failed'
+        })
+      })
+
+      it('knows a name with codes too', () => {
+        const login = [cookie('user%5Bid%5D', 'ab')]
+        for (const words of ['Odd ?user%5Bid%5D=ab', "Odd {'user[id]': 'ab'}"]) {
+          expect(reasonFor(`ERROR: [x] 1: ${words}`, login).reason).toBe('Video download failed')
+        }
+      })
+
+      it('gives words with broken codes as they are', () => {
+        const words =
+          'Odd 100% %ZZ %C0%AF %E2%82 %ED%A0%80 %F4%90%80%80 %F8%88 \\u12 \\ud800 \\x4 \\q \ud800 \\'
+        expect(reasonFor(`ERROR: [x] 1: ${words}`, LOGIN).reason).toBe(words)
+      })
+
+      it('gives words that hold nothing of a long value encoded five times', () => {
+        const login = [cookie('sid', encoded('ю'.repeat(100), 5).slice(0, 4096))]
+        expect(reasonFor(`ERROR: [x] 1: ${ACCOUNTS}`, login).reason).toBe(ACCOUNTS)
+      })
+
+      it('takes no time worth naming for the largest login', () => {
+        // Nearly alike, so that no look ends at the first letter.
+        const login = Array.from({ length: 300 }, (_, i) =>
+          cookie(
+            `key${i}`,
+            encodeURIComponent(`{"user":"name","n":"${i}"}`.repeat(200)).slice(0, 4096)
+          )
+        )
+        const words = encoded('Odd {"user":"name","m":"/"} ', 2).repeat(80).slice(0, 4000)
+        const times = Array.from({ length: 10 }, () => {
+          const start = performance.now()
+          expect(reasonFor(`ERROR: [x] 1: ${words}`, login).reason).toBe(words.slice(0, 200))
+          return performance.now() - start
+        })
+        // It is a few milliseconds: the best of ten, and some room, for a computer that is busy.
+        expect(Math.min(...times)).toBeLessThan(30)
+      })
+    })
+
     it('nor the value of a cookie without a name', () => {
       expect(reasonFor('ERROR: [x] 1: Odd value ab', [cookie('', 'ab')]).reason).toBe(
         'Video download failed'
@@ -363,10 +473,19 @@ describe('reasonFor', () => {
       ['a number', 's', '1', NO_JSON],
       ['a long word', 'consent', 'available', ACCOUNTS],
       ['a short word whose name is a part of another', 'count', 'only', ACCOUNTS],
-      ['a part of a longer word', 'key', 'abcd1234', 'Odd words xabcd1234 abcd12345 _abcd1234'],
-      ['a part of a word in another script', 'key', 'abcd1234', 'Odd words éabcd1234é'],
+      ['a short part of a longer word', 'key', 'ab12', 'Odd key xab12 ab123 _ab12 ab12_'],
+      [
+        'a short part of a word in another script',
+        'key',
+        'ab12',
+        'Odd key éab12 ab12é 𝐀ab12 ab12𝐀'
+      ],
+      ['a long word joined to another', 'key', 'available', 'Odd key unavailable'],
+      ['a short word beside its name in another form', 'key', 'tab', 'Odd C:\\tab \\u002bkey'],
       ['a value read as a pattern', 'key', 'abcd.234', 'Odd words abcd1234'],
-      ['half a character', 'key', 'abcd1234\ud800', 'Odd words abcd1234']
+      ['a value with a code that is no text', 'key', 'abcd1234%', 'Odd words abcd1234'],
+      ['half a character', 'key', 'abcd1234\ud800', 'Odd words abcd1234'],
+      ['empty', 'key', '', 'Odd words key="" key=%22%22']
     ])('still gives the words when a cookie is %s', (_, name, value, words) => {
       expect(reasonFor(`ERROR: [x] 1: ${words}`, [cookie(name, value)]).reason).toBe(words)
     })
