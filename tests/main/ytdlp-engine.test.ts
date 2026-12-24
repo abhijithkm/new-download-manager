@@ -820,38 +820,56 @@ describe('carrying on with a stream', () => {
   /** A fetched piece, and the part of a file that does not come in pieces. */
   const KEPT = ['x.f1.m4a.part', 'x.mp4.part-Frag7']
 
-  async function leaveParts(s: Setup): Promise<void> {
+  type Leave = (s: Setup) => Promise<void>
+
+  const leaveParts: Leave = async (s) => {
     await mkdir(workFolder(s), { recursive: true })
     for (const name of [NOTE, JOINED, ...KEPT]) {
       await writeFile(path.join(workFolder(s), name), 'x')
     }
   }
 
-  /** A paused job with the parts of a stream in its work folder. */
-  async function pausedJob(s: Setup): Promise<string> {
+  /** Leaves files with yt-dlp's own neutral name and these endings. */
+  function leaving(...endings: string[]): Leave {
+    return async (s) => {
+      await mkdir(workFolder(s), { recursive: true })
+      const stem = path.join(workFolder(s), path.basename(workFolder(s)))
+      for (const ending of endings) await writeFile(`${stem}.${ending}`, 'x')
+    }
+  }
+
+  /** The endings of the files in the work folder. */
+  function endingsIn(s: Setup): string[] {
+    return readdirSync(workFolder(s))
+      .map((name) => name.slice(name.indexOf('.') + 1))
+      .sort()
+  }
+
+  /** A paused job with these files in its work folder. */
+  async function pausedJob(s: Setup, leave = leaveParts): Promise<string> {
     const { id } = await startJob(s)
     await s.engine.pause(id)
-    await leaveParts(s)
+    await leave(s)
     return id
   }
 
   /** The ways a program is started on what an earlier one left, and how many programs ran then. */
-  const ways: Array<[string, number, (s: Setup) => Promise<unknown>]> = [
+  const ways: Array<[string, number, (s: Setup, leave?: Leave) => Promise<unknown>]> = [
     [
       'a start that carries on',
       2,
-      async (s) => {
-        await leaveParts(s)
+      async (s, leave = leaveParts) => {
+        await leave(s)
         await s.engine.start(spec(s.downloads, { continuePartial: true }))
       }
     ],
-    ['a resume', 3, async (s) => s.engine.resume(await pausedJob(s))],
+    ['a resume', 3, async (s, leave) => s.engine.resume(await pausedJob(s, leave))],
     [
       'a restart',
       3,
-      async (s) => {
+      async (s, leave = leaveParts) => {
         const { run } = await startJob(s)
-        await leaveParts(s)
+        await leave(s)
         run.end(1)
       }
     ]
@@ -878,6 +896,42 @@ describe('carrying on with a stream', () => {
     expect(s.engine.busy()).toBe(false)
     // The part goes first: a note without its part makes yt-dlp start over.
     expect(readdirSync(workFolder(s)).sort()).toEqual([...KEPT, JOINED, NOTE].sort())
+  })
+
+  // yt-dlp writes the MP4 of a WebM file straight to its last name, and takes one that stands
+  // there for finished. It removes the WebM only when the MP4 is whole.
+  it.each(ways)('forgets an MP4 beside the file it is made of before %s', async (_, runs, go) => {
+    const s = await setup()
+    await ready(s)
+    await go(s, leaving('mp4', 'webm'))
+    await until(() => s.fake.runs.length === runs)
+    expect(endingsIn(s)).toEqual(['webm'])
+  })
+
+  it.each([
+    ['alone', ['mp4']],
+    // On Windows this is the same name as the one in small letters.
+    ['alone, with its ending in capitals', ['MP4']],
+    ['beside the parts of a pair', ['f1.webm', 'f2.webm', 'mp4']],
+    ['beside unfinished files', ['f1.webm.part', 'mp4', 'part', 'temp.mp4', 'webm.part']]
+  ])('keeps an MP4 that stands %s', async (_, endings) => {
+    const s = await setup()
+    await ready(s)
+    await leaving(...endings)(s)
+    await startJob(s, { continuePartial: true })
+    expect(endingsIn(s)).toEqual(endings)
+  })
+
+  it('starts nothing when an MP4 beside the file it is made of cannot be deleted', async () => {
+    const s = await setup()
+    await ready(s)
+    await leaving('mp4', 'webm')(s)
+    vi.mocked(unlink).mockRejectedValueOnce(fileError('EBUSY'))
+    await expect(s.engine.start(spec(s.downloads, { continuePartial: true }))).rejects.toThrow(
+      FAILED
+    )
+    expect(s.fake.runs).toHaveLength(1)
+    expect(endingsIn(s)).toEqual(['mp4', 'webm'])
   })
 
   it('forgets a joined file whose note is gone, when its pieces are there', async () => {

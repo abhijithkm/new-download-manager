@@ -544,6 +544,14 @@ section 11). Calls:
   end, and a progress that starts low again when a stream carries on and
   then catches up quickly. `--fixup force` sees to it that a stream that was
   carried on becomes a real MP4 too.
+- A video that is one file of another kind, WebM for one. `yt-dlp` fetches
+  it whole and then makes the MP4 straight under the MP4's last name, and a
+  later run takes a file that stands there for finished. It removes the
+  original only when the MP4 is whole. So, before a run that carries on, the
+  engine also deletes an MP4 that stands beside its original, and it is made
+  again; at worst that repeats a step that was done. The MP4 of a pair of
+  picture and sound is made under another name first, so one that stands
+  beside those two parts is whole and stays.
 - Pause ends the job's program and everything it started
   (`taskkill /t /f`). A video that is just being moved out at that moment is
   finished, and its row ends as done. Resume starts the program again, and
@@ -604,8 +612,9 @@ the rehearsal (section 10) forced no further change. The final review, which
 ran the bundled program again, and the work on what it found forced these:
 the neutral name and the move by the engine, a folder's `$` and `%` taken as
 they are, the failure at a piece that cannot be fetched, the pieces kept
-until the end and joined anew by every run that carries on, `--fixup force`,
-one piece at a time while a speed limit is on, and `--no-plugin-dirs`.
+until the end and joined anew by every run that carries on, an MP4 beside
+its original made anew, `--fixup force`, one piece at a time while a speed
+limit is on, and `--no-plugin-dirs`.
 
 ### 7.5 Queue
 
@@ -1044,8 +1053,8 @@ As built for video (calls):
 - Code 0 and no file: "Live streams are not supported" when `yt-dlp` said
   the filter left the video out, else "Video download failed". The latter is
   also the reason when the finished file cannot be moved out, and when what
-  an earlier run joined cannot be deleted (section 7.4). The work folder is
-  kept then too.
+  an earlier run joined, or may have left half made, cannot be deleted
+  (section 7.4). The work folder is kept then too.
 - A question that takes longer than 60 seconds: "The site took too long to
   answer". An answer that cannot be read: "The site's answer could not be
   read".
@@ -1126,13 +1135,14 @@ What covers the app's half of video, as built:
 - A test against the real programs, skipped unless the four programs are in
   `resources\bin`. The bundled `ffmpeg.exe` makes its media from its own
   test picture and tone: HLS streams at two sizes with a list naming both,
-  a live stream, a DASH stream, a short MP4 file, a page with a `<video>`
-  element and a page without one, served from `127.0.0.1`; it opens no
-  internet address. Its cases: the HLS list offers its two sizes, the
-  larger first; the larger one, fetched over several connections, becomes
-  one MP4 and its work folder goes; picture and sound of the DASH stream
-  are one choice and are joined into one MP4; pause ends the program and
-  what it started and keeps the work folder, and resume finishes the file;
+  a live stream, a DASH stream, a short MP4 file, two short WebM files,
+  pages with a `<video>` element and a page without one, served from
+  `127.0.0.1`; it opens no internet address. Its cases: the HLS list offers
+  its two sizes, the larger first; the larger one, fetched over several
+  connections, becomes one MP4 and its work folder goes; picture and sound
+  of the DASH stream are one choice and are joined into one MP4; pause ends
+  the program and what it started and keeps the work folder, and resume
+  finishes the file;
   cancel and discard leave nothing; a file name in Cyrillic and Japanese is
   kept exactly; the page's video is found and becomes an MP4; "No video
   found on this page" and "Video not found"; a live stream is refused and
@@ -1148,12 +1158,15 @@ What covers the app's half of video, as built:
   is lost when the program was ended with its note ahead of the file, and
   none is joined twice when it was ended just before it named the joined
   file (the finished video's pictures are counted); a stream whose program
-  was ended before the last step still becomes an MP4; a title and a folder
-  that look like variables, with `$`, `%` and `'` in them, are kept exactly;
-  and a stream of eight pieces stays near a speed limit. With stand-ins: a
-  file that has the video's name, also one that takes it between two tries,
-  is left alone; the five more tries; a pause, a removal and a quit while
-  the file is moved out; what is deleted before a run that carries on;
+  was ended before the last step still becomes an MP4; a WebM file that MP4
+  cannot hold fails each time and is kept, and one whose program was ended
+  with an MP4 beside it, half made or whole, becomes a whole MP4; a title
+  and a folder that look like variables, with `$`, `%` and `'` in them, are
+  kept exactly; and a stream of eight pieces stays near a speed limit. With
+  stand-ins: a file that has the video's name, also one that takes it
+  between two tries, is left alone; the five more tries; a pause, a removal
+  and a quit while the file is moved out; what is deleted before a run that
+  carries on;
   nothing started after a quit; `taskkill` and `tasklist` from the system
   folder; the reasons for network trouble, and which reason counts after a
   refused first request.

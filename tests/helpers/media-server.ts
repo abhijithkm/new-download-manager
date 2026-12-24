@@ -23,6 +23,7 @@ const TYPES: Record<string, string> = {
   '.ts': 'video/mp2t',
   '.mp4': 'video/mp4',
   '.m4s': 'video/mp4',
+  '.webm': 'video/webm',
   '.html': 'text/html; charset=utf-8'
 }
 

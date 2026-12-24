@@ -81,6 +81,8 @@ const HELD_OPEN = ['EPERM', 'EACCES', 'EBUSY']
 /** How the names of yt-dlp's unfinished files, and of its notes about them, end. */
 const PART = '.part'
 const NOTE = '.ytdl'
+/** The endings that do not stand for a whole file which an MP4 is still to be made of. */
+const NO_ORIGINAL = ['mp4', 'part', 'ytdl']
 /** The program a noted process number must still belong to before it is ended. */
 const IMAGE = 'yt-dlp.exe'
 /** What yt-dlp prints when --match-filters left the video out (a live stream). */
@@ -153,6 +155,7 @@ async function deleteFilesIn(folder: string): Promise<void> {
  * more than it had written, and carrying on from there leaves a hole in the video. Without the
  * note, all pieces are joined to a part that is still there, some of them twice: so every part
  * goes before any note. The part of a plain file has neither a note nor pieces, and stays.
+ * An MP4 that may be half made goes too.
  */
 async function forgetJoined(folder: string): Promise<void> {
   const names = await filesIn(folder)
@@ -164,6 +167,24 @@ async function forgetJoined(folder: string): Promise<void> {
   }
   for (const name of names.filter((n) => n.endsWith(NOTE)))
     await deleteFile(path.join(folder, name))
+  await forgetHalfMade(folder, names)
+}
+
+/**
+ * yt-dlp makes the MP4 of a video in another kind of file, <x>.webm for one, straight under its
+ * last name, <x>.mp4, and takes a file that stands there for finished. It removes the original only
+ * when the MP4 is whole: while both are there, the MP4 may be half made, and it is made again. A
+ * name with a further dot is no original: <x>.f1.webm is the part of a pair, whose MP4 is made
+ * under another name first.
+ */
+async function forgetHalfMade(folder: string, names: string[]): Promise<void> {
+  const stem = path.basename(folder)
+  const hasOriginal = names.some((name) => {
+    // In small letters: <x>.MP4 is the finished file itself.
+    const [first, ending, ...more] = name.toLowerCase().split('.')
+    return first === stem && ending && more.length === 0 && !NO_ORIGINAL.includes(ending)
+  })
+  if (hasOriginal) await deleteFile(path.join(folder, `${stem}.mp4`))
 }
 
 /** The files directly inside a work folder, then the folder and .video-parts when they are empty. */

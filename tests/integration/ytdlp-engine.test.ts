@@ -47,6 +47,7 @@ const SLOWER_PIECE_MS = 2000
 /** The streams of the cases: eight pieces of one second, 25 pictures each. */
 const PIECES = 8
 const FRAMES = PIECES * 25
+const WEBM_FRAMES = 75
 
 type EventOf<T extends EngineEvent['type']> = Extract<EngineEvent, { type: T }>
 type Outcome = EventOf<'done'> | EventOf<'failed'>
@@ -112,10 +113,34 @@ function hls(folder: string, size: string): string[] {
   ]
 }
 
+/** A WebM file of WEBM_FRAMES pictures without sound, in this encoding. */
+function webm(encoder: string, file: string): string[] {
+  return [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc=duration=3:size=160x120:rate=25',
+    '-c:v',
+    encoder,
+    '-deadline',
+    'realtime',
+    '-pix_fmt',
+    'yuv420p',
+    file
+  ]
+}
+
 /** Makes every file the cases ask for, with the bundled ffmpeg. */
 async function makeMedia(media: string): Promise<void> {
   for (const name of ['v240', 'v120', 'dash']) mkdirSync(join(media, name), { recursive: true })
   await Promise.all([
+    // MP4 can hold the picture of the first and not of the second.
+    run(FFMPEG, webm('libvpx-vp9', join(media, 'vp9.webm'))),
+    run(FFMPEG, webm('libvpx', join(media, 'vp8.webm'))),
     run(FFMPEG, hls(join(media, 'v240'), '320x240')),
     run(FFMPEG, hls(join(media, 'v120'), '160x120')),
     // The DASH muxer writes its pieces beside a Windows path only when it is given a bare name.
@@ -141,6 +166,12 @@ async function makeMedia(media: string): Promise<void> {
     join(media, 'page.html'),
     '<!DOCTYPE html>\n<html><body><video src="clip.mp4" controls></video></body></html>\n'
   )
+  for (const name of ['vp8', 'vp9']) {
+    await writeFile(
+      join(media, `${name}.html`),
+      `<!DOCTYPE html>\n<html><body><video src="${name}.webm" controls></video></body></html>\n`
+    )
+  }
   await writeFile(
     join(media, 'empty.html'),
     '<!DOCTYPE html>\n<html><body><p>A page with a line of text.</p></body></html>\n'
@@ -592,6 +623,57 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
       expect(await seen.outcome(id)).toMatchObject({ type: 'done' })
       expect(isMp4(file)).toBe(true)
       expect(await framesOf(file)).toBe(FRAMES)
+    },
+    CASE_MS
+  )
+
+  it(
+    'fails each time for a file MP4 cannot hold, and keeps what it fetched',
+    async () => {
+      const { engine, seen } = shared
+      const url = server.url + 'vp8.html'
+      const found = await choicesAt(engine, url)
+      const job = spec(url, 'vp8.mp4', found.choices[0].format)
+      const file = join(downloads, 'vp8.mp4')
+      const original = madeFileFor(file).replace(/mp4$/, 'webm')
+      for (const continuePartial of [false, true]) {
+        const id = await engine.start({ ...job, continuePartial })
+        expect(await seen.outcome(id)).toEqual({
+          type: 'failed',
+          jobId: id,
+          reason: 'Could not turn the video into an MP4 file'
+        })
+        expect(existsSync(file)).toBe(false)
+        expect(statSync(original).size).toBe(statSync(join(media, 'vp8.webm')).size)
+      }
+    },
+    CASE_MS
+  )
+
+  it.each([
+    ['half made', 0.5],
+    ['whole', 1]
+  ])(
+    'makes a whole MP4 when the program was ended with one that is %s beside the original',
+    async (_, share) => {
+      const { engine, seen } = shared
+      const url = server.url + 'vp9.html'
+      const found = await choicesAt(engine, url)
+      const file = join(downloads, 'vp9.mp4')
+      const made = madeFileFor(file)
+      const original = made.replace(/mp4$/, 'webm')
+      mkdirSync(workFolderFor(file), { recursive: true })
+      await writeFile(original, readFileSync(join(media, 'vp9.webm')))
+      await run(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-i', original, '-c', 'copy', made])
+      const mp4 = readFileSync(made)
+      await writeFile(made, mp4.subarray(0, mp4.length * share))
+      const id = await engine.start({
+        ...spec(url, 'vp9.mp4', found.choices[0].format),
+        continuePartial: true
+      })
+      expect(await seen.outcome(id)).toMatchObject({ type: 'done', filePath: file })
+      expect(await framesOf(file)).toBe(WEBM_FRAMES)
+      expect(existsSync(workFolderFor(file))).toBe(false)
     },
     CASE_MS
   )
