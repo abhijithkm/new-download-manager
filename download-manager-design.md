@@ -1176,29 +1176,30 @@ What covers the app's half of video, as built:
   a pair and none where two could be meant; nothing started after a quit;
   `taskkill` and `tasklist` from the system folder; the reasons for network
   trouble, and which reason counts after a refused first request.
-- A rehearsal on the unpacked build on 2026-12-23, by a script kept outside
-  the repository, with a data folder and a download folder of its own and
-  media on `127.0.0.1`. Every check passed. It showed:
-  - A new data folder gets its working copy at the first start; the engine
-    is ready with version 2026.12.12, and the window is told by itself.
-  - A stream with two qualities answers "Choose a quality" and arrives as
-    an MP4 in the Video folder, with no `.video-parts` left. A page without
-    video answers "No video found on this page" and makes no row. A plain
-    file still goes to `aria2`.
-  - With the heights 480 and 240 on offer and 360p preferred, the 240 row
-    is the one chosen first. An address given from outside the window while
-    the app runs becomes a row in that quality, and no window is shown when
-    "When a download starts" is the system tray.
-  - Pause ends the program and keeps the work folder, and the resumed
-    program carries the speed limit of that moment. After a resume, and
-    after a quit and restart, no piece that is on disk is asked for again.
-  - A quit with a video running ends the app and leaves none of its
-    `yt-dlp.exe`. At the next start the video carries on by itself and
-    finishes.
+- A rehearsal on the unpacked build on 2026-12-24, by a script kept outside
+  the repository, with data and download folders of its own and media on
+  `127.0.0.1`. In the full run every check passed. It showed:
+  - The engine is ready at a first start, a later start and a cold start with
+    an address, and the window never says "could not start". With no
+    `yt-dlp.exe` at all it does; once the file is back, the next address
+    works without a restart.
+  - A stream offers its qualities, the preferred one chosen first, and
+    arrives as an MP4 in the Video folder. So does the `IMG_1.MOV` of a page.
+    A page without video makes no row; a plain file still goes to `aria2`.
+  - After a pause, a quit or a failure, no piece that is whole on disk is
+    asked for again. A stream refused half-way fails with "The site refused
+    the download", leaves no file, and is whole after Retry.
+  - With a limit of 300 KB/s a video came at 284 KB/s.
+  - A file of the user's that has taken the name keeps its bytes.
+  - A quit ends the app and its `yt-dlp.exe`, with a video running and while
+    the engine still starts. The working copy keeps its bytes, and the next
+    start is ready.
   - The first look of the weekly check starts no update when none is due.
-    No `_MEI…` folder is left in the engine's `temp` folder.
+  - In the Add dialog the keyboard stays inside while it checks, and goes to
+    the address or the chosen quality after a refusal.
 
-  It did not touch a real site, the real self-update or the installer.
+  It did not touch a real site, the real self-update, the installer or the
+  shut-down countdown.
 
 - Not covered by any test: a download folder so deep that the whole path is
   longer than Windows allows; a later `yt-dlp` that renames a field of the
