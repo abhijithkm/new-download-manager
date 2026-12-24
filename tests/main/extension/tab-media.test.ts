@@ -9,7 +9,7 @@ import {
   type TabStore
 } from '../../../src/extension/tab-media'
 
-const EMPTY: TabState = { address: null, notes: [], players: {}, protectedFrames: [] }
+const EMPTY: TabState = { address: null, changes: 0, notes: [], players: {}, protectedFrames: [] }
 const PAGE = 'https://player.test'
 
 interface FakeStore extends TabStore {
@@ -84,7 +84,7 @@ describe('what a tab has been answered', () => {
         totalBytes: null,
         frameId: 0,
         initiator: PAGE,
-        old: false
+        after: 0
       },
       {
         kind: 'file',
@@ -93,7 +93,7 @@ describe('what a tab has been answered', () => {
         totalBytes: null,
         frameId: 3,
         initiator: 'https://embed.test',
-        old: false
+        after: 0
       }
     ])
     expect([...store.kept.keys()]).toEqual(['tab:5'])
@@ -192,6 +192,18 @@ describe('a new page in the tab', () => {
 
     expect(await urls()).toEqual(['https://a.test/clip.mp4'])
   })
+
+  it('starts the count of the changes again, also for the note that stays', async () => {
+    await tabs.loaded(5, 'https://a.test/clip.mp4')
+    await tabs.moved(5, 'https://a.test/clip.mp4?t=1')
+    await see(file('https://a.test/clip.mp4'))
+    expect(await tabs.read(5)).toMatchObject({ changes: 1, notes: [{ after: 1 }] })
+
+    await tabs.loaded(5, 'https://a.test/clip.mp4')
+
+    expect(await tabs.read(5)).toMatchObject({ changes: 0, notes: [{ after: 0 }] })
+    expect(await createTabMedia(store).read(5)).toEqual(await tabs.read(5))
+  })
 })
 
 describe('an address that changes without a load', () => {
@@ -212,6 +224,7 @@ describe('an address that changes without a load', () => {
       const state = await moveTo(address)
 
       expect(state.address).toBe(address)
+      expect(state.changes).toBe(address.includes('#') ? 0 : 1)
       expect(state.notes).toHaveLength(2)
       expect(state.players).toEqual({ '0': FROM })
       expect(state.protectedFrames).toEqual([0])
@@ -238,11 +251,11 @@ describe('an address that changes without a load', () => {
 
   /** The names of the noted streams, those from before the last change in brackets. */
   async function streams(): Promise<string> {
-    const { notes } = await tabs.read(5)
+    const { notes, changes } = await tabs.read(5)
     const nameOf = (url: string): string => /(\w+)\.m3u8/.exec(url)?.[1] ?? url
     return notes
       .filter((note) => note.kind === 'stream')
-      .map((note) => (note.old ? `(${nameOf(note.url)})` : nameOf(note.url)))
+      .map((note) => (note.after < changes ? `(${nameOf(note.url)})` : nameOf(note.url)))
       .join(' ')
   }
   const named = (name: string): ResponseLike => stream(`https://cdn.test/${name}.m3u8`)
@@ -308,8 +321,8 @@ describe('an address that changes without a load', () => {
     await see(file(files[0]))
 
     expect((await tabs.read(5)).notes).toMatchObject([
-      { url: files[0], old: false },
-      { url: files[1], old: true }
+      { url: files[0], after: 1 },
+      { url: files[1], after: 0 }
     ])
   })
 
@@ -325,6 +338,61 @@ describe('an address that changes without a load', () => {
     for (let i = 3; i <= MAX_STREAMS; i++) await see(named(`b${i}`))
 
     expect(await streams()).toBe('(a3) b1 a1 b2 b3 b4 b5 b6')
+  })
+
+  it('counts the changes, and gives up the streams of the lowest number first', async () => {
+    await tabs.loaded(5, FROM)
+    await see(named('a1'), named('a2'), named('a3'))
+    await tabs.moved(5, 'https://a.test/watch?v=2')
+    await see(named('b1'), named('b2'), named('b3'))
+    await tabs.moved(5, 'https://a.test/watch?v=2#t=9')
+    await tabs.moved(5, 'https://a.test/watch?v=2&t=95')
+    await see(named('c1'), named('c2'))
+    const { changes, notes } = await tabs.read(5)
+    expect(changes).toBe(2)
+    expect(notes.map((note) => note.after)).toEqual([0, 0, 0, 1, 1, 1, 2, 2])
+
+    const left: string[] = []
+    for (let i = 3; i <= MAX_STREAMS; i++) {
+      await see(named(`c${i}`))
+      left.push(await streams())
+    }
+
+    expect(left).toEqual([
+      '(a2) (a3) (b1) (b2) (b3) c1 c2 c3',
+      '(a3) (b1) (b2) (b3) c1 c2 c3 c4',
+      '(b1) (b2) (b3) c1 c2 c3 c4 c5',
+      // The first of the number before stays: it can be the main list of the new ones.
+      '(b1) (b3) c1 c2 c3 c4 c5 c6',
+      '(b1) c1 c2 c3 c4 c5 c6 c7',
+      '(b1) c1 c2 c3 c4 c5 c6 c7'
+    ])
+  })
+
+  it('keeps the first stream there is from before, also when changes brought none', async () => {
+    await tabs.loaded(5, FROM)
+    for (let i = 1; i <= MAX_STREAMS; i++) await see(named(`a${i}`))
+    await tabs.moved(5, `${FROM}&t=10`)
+    await tabs.moved(5, `${FROM}&t=20`)
+    await see(named('b1'))
+
+    expect(await streams()).toBe('(a1) (a3) (a4) (a5) (a6) (a7) (a8) b1')
+  })
+
+  it('counts what was stored without a number as noted before the first change', async () => {
+    const note = { kind: 'stream', mime: null, totalBytes: null, frameId: 0, initiator: null }
+    store.kept.set('tab:5', {
+      address: FROM,
+      notes: [{ ...note, url: 'https://cdn.test/a.m3u8' }],
+      players: {},
+      protectedFrames: []
+    })
+    expect(await tabs.read(5)).toMatchObject({ changes: 0, notes: [{ after: 0 }] })
+
+    await tabs.moved(5, 'https://a.test/watch?v=2')
+    await see(named('b'))
+
+    expect(await tabs.read(5)).toMatchObject({ changes: 1, notes: [{ after: 0 }, { after: 1 }] })
   })
 
   it('is still known to a worker that was ended and started again', async () => {

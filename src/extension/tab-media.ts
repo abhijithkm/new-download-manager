@@ -6,16 +6,19 @@ export interface MediaNote extends MediaFound {
   /** The origin that asked for it, when that is a web origin. */
   initiator: string | null
   /**
-   * From before the last change of the tab's address that can mean another video: where only the
-   * part after the "?" changes from one video to the next, it is likely another video's.
+   * How many of the tab's changes came before it was last seen. Where only the part after the "?"
+   * changes from one video to the next, one with a lower number is likely another video's.
    */
-  old: boolean
+  after: number
 }
 
 /** What is known about one tab. */
 export interface TabState {
   /** The tab's address as last seen. */
   address: string | null
+  /** How often the address changed on this page in a way that can mean another video. */
+  changes: number
+  /** The streams among them stand in the order of their numbers, the lowest first. */
   notes: MediaNote[]
   /** Frames that hold a player, by frame number, with their addresses. */
   players: Record<string, string>
@@ -58,15 +61,21 @@ export const MAX_PLAYERS = 10
 const WEB = /^https?:\/\//
 
 function emptyTab(): TabState {
-  return { address: null, notes: [], players: {}, protectedFrames: [] }
+  return { address: null, changes: 0, notes: [], players: {}, protectedFrames: [] }
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** A tab's state as it was stored: an older version of the extension kept no numbers. */
+type StoredState = Omit<TabState, 'changes' | 'notes'> & {
+  changes?: number
+  notes: Array<Omit<MediaNote, 'after'> & { after?: number }>
+}
+
 /** Whether what the store gave has the shape of a tab's state. */
-function isTabState(value: unknown): value is TabState {
+function isStoredState(value: unknown): value is StoredState {
   if (!isObject(value)) return false
   const { address, notes, players, protectedFrames } = value
   return (
@@ -76,6 +85,13 @@ function isTabState(value: unknown): value is TabState {
     isObject(players) &&
     Array.isArray(protectedFrames)
   )
+}
+
+/** A tab's state out of what the store gave; an empty one when it is none. */
+function tabStateOf(kept: unknown): TabState {
+  if (!isStoredState(kept)) return emptyTab()
+  const { changes = 0, notes, ...rest } = structuredClone(kept)
+  return { ...rest, changes, notes: notes.map((note) => ({ ...note, after: note.after ?? 0 })) }
 }
 
 function withoutHash(address: string): string {
@@ -108,18 +124,30 @@ function sameNote(a: MediaNote, b: MediaNote): boolean {
     a.totalBytes === b.totalBytes &&
     a.frameId === b.frameId &&
     a.initiator === b.initiator &&
-    a.old === b.old
+    a.after === b.after
   )
 }
 
-/** Notes one stream or file as a new one. false: the state is as it was. */
-function addNote(state: TabState, seen: Omit<MediaNote, 'old'>): boolean {
-  const note: MediaNote = { ...seen, old: false }
+/**
+ * The stream that gives its place to a new one: the oldest from before the last change. But the
+ * first of those with the highest number stays: the video can still be the same, and then that is
+ * its main list. undefined: none gives way.
+ */
+function givesWay(streams: MediaNote[], changes: number): MediaNote | undefined {
+  const before = streams.filter((note) => note.after < changes)
+  const highest = Math.max(...before.map((note) => note.after))
+  const stays = before.find((note) => note.after === highest)
+  return before.find((note) => note !== stays)
+}
+
+/** Notes one stream or file with the present number. false: the state is as it was. */
+function addNote(state: TabState, seen: Omit<MediaNote, 'after'>): boolean {
+  const note: MediaNote = { ...seen, after: state.changes }
   const key = mediaKey(note)
   const at = state.notes.findIndex((other) => mediaKey(other) === key)
   const known = at < 0 ? null : state.notes[at]
   // A stream from before that is seen again takes its turn among the new ones, see below.
-  if (known !== null && !(known.old && note.kind === 'stream')) {
+  if (known !== null && (known.after === note.after || note.kind === 'file')) {
     if (sameNote(known, note)) return false
     state.notes[at] = note
     return true
@@ -127,9 +155,9 @@ function addNote(state: TabState, seen: Omit<MediaNote, 'old'>): boolean {
   if (known !== null) state.notes.splice(at, 1)
   const ofKind = state.notes.filter((other) => other.kind === note.kind)
   if (ofKind.length >= (note.kind === 'stream' ? MAX_STREAMS : MAX_FILES)) {
-    // The first streams stay: a stream's main list is asked for first. The very first old one stays
-    // too, since the video can still be the same. Of the files the newest stay.
-    const goes = note.kind === 'stream' ? ofKind.filter((other) => other.old)[1] : ofKind[0]
+    // Of the present streams the first stay: a stream's main list is asked for first. Of the files
+    // the newest stay.
+    const goes = note.kind === 'stream' ? givesWay(ofKind, state.changes) : ofKind[0]
     if (goes === undefined) return false
     state.notes.splice(state.notes.indexOf(goes), 1)
   }
@@ -139,9 +167,10 @@ function addNote(state: TabState, seen: Omit<MediaNote, 'old'>): boolean {
 
 /** Takes on a new address; of the notes only those keep() picks stay. false: nothing differs. */
 function startOver(state: TabState, address: string, keep: (note: MediaNote) => boolean): boolean {
-  const notes = state.notes.filter(keep)
+  const notes = state.notes.filter(keep).map((note) => ({ ...note, after: 0 }))
   const changed =
     state.address !== address ||
+    state.changes > 0 ||
     notes.length !== state.notes.length ||
     Object.keys(state.players).length > 0 ||
     state.protectedFrames.length > 0
@@ -174,7 +203,7 @@ export function createTabMedia(store: TabStore): TabMedia {
     } catch {
       // The tab counts as empty.
     }
-    state = isTabState(kept) ? structuredClone(kept) : emptyTab()
+    state = tabStateOf(kept)
     tabs.set(tabId, state)
     return state
   }
@@ -215,9 +244,7 @@ export function createTabMedia(store: TabStore): TabMedia {
           return startOver(state, address, () => false)
         }
         if (state.address === address) return false
-        if (maybeAnotherVideo(state.address, address)) {
-          for (const note of state.notes) note.old = true
-        }
+        if (maybeAnotherVideo(state.address, address)) state.changes++
         state.address = address
         return true
       })

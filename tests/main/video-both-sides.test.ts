@@ -129,6 +129,28 @@ describe('the one player of a page', () => {
 
       expect(await w.pick(await w.find(over(PAGE, null)))).toBe(LIST)
     })
+
+    // The film before this one has its main list among the notes too, and that names other lists.
+    it.each<[string, AskedFrom]>([
+      ['the button', over(PAGE, null)],
+      ['the popup', 'popup']
+    ])('keeps them for %s after the next film and a place in it', async (_name, from) => {
+      const before = 'https://cdn.test/6/master.m3u8'
+      const w = world(PAGE, { ...ENGINE, [before]: video(480) })
+      await w.media.loaded(TAB_ID, `${PAGE}?v=6`)
+      for (const url of [before, 'https://cdn.test/6/v480.m3u8']) await w.stream(url)
+      await w.media.moved(TAB_ID, `${PAGE}?v=7`)
+      for (const url of [LIST, own('v720'), own('audio')]) await w.stream(url)
+      await w.media.moved(TAB_ID, `${PAGE}?v=7&t=95`)
+      await w.stream(own('v1080'))
+
+      const list = await w.find(from, 'Film 7')
+
+      expect(w.asked.slice(1)).toEqual([own('v1080'), LIST])
+      expect(linesOf(list)).toEqual(['1080p · MP4', '720p · MP4'])
+      expect(await w.pick(list, from === 'popup' ? from : undefined)).toBe(LIST)
+      expect(w.picked.at(-1)?.format).toBe('v1080+audio')
+    })
   })
 })
 
@@ -303,7 +325,7 @@ describe('a page that goes on to the next video by itself', () => {
     const list = await w.find(from, 'Third video')
 
     expect(list).toMatchObject({ title: 'Third video', lines: ['103p · MP4'] })
-    expect(w.asked).toEqual([pageOf(3), streamOf(3), streamOf(1)])
+    expect(w.asked).toEqual([pageOf(3), streamOf(3), streamOf(2)])
   })
 
   it('still gives it after eight others', async () => {

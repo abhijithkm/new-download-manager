@@ -31,7 +31,7 @@ const STREAM: MediaNote = {
   totalBytes: null,
   frameId: 0,
   initiator: 'https://www.video.test',
-  old: false
+  after: 0
 }
 const FILE: MediaNote = {
   kind: 'file',
@@ -40,7 +40,7 @@ const FILE: MediaNote = {
   totalBytes: 5242880,
   frameId: 3,
   initiator: 'https://frames.test',
-  old: false
+  after: 0
 }
 /** The button in the page itself, over a player that plays no web address. */
 const TOP: AskedFrom = { frameId: 0, frameUrl: TAB_URL, src: null, player: 'one' }
@@ -111,7 +111,7 @@ function rig(firstAskId?: number): Rig {
     video: true,
     portOpen: true,
     sent: [],
-    state: { address: TAB_URL, notes: [], players: {}, protectedFrames: [] },
+    state: { address: TAB_URL, changes: 0, notes: [], players: {}, protectedFrames: [] },
     players: [],
     cookies: {},
     cookiesAskedFor: [],
@@ -477,23 +477,21 @@ describe("what the button's own player plays", () => {
     ['of the popup', 'popup', ['f3new', 'f3old', 'f7new', 'f7old'], null]
   ])('puts the streams in the order %s', async (_name, from, names, here) => {
     const r = rig()
-    const note = (name: string, frameId: number, old: boolean): MediaNote => ({
+    const note = (name: string, frameId: number, after: number): MediaNote => ({
       ...STREAM,
       url: `https://cdn.test/${name}.m3u8`,
       frameId,
-      old
+      after
     })
-    const files = [
-      { ...FILE, old: true },
-      { ...FILE, url: 'https://cdn.test/v/new.mp4', frameId: 7 }
-    ]
+    const files = [FILE, { ...FILE, url: 'https://cdn.test/v/new.mp4', frameId: 7, after: 1 }]
+    r.state.changes = 1
     r.state.notes = [
-      note('f3old', 3, true),
+      note('f3old', 3, 0),
       files[0],
-      note('f3new', 3, false),
-      note('f7old', 7, true),
+      note('f3new', 3, 1),
+      note('f7old', 7, 0),
       files[1],
-      note('f7new', 7, false)
+      note('f7new', 7, 1)
     ]
     const { message } = await asked(r, from)
     expect(message.media.map((one) => one.url)).toEqual([
@@ -527,12 +525,13 @@ describe("what the button's own player plays", () => {
   ])('puts the first old stream behind the first new one, for %s', async (_name, from, names) => {
     const r = rig()
     const notes = ['old3', 'old3b', 'old7', 'new1', 'new2', 'old7b', 'new7']
+    r.state.changes = 1
     r.state.notes = [
       ...notes.map((name) => ({
         ...STREAM,
         url: `https://cdn.test/${name}.m3u8`,
         frameId: name.includes('7') ? 7 : 3,
-        old: name.startsWith('old')
+        after: name.startsWith('new') ? 1 : 0
       })),
       FILE
     ]
@@ -541,12 +540,39 @@ describe("what the button's own player plays", () => {
     expect(sent.map((one) => /(\w+)\.m3u8/.exec(one.url)?.[1]).join(' ')).toBe(names)
   })
 
+  // A name holds the frame, a letter in the order first seen, and the change it was seen after.
+  it.each<[string, AskedFrom, string, string]>([
+    ['the popup', 'popup', '3a0 3b0 7c1 3d1 7e2 7f2', '7e2 7c1 7f2 3d1 3a0 3b0'],
+    ['a frame with two', playing(null, 3, EMBED), '3a0 3b0 7c1 3d1 7e2', '3d1 3a0 3b0 7e2 7c1'],
+    ['a frame with three', playing(null, 7, EMBED), '7a0 7b1 7c1 7d3 7e3', '7d3 7b1 7e3 7c1 7a0'],
+    ['a tab whose last change brought none', 'popup', '3a0 3b0 3c1 3d1', '3c1 3a0 3d1 3b0'],
+    [
+      'a player that plays the oldest itself',
+      playing('https://cdn.test/3a0.m3u8', 3, EMBED),
+      '3a0 3b0 3c1 3d2 3e2',
+      '3a0 3d2 3e2 3c1 3b0'
+    ]
+  ])('puts the newest first and the start of those before second: %s', async (...given) => {
+    const [, from, noted, sent] = given
+    const r = rig()
+    r.state.changes = 3
+    r.state.notes = noted.split(' ').map((name) => ({
+      ...STREAM,
+      url: `https://cdn.test/${name}.m3u8`,
+      frameId: Number(name[0]),
+      after: Number(name[2])
+    }))
+    const { message } = await asked(r, from)
+    expect(message.media.map(({ url }) => /(\w+)\.m3u8/.exec(url)?.[1]).join(' ')).toBe(sent)
+  })
+
   it('leaves the order when no stream of the same frame is old', async () => {
     const r = rig()
+    r.state.changes = 1
     r.state.notes = [
-      { ...STREAM, url: 'https://cdn.test/advert.m3u8', frameId: 3, old: true },
-      { ...STREAM, url: 'https://cdn.test/a.m3u8', frameId: 7 },
-      { ...STREAM, url: 'https://cdn.test/b.m3u8', frameId: 7 }
+      { ...STREAM, url: 'https://cdn.test/advert.m3u8', frameId: 3 },
+      { ...STREAM, url: 'https://cdn.test/a.m3u8', frameId: 7, after: 1 },
+      { ...STREAM, url: 'https://cdn.test/b.m3u8', frameId: 7, after: 1 }
     ]
     const { message } = await asked(r, playing(null, 7, EMBED))
     expect(message.media.map((one) => one.url)).toEqual([

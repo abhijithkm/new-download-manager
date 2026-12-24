@@ -60,7 +60,7 @@ const STREAM_NOTE = {
   totalBytes: null,
   frameId: 0,
   initiator: 'https://www.video.test',
-  old: false
+  after: 0
 }
 const OUT_OF_DATE = {
   ok: false,
@@ -809,6 +809,7 @@ describe('what a tab is answered', () => {
     const b = connected(VIDEO_STATE)
     b.session.set('tab:5', {
       address: WATCH,
+      changes: 0,
       notes: [STREAM_NOTE],
       players: {},
       protectedFrames: []
