@@ -4,7 +4,14 @@
 //
 //   node scripts/build-website.mjs [--out <folder>] [--release <file.json>]
 //
-// Plain Node, no packages. Tested by tests/main/website-build.test.ts.
+//   --out      The folder to build into: dist/website when none is named. It is emptied
+//              first, so it has to be empty, not there yet, or left by an earlier build.
+//   --release  A file with GitHub's answer for the newest release, to build without asking
+//              GitHub: tests/fixtures/latest-release.json is one. Without it GitHub is
+//              asked, and the question is signed when GITHUB_TOKEN is set.
+//
+// Plain Node, no packages. Tested by tests/main/website-build.test.ts, and the page that
+// comes out of it by tests/main/website-page.test.ts.
 //
 // Plain JavaScript: a function's return type cannot be written down here.
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
@@ -394,8 +401,8 @@ function mustBeOwn(folder, root) {
 /**
  * Makes a folder the empty output folder, with the marker in it. Before anything is deleted
  * the folder is checked, and a folder that is refused is an error: nothing in it is touched.
- * The marker goes last and comes first: a build that is stopped halfway leaves a folder that
- * the next build still knows as its own.
+ * The marker is written first and is the one thing that is not deleted, so a build that is
+ * stopped halfway leaves a folder that the next build still knows as its own.
  */
 export function emptyOutput(folder, root = ROOT) {
   mustBeOwn(folder, root)
@@ -462,10 +469,13 @@ function copy(from, to, except) {
   for (const entry of readdirSync(from, { withFileTypes: true })) {
     const source = join(from, entry.name)
     if (source === except) continue
-    if (entry.isDirectory()) copy(source, join(to, entry.name), except)
-    else if (entry.isFile()) copyFileSync(source, join(to, entry.name))
-    else
+    if (entry.isDirectory()) {
+      copy(source, join(to, entry.name), except)
+    } else if (entry.isFile()) {
+      copyFileSync(source, join(to, entry.name))
+    } else {
       throw new Error(`${source} is neither a file nor a folder. The page's folder has no links.`)
+    }
   }
 }
 
