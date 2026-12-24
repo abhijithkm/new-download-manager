@@ -487,7 +487,10 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
       const job = spec(own.url + 'v240/index.m3u8', 'holes.mp4', '0', 1)
       const file = join(downloads, 'holes.mp4')
       const first = await engine.start(job)
-      expect(await seen.outcome(first)).toMatchObject({ type: 'failed' })
+      expect(await seen.outcome(first)).toMatchObject({
+        type: 'failed',
+        reason: 'The site refused the download'
+      })
       expect(existsSync(file)).toBe(false)
       ill = false
       const second = await engine.start({ ...job, connections: 4, continuePartial: true })

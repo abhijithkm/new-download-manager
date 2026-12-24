@@ -17,9 +17,11 @@ import {
 import {
   createTally,
   hasError,
+  isLostPiece,
   parseProgress,
   reasonFor,
   versionFrom,
+  type Failure,
   type ProgressLine,
   type Tally
 } from './output'
@@ -51,7 +53,8 @@ export type YtdlpEngine = Engine & {
   selfUpdate(): Promise<Collected>
 }
 
-export type Asked = { ok: true; answer: unknown } | { ok: false; reason: string; protected?: true }
+/** What yt-dlp said about an address, or why it has no answer. */
+export type Asked = { ok: true; answer: unknown } | ({ ok: false } & Failure)
 
 const NOT_READY = 'Video engine is not ready'
 const COULD_NOT_START = 'Video engine could not start'
@@ -346,7 +349,9 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
 
   function read(job: Job, from: 'out' | 'err', line: string): void {
     if (from === 'err') {
-      if (line.trimStart().startsWith('ERROR:')) job.lastError = line
+      if (!line.trimStart().startsWith('ERROR:')) return
+      // That a piece is missing comes last; the error before it says why.
+      if (job.lastError === null || !isLostPiece(line)) job.lastError = line
       return
     }
     const progress = parseProgress(line)

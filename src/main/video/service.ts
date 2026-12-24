@@ -5,8 +5,7 @@ import type { NewVideo } from '../downloads/manager'
 import { foundIn, preferredIndex } from './choices'
 
 /** What asking about an address came to: an offer of qualities, or why there is none. */
-export type Inspection =
-  { ok: true; offer: VideoOffer } | { ok: false; reason: string; protected?: true }
+export type Inspection = { ok: true; offer: VideoOffer } | Extract<Asked, { ok: false }>
 
 export interface VideoService {
   /** Asks what an address offers and remembers the answer. Never rejects. */
@@ -105,14 +104,10 @@ export function createVideoService(deps: {
     } catch {
       return { ok: false, reason: NO_VIDEO }
     }
-    if (!asked.ok) {
-      return asked.protected === true
-        ? { ok: false, reason: asked.reason, protected: true }
-        : { ok: false, reason: asked.reason }
-    }
+    if (!asked.ok) return asked
     const found = foundIn(asked.answer)
     if (found === null) return { ok: false, reason: NO_VIDEO }
-    if (found.live) return { ok: false, reason: LIVE }
+    if (found.live) return { ok: false, reason: LIVE, definite: true }
     const offer: VideoOffer = {
       id: ++lastId,
       title: found.title,
@@ -156,7 +151,9 @@ export function createVideoService(deps: {
       }
       const inspected = await inspect(url)
       if (inspected.ok) return { ok: false, message: CHOOSE, video: inspected.offer }
-      return first.ok ? { ok: false, message: inspected.reason } : null
+      // A site may refuse the plain request and still tell the engine about the video. Only a
+      // reason that is certain then says more than the server's own answer.
+      return first.ok || inspected.definite ? { ok: false, message: inspected.reason } : null
     },
 
     resolve(offerId, format) {

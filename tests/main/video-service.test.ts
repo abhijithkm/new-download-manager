@@ -157,18 +157,29 @@ describe('inspect', () => {
     const r = rig(async () => ({
       ok: false,
       reason: "Protected video, can't download",
-      protected: true
+      protected: true,
+      definite: true
     }))
     expect(await r.service.inspect(PAGE)).toEqual({
       ok: false,
       reason: "Protected video, can't download",
-      protected: true
+      protected: true,
+      definite: true
     })
   })
 
   it('passes on a plain reason without the protected mark', async () => {
-    const r = rig(async () => ({ ok: false, reason: 'This video needs a login' }))
-    expect(await r.service.inspect(PAGE)).toEqual({ ok: false, reason: 'This video needs a login' })
+    const r = rig(async () => ({ ok: false, reason: 'This video needs a login', definite: true }))
+    expect(await r.service.inspect(PAGE)).toEqual({
+      ok: false,
+      reason: 'This video needs a login',
+      definite: true
+    })
+  })
+
+  it('passes on a reason that is not certain without a mark', async () => {
+    const r = rig(async () => ({ ok: false, reason: 'Could not reach the site' }))
+    expect(await r.service.inspect(PAGE)).toEqual({ ok: false, reason: 'Could not reach the site' })
   })
 
   it('says so when the answer holds no video', async () => {
@@ -183,7 +194,8 @@ describe('inspect', () => {
     const r = rig(async () => ({ ok: true, answer: { ...firstAnswer(), is_live: true } }))
     expect(await r.service.inspect(PAGE)).toEqual({
       ok: false,
-      reason: 'Live streams are not supported'
+      reason: 'Live streams are not supported',
+      definite: true
     })
   })
 
@@ -334,10 +346,46 @@ describe('offerFor', () => {
     })
   })
 
-  it('leaves a refused answer to the plain download when there is no video', async () => {
-    const r = rig(async () => ({ ok: true, answer: { title: 'x' } }))
-    const first: ProbeResult = { ok: false, reason: 'Server answered 403', refused: true }
-    expect(await r.service.offerFor(PAGE, first)).toBeNull()
+  const REFUSED: ProbeResult = { ok: false, reason: 'Server answered 403', refused: true }
+
+  it.each<[string, Asked, string]>([
+    [
+      'a protected video',
+      {
+        ok: false,
+        reason: "Protected video, can't download",
+        protected: true,
+        definite: true
+      },
+      "Protected video, can't download"
+    ],
+    [
+      'a video that needs a login',
+      { ok: false, reason: 'This video needs a login', definite: true },
+      'This video needs a login'
+    ],
+    [
+      'a live stream the engine refused',
+      { ok: false, reason: 'Live streams are not supported', definite: true },
+      'Live streams are not supported'
+    ],
+    [
+      'a live stream in the answer',
+      { ok: true, answer: { ...firstAnswer(), is_live: true } },
+      'Live streams are not supported'
+    ]
+  ])('names %s behind a page the server refused', async (_, asked, message) => {
+    const r = rig(async () => asked)
+    expect(await r.service.offerFor(PAGE, REFUSED)).toEqual({ ok: false, message })
+  })
+
+  it.each<[string, Asked]>([
+    ['the answer holds no video', { ok: true, answer: { title: 'x' } }],
+    ['the engine found none', { ok: false, reason: 'No video found on this page' }],
+    ['the engine was refused too', { ok: false, reason: 'The site refused the download' }]
+  ])('leaves a refused page with the server’s own answer when %s', async (_, asked) => {
+    const r = rig(async () => asked)
+    expect(await r.service.offerFor(PAGE, REFUSED)).toBeNull()
   })
 
   it('leaves a server that could not be reached alone, and asks nothing', async () => {

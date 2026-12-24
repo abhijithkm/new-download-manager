@@ -198,11 +198,77 @@ describe('reasonFor', () => {
       'ERROR: [youtube] abc: nsig extraction failed: Some formats may be missing',
       'The site\'s video could not be read. Try "Update video engine" in Settings.'
     ],
-    ['error: [x] 1: unsupported url: y', 'Video download failed']
+    ['error: [x] 1: unsupported url: y', 'Video download failed'],
+    // Written by yt-dlp 2026.12.12 on Windows, asked about a server on this PC.
+    [
+      "ERROR: [generic] watch: Unable to download webpage: HTTPConnection(host='127.0.0.1', port=14641): Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it (caused by TransportError(\"HTTPConnection(host='127.0.0.1', port=14641): Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it\"))",
+      'Could not reach the site'
+    ],
+    [
+      "ERROR: [generic] watch: Unable to download webpage: ('Connection aborted.', ConnectionResetError(10054, 'An existing connection was forcibly closed by the remote host', None, 10054, None)) (caused by TransportError(\"('Connection aborted.', ConnectionResetError(10054, 'An existing connection was forcibly closed by the remote host', None, 10054, None))\"))",
+      'Could not reach the site'
+    ],
+    [
+      "ERROR: [generic] watch: Unable to download webpage: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')) (caused by TransportError(\"('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))\"))",
+      'Could not reach the site'
+    ],
+    [
+      'ERROR: [generic] s401: Unable to download webpage: HTTP Error 401: Unauthorized (caused by <HTTPError 401: Unauthorized>)',
+      'This video needs a login'
+    ],
+    [
+      'ERROR: [generic] s410: Unable to download webpage: HTTP Error 410: Gone (caused by <HTTPError 410: Gone>)',
+      'Video not found'
+    ],
+    [
+      'ERROR: [generic] s500: Unable to download webpage: HTTP Error 500: Internal Server Error (caused by <HTTPError 500: Internal Server Error>)',
+      'The site has a problem. Try again later.'
+    ],
+    [
+      'ERROR: [generic] s502: Unable to download webpage: HTTP Error 502: Bad Gateway (caused by <HTTPError 502: Bad Gateway>)',
+      'The site has a problem. Try again later.'
+    ],
+    [
+      'ERROR: [generic] s503: Unable to download webpage: HTTP Error 503: Service Unavailable (caused by <HTTPError 503: Service Unavailable>)',
+      'The site has a problem. Try again later.'
+    ],
+    [
+      'ERROR: \r[download] Got error: HTTP Error 403: Forbidden. Giving up after 10 retries',
+      'The site refused the download'
+    ],
+    [
+      "ERROR: \r[download] Got error: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')). Giving up after 10 retries",
+      'Could not reach the site'
+    ],
+    ['ERROR: fragment 6 not found, unable to continue', 'Could not reach the site'],
+    [
+      'ERROR: Unsupported URL: http://127.0.0.1:14671/drm-free-music',
+      'No video found on this page'
+    ],
+    // Not measured: the words Python has for the same trouble at other moments.
+    [
+      'ERROR: [x] 1: IncompleteRead(1024 bytes read, 2048 more expected)',
+      'Could not reach the site'
+    ],
+    ['ERROR: [x] 1: [WinError 10051] A socket operation was attempted', 'Could not reach the site'],
+    ['ERROR: [x] 1: [WinError 10060] A connection attempt failed', 'Could not reach the site']
   ])('%s', (text, reason) => {
     const failure = reasonFor(text)
     expect(failure.reason).toBe(reason)
     expect(failure.protected).toBe(reason.startsWith('Protected') ? true : undefined)
+    // Said of the video itself, whatever the server answered before.
+    const certain = [
+      "Protected video, can't download",
+      'This video needs a login',
+      'Live streams are not supported'
+    ]
+    expect(failure.definite).toBe(certain.includes(reason) ? true : undefined)
+  })
+
+  it('takes nothing from an address, and shows it when no rule knows the line', () => {
+    expect(
+      reasonFor('ERROR: [x] 1: Odd answer from https://a.test/login/drm/http-error-404')
+    ).toEqual({ reason: 'Odd answer from https://a.test/login/drm/http-error-404' })
   })
 
   it('lets the last error line decide and ignores warnings', () => {

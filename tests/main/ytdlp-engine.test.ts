@@ -530,6 +530,24 @@ describe('the end of a run', () => {
     expect(s.fake.runs).toHaveLength(2)
   })
 
+  const REFUSED =
+    'ERROR: \r[download] Got error: HTTP Error 403: Forbidden. Giving up after 10 retries'
+  const LOST = 'ERROR: fragment 6 not found, unable to continue'
+
+  it.each([
+    ['the reason before it', [REFUSED, LOST], 'The site refused the download'],
+    ['the reason after it', [LOST, REFUSED], 'The site refused the download'],
+    ['itself when it stands alone', [LOST], 'Could not reach the site']
+  ])('lets a line about a lost piece give way to %s', async (_, lines, reason) => {
+    const s = await setup()
+    await ready(s)
+    const { id, run } = await startJob(s)
+    for (const line of lines) run.err(line)
+    run.end(1)
+    await until(() => jobEvents(s).length > 0)
+    expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: id, reason }])
+  })
+
   it('starts a run that ended without an error again, three times', async () => {
     const s = await setup()
     await ready(s)
@@ -1023,8 +1041,19 @@ describe('ask', () => {
     expect(await asked).toEqual({
       ok: false,
       reason: "Protected video, can't download",
-      protected: true
+      protected: true,
+      definite: true
     })
+  })
+
+  it('says of a video that needs a login that this is certain', async () => {
+    const s = await setup()
+    await ready(s)
+    const asked = s.engine.ask(URL)
+    const run = await s.fake.next()
+    run.err('ERROR: [x] 1: Private video. Sign in if you have access')
+    run.end(1)
+    expect(await asked).toEqual({ ok: false, reason: 'This video needs a login', definite: true })
   })
 
   it('gives the reason of the error line', async () => {

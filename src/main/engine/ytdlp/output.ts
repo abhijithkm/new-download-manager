@@ -86,9 +86,21 @@ export function createTally(parts: number): Tally {
 export interface Failure {
   reason: string
   protected?: true
+  /** The reason says something certain about the video itself, whatever else a server answered. */
+  definite?: true
 }
 
+const PROTECTED = "Protected video, can't download"
+const LOGIN = 'This video needs a login'
+const LIVE = 'Live streams are not supported'
+const NOT_FOUND = 'Video not found'
+const COULD_NOT_REACH = 'Could not reach the site'
 const NOT_READ = 'The site\'s video could not be read. Try "Update video engine" in Settings.'
+/** The reasons that are certain. */
+const DEFINITE = [PROTECTED, LOGIN, LIVE]
+
+/** What yt-dlp says last when it gives a stream up. The line before it says why. */
+const LOST_PIECE = /^fragment \d+ not found, unable to continue/i
 
 /** Rows in order: the first that matches wins. */
 const RULES: Array<[RegExp, string]> = [
@@ -98,16 +110,25 @@ const RULES: Array<[RegExp, string]> = [
     'That quality is no longer offered. Remove the download and add it again.'
   ],
   [/not available in your country|geo.*restrict/i, 'This video is not available in your country'],
-  [/Sign in|log in|login|--cookies|members-only|Private video/i, 'This video needs a login'],
-  [/live event|is live|will begin|Premieres in/i, 'Live streams are not supported'],
-  [/HTTP Error 404/i, 'Video not found'],
+  [/Sign in|log in|login|--cookies|members-only|Private video/i, LOGIN],
+  [/live event|is live|will begin|Premieres in/i, LIVE],
+  [/HTTP Error 404/i, NOT_FOUND],
   [/HTTP Error 403/i, 'The site refused the download'],
   [/HTTP Error 429/i, 'The site is limiting requests. Try again later.'],
   [/Video unavailable|has been removed|no longer available/i, 'This video is not available'],
+  [/HTTP Error 401/i, LOGIN],
+  [/HTTP Error 410/i, NOT_FOUND],
+  [/HTTP Error 5\d\d/i, 'The site has a problem. Try again later.'],
   [
     /timed out|getaddrinfo|Connection refused|Connection reset|Unable to connect|unreachable/i,
-    'Could not reach the site'
+    COULD_NOT_REACH
   ],
+  // The same trouble in the words Windows and Python have for it.
+  [
+    /Connection aborted|forcibly closed|actively refused|Failed to establish a new connection|Remote end closed|IncompleteRead|WinError 100(5|6)\d/i,
+    COULD_NOT_REACH
+  ],
+  [LOST_PIECE, COULD_NOT_REACH],
   [/No space left|Errno 28/i, 'The disk is full'],
   [
     /(ffmpeg|ffprobe).*(not found|not installed)|(not found|not installed).*(ffmpeg|ffprobe)/i,
@@ -122,19 +143,31 @@ function lastErrorLine(errorOutput: string): string | null {
   return lines.length > 0 ? lines[lines.length - 1].trimStart() : null
 }
 
+/** What an error line says, without "ERROR:" and the site's and the video's names before it. */
+function wordsOf(errorLine: string): string {
+  return errorLine
+    .trimStart()
+    .slice('ERROR:'.length)
+    .trim()
+    .replace(/^\[[^\]]*\]\s*(?:[^\s:]+:\s*)?/, '')
+}
+
+/** Whether an error line only says that a piece is missing, and not why. */
+export function isLostPiece(errorLine: string): boolean {
+  return LOST_PIECE.test(wordsOf(errorLine))
+}
+
 /** The plain reason for what yt-dlp wrote to its error output. The last line that starts with "ERROR:" decides. */
 export function reasonFor(errorOutput: string): Failure {
   const raw = lastErrorLine(errorOutput)
   if (raw === null) return { reason: 'Video download failed' }
-  const text = raw
-    .slice('ERROR:'.length)
-    .trim()
-    .replace(/^\[[^\]]*\]\s*(?:[^\s:]+:\s*)?/, '')
-  if (/\bDRM\b/i.test(text)) return { reason: "Protected video, can't download", protected: true }
-  for (const [pattern, reason] of RULES) {
-    if (pattern.test(text)) return { reason }
-  }
-  return { reason: text.slice(0, 200) }
+  const words = wordsOf(raw)
+  // An address may hold any word, "login" or "drm" too: the rules do not look at it.
+  const text = words.replace(/https?:\/\/\S+/gi, '')
+  if (/\bDRM\b/i.test(text)) return { reason: PROTECTED, protected: true, definite: true }
+  const reason = RULES.find(([pattern]) => pattern.test(text))?.[1]
+  if (reason === undefined) return { reason: words.slice(0, 200) }
+  return DEFINITE.includes(reason) ? { reason, definite: true } : { reason }
 }
 
 export function hasError(errorOutput: string): boolean {
