@@ -1,7 +1,5 @@
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
-
-/** The dialogs on screen, the one opened last at the end. The shut-down countdown can open over another. */
-const openDialogs: HTMLElement[] = []
+import { openDialogs } from '../lib/openDialogs'
 
 interface Props {
   title: string

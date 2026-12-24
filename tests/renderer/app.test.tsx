@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import App from '../../src/renderer/src/App'
 import type { Api } from '../../src/shared/api'
 import type {
+  AddResult,
   DownloadRow,
   EngineStatus,
   Settings,
@@ -746,14 +747,15 @@ describe('the keyboard in a dialog', () => {
   async function addAndWait(): Promise<{
     api: FakeApi
     answer(result: Awaited<ReturnType<Api['addUrl']>>): void
+    pushCountdown: Rendered['pushCountdown']
   }> {
-    const { api } = renderApp([])
+    const { api, pushCountdown } = renderApp([])
     let answer: (result: Awaited<ReturnType<Api['addUrl']>>) => void = () => {}
     api.addUrl.mockReturnValue(new Promise((resolve) => (answer = resolve)))
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
     await user.type(screen.getByRole('textbox'), 'https://v/watch?v=1')
     await user.click(screen.getByRole('button', { name: 'Add' }))
-    return { api, answer: (result) => answer(result) }
+    return { api, answer: (result) => answer(result), pushCountdown }
   }
 
   /** Takes the keyboard away from the dialog, to the page itself. */
@@ -815,6 +817,72 @@ describe('the keyboard in a dialog', () => {
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(api.cancelShutdown).toHaveBeenCalledTimes(1)
+  })
+
+  describe('when the answer comes under the shut-down countdown', () => {
+    const refusal: AddResult = { ok: false, message: 'No video found on this page' }
+    const qualities: AddResult = {
+      ok: false,
+      message: 'Choose a quality',
+      video: {
+        id: 7,
+        title: 'My clip',
+        choices: [
+          { format: '22', label: '720p', height: 720, totalBytes: 9000000, approximate: false },
+          { format: '18', label: '360p', height: 360, totalBytes: 5242880, approximate: false }
+        ],
+        preferred: 1
+      }
+    }
+    const answers = [
+      { what: 'a refusal', result: refusal, shows: refusal.message, stop: 'textbox', name: /./ },
+      {
+        what: 'a list of qualities',
+        result: qualities,
+        shows: 'My clip',
+        stop: 'radio',
+        name: /360p/
+      }
+    ]
+    const keys = ['{Enter}', ' ', '{Escape}']
+
+    it.each(answers.flatMap((answer) => keys.map((key) => ({ ...answer, key }))))(
+      '$what leaves the keyboard on Cancel, and "$key" there keeps the PC on',
+      async ({ result, shows, stop, name, key }) => {
+        const { api, answer, pushCountdown } = await addAndWait()
+        api.cancelShutdown.mockImplementation(async () => pushCountdown(null))
+        pushCountdown(30)
+        const countdown = screen.getByRole('dialog', { name: 'Downloads are done' })
+        answer(result)
+        await screen.findByText(shows)
+        expect(within(countdown).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+
+        await user.keyboard(key)
+        expect(api.cancelShutdown).toHaveBeenCalledTimes(1)
+        expect(api.addUrl).toHaveBeenCalledTimes(1)
+        expect(countdown).not.toBeInTheDocument()
+
+        // The Add dialog is still open, and Tab reaches its first stop.
+        expect(screen.getByRole('dialog', { name: 'Add a download' })).toBeVisible()
+        await user.tab()
+        expect(screen.getByRole(stop, { name })).toHaveFocus()
+      }
+    )
+
+    it.each(answers)(
+      '$what does not take the keyboard from the page either',
+      async ({ result, shows }) => {
+        const { api, answer, pushCountdown } = await addAndWait()
+        pushCountdown(30)
+        // A click on the countdown's words does this.
+        leaveDialog()
+        answer(result)
+        await screen.findByText(shows)
+        expect(document.body).toHaveFocus()
+        await user.keyboard('{Escape}')
+        expect(api.cancelShutdown).toHaveBeenCalledTimes(1)
+      }
+    )
   })
 })
 

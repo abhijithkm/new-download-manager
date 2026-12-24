@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { AddResult, VideoOffer } from '../../../shared/types'
 import { choiceLine } from '../lib/format'
+import { focusUnlessCovered } from '../lib/openDialogs'
 import { Modal } from './Modal'
 
 interface Props {
@@ -28,12 +29,12 @@ export function AddUrlDialog({ schedule, onAdd, onAddVideo, onClose }: Props): R
 
   // The second step opens with the keyboard on the quality chosen first.
   useEffect(() => {
-    if (offer) chosenRadio.current?.focus()
+    if (offer) focusUnlessCovered(chosenRadio.current)
   }, [offer])
 
   // After a refusal the keyboard is where the owner can change something: the address, or the quality.
   useEffect(() => {
-    if (message !== null) (offer ? chosenRadio : field).current?.focus()
+    if (message !== null) focusUnlessCovered((offer ? chosenRadio : field).current)
   }, [message, offer])
 
   async function submit(e: React.FormEvent): Promise<void> {
