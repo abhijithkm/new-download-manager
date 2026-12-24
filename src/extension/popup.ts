@@ -1,6 +1,6 @@
 import { siteOf, type CaptureRules } from '../shared/capture'
 import type { LinkStatus } from './decide'
-import { popupView, type PopupView } from './popup-view'
+import { popupView } from './popup-view'
 // The type only: the worker's code stays out of the popup.
 import type { VideoList } from './video'
 
@@ -10,6 +10,7 @@ const ASK_AGAIN_MS = 300
 const STATUSES: LinkStatus[] = ['connected', 'app-not-running', 'not-linked']
 
 const NO_ANSWER = 'Download Manager did not answer'
+const UNUSABLE = 'This site cannot be used with a login.'
 
 function part<T extends HTMLElement>(id: string): T {
   return document.getElementById(id) as T
@@ -25,18 +26,32 @@ const videoPart = part('video')
 const findButton = part<HTMLButtonElement>('find')
 const videoLine = part('video-line')
 const videoHint = part('video-hint')
+const videoTitle = part('video-title')
 const videoList = part('video-list')
 const loginBox = part<HTMLInputElement>('login')
 const loginWarning = part('login-warning')
 
-/** The site of the tab the popup was opened on, and that tab. */
+/** The tab the popup is drawn for, and its site. */
 let site: string | null = null
 let tabId: number | null = null
 
-/** Whether the site is on the login list. null until the worker was asked. */
+/** What the worker said last of the link. null until the first drawing. */
+let told: Awaited<ReturnType<typeof ask>> | null = null
+
+// The login of the drawn site.
+/** What the worker last confirmed. null: not known. */
 let loginOn: boolean | null = null
-/** How often the login box was used, and the video looked for: an older answer is dropped. */
-let loginTurn = 0
+/** What the box was just set to, while there is no answer to that yet. */
+let loginWanted: boolean | null = null
+/** The worker would not switch it on for this site. */
+let loginRefused = false
+
+// An answer that something newer has overtaken is dropped: these count what there was.
+let siteTurn = 0
+let drawings = 0
+let writes = 0
+/** The write the worker confirmed last. */
+let confirmed = 0
 let search = 0
 
 /** The worker's answer; undefined when there is none. */
@@ -126,18 +141,23 @@ async function pick(askId: number, choice: number): Promise<void> {
   rows.forEach((row) => setOff(row, true))
   say('Starting…')
   const answer = (await send({ type: 'video-pick', askId, choice })) as
-    { message?: unknown } | undefined
+    { ok?: unknown; message?: unknown } | undefined
   // The video was looked for again meanwhile: this answer is about the old list.
   if (asked !== search) return
-  rows.forEach((row) => setOff(row, false))
+  // The app takes a list out once a row of it was added: after that its rows stay off.
+  if (answer?.ok !== true) rows.forEach((row) => setOff(row, false))
   say(typeof answer?.message === 'string' ? answer.message : NO_ANSWER)
 }
 
-function showList(list: Extract<VideoList, { ok: true }>): void {
-  const title = document.createElement('p')
-  title.className = 'video-title'
-  title.dir = 'auto'
-  title.textContent = list.title
+/** null takes the list away. */
+function showList(list: Extract<VideoList, { ok: true }> | null): void {
+  videoTitle.textContent = list?.title ?? ''
+  // While a list is shown the status line keeps its height: the rows do not move.
+  videoPart.classList.toggle('listed', list !== null)
+  if (list === null) {
+    videoList.replaceChildren()
+    return
+  }
   const rows = list.lines.map((line, choice) => {
     const row = document.createElement('button')
     row.type = 'button'
@@ -149,15 +169,38 @@ function showList(list: Extract<VideoList, { ok: true }>): void {
     })
     return row
   })
-  videoList.replaceChildren(title, ...rows)
+  videoList.replaceChildren(...rows)
+}
+
+/** Takes the tab as the one drawn. true: it is on another site than the one drawn before. */
+function adopt(tab: { id: number | null; site: string | null }): boolean {
+  tabId = tab.id
+  if (tab.site === site) return false
+  site = tab.site
+  // Nothing is known of this site's login, whatever was known of the other one's.
+  siteTurn += 1
+  loginOn = null
+  loginWanted = null
+  loginRefused = false
+  return true
 }
 
 async function find(): Promise<void> {
-  if (tabId === null || isOff(findButton)) return
+  if (isOff(findButton)) return
   search += 1
   setOff(findButton, true)
-  videoList.replaceChildren()
+  showList(null)
   say('Looking for video…')
+  // The tab may have gone to another page since the popup was drawn.
+  if (adopt(await activeTab())) {
+    draw()
+    void show()
+  }
+  if (tabId === null || site === null) {
+    setOff(findButton, false)
+    say('')
+    return
+  }
   const answer = await send({ type: 'video-find', tabId })
   setOff(findButton, false)
   if (!isList(answer)) say(NO_ANSWER)
@@ -169,19 +212,38 @@ async function find(): Promise<void> {
 }
 
 async function useLogin(): Promise<void> {
-  if (site === null) return
   const on = loginBox.checked
-  const turn = ++loginTurn
-  loginOn = on
+  const turn = ++writes
+  const asked = siteTurn
+  loginWanted = on
+  loginRefused = false
+  draw()
+  // On another site than the one drawn nothing is written: the box was about the old one.
+  if (adopt(await activeTab())) {
+    draw()
+    void show()
+    return
+  }
+  if (asked !== siteTurn || site === null) return
   const kept = await login(site, on)
-  if (turn !== loginTurn) return
-  // Without an answer nothing is known to have changed.
-  loginOn = kept ?? !on
-  loginBox.checked = loginOn
+  if (asked !== siteTurn) return
+  if (kept !== null && turn > confirmed) {
+    loginOn = kept
+    confirmed = turn
+  }
+  // Without an answer the box goes back to what was confirmed last.
+  if (turn === writes) {
+    loginWanted = null
+    loginRefused = on && kept === false
+  }
+  draw()
 }
 
-function draw(status: LinkStatus, view: PopupView): void {
-  document.body.dataset.status = status
+function draw(): void {
+  if (told === null) return
+  const video = { has: told.video, login: loginWanted ?? loginOn ?? false }
+  const view = popupView(told.status, told.rules, site, video)
+  document.body.dataset.status = told.status
   statusLine.textContent = view.status
   noteLine.textContent = view.note ?? ''
   noteLine.hidden = view.note === null
@@ -192,18 +254,27 @@ function draw(status: LinkStatus, view: PopupView): void {
   // Only shown and hidden: a list or a running search stays as it is.
   videoPart.hidden = !view.video
   loginBox.checked = view.loginOn
-  loginWarning.textContent = view.loginWarning ?? ''
-  loginWarning.hidden = view.loginWarning === null
+  loginBox.disabled = loginOn === null
+  const warning = view.video && loginRefused ? UNUSABLE : view.loginWarning
+  loginWarning.textContent = warning ?? ''
+  loginWarning.hidden = warning === null
 }
 
 async function show(): Promise<void> {
-  const [told, tab] = await Promise.all([ask(), activeTab()])
-  site = tab.site
-  tabId = tab.id
-  // Read once: after that the box says what the owner made of it.
-  if (loginOn === null && site !== null) loginOn = (await login(site)) ?? false
-  const video = { has: told.video, login: loginOn ?? false }
-  draw(told.status, popupView(told.status, told.rules, site, video))
+  const drawing = ++drawings
+  const [answer, tab] = await Promise.all([ask(), activeTab()])
+  // A newer drawing is under way: what this one was told is older.
+  if (drawing !== drawings) return
+  told = answer
+  adopt(tab)
+  draw()
+  if (site === null || loginOn !== null) return
+  const asked = siteTurn
+  const on = await login(site)
+  // The tab has left that site meanwhile, or another read was quicker.
+  if (asked !== siteTurn || loginOn !== null) return
+  loginOn = on
+  draw()
 }
 
 switchBox.addEventListener('change', () => {
@@ -217,5 +288,8 @@ switchBox.addEventListener('change', () => {
 
 findButton.addEventListener('click', () => void find())
 loginBox.addEventListener('change', () => void useLogin())
+chrome.tabs.onUpdated.addListener((changed, change) => {
+  if (changed === tabId && change.url !== undefined) void show()
+})
 
 void show()

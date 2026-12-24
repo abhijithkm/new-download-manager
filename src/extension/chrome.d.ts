@@ -127,6 +127,8 @@ declare namespace chrome {
 
     const onRemoved: Event<(tabId: number) => void>
     const onReplaced: Event<(addedTabId: number, removedTabId: number) => void>
+    /** url is there when the address changed, and the extension may see it. */
+    const onUpdated: Event<(tabId: number, change: { url?: string }) => void>
   }
 
   namespace webRequest {

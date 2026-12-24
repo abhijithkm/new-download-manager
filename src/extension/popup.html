@@ -14,13 +14,15 @@
     </label>
     <div id="video" class="video" hidden>
       <button id="find" class="find" type="button">Find video on this page</button>
-      <div role="status">
+      <!-- Not atomic: a new line must not read the title out again. -->
+      <div role="status" aria-atomic="false">
+        <p id="video-title" class="video-title" dir="auto"></p>
         <p id="video-line" class="video-line"></p>
         <p id="video-hint" class="video-hint"></p>
       </div>
       <div id="video-list"></div>
       <label class="check login">
-        <input id="login" type="checkbox" aria-describedby="login-warning" />
+        <input id="login" type="checkbox" aria-describedby="login-warning" disabled />
         <span>Use my login on this site</span>
       </label>
       <p id="login-warning" class="note login-warning" hidden></p>

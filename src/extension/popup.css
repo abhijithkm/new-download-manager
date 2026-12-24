@@ -141,8 +141,14 @@ body[data-status='not-linked'] .dot {
 /* Margins only where there are words: the live region itself is always there. */
 .video-line:not(:empty),
 .video-hint:not(:empty),
-.video-title {
+.video-title:not(:empty),
+.listed .video-line {
   margin-top: 8px;
+}
+
+/* Two lines, which the longest answer to a pick takes: no words there move the rows. */
+.listed .video-line {
+  min-height: 2.9em;
 }
 
 .video-title {
