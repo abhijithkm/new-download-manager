@@ -3,6 +3,7 @@ import {
   UPDATE_ARGS,
   inspectArgs,
   jobArgs,
+  madeFileFor,
   partsIn,
   workFolderFor,
   type ToolPaths
@@ -17,6 +18,7 @@ const tools: ToolPaths = {
 
 const SHARED = [
   '--ignore-config',
+  '--no-plugin-dirs',
   '--encoding',
   'utf-8',
   '--color',
@@ -56,7 +58,7 @@ const noLimit = { tools, limitBps: null }
 describe('fixed argument lists', () => {
   it('asks for the version and for the update', () => {
     expect(VERSION_ARGS).toEqual(['--ignore-config', '--version'])
-    expect(UPDATE_ARGS).toEqual(['--ignore-config', '--update'])
+    expect(UPDATE_ARGS).toEqual(['--ignore-config', '--no-plugin-dirs', '--update'])
   })
 })
 
@@ -74,30 +76,29 @@ describe('inspectArgs', () => {
 
 describe('jobArgs', () => {
   it('is the shared start, then the download, in full', () => {
+    const folder = workFolderFor('C:\\dl\\Video\\100% real.mp4')
     expect(jobArgs(spec(), noLimit)).toEqual([
       ...SHARED,
-      '--no-simulate',
-      '--no-quiet',
       '--progress',
       '--newline',
       '--progress-delta',
       '0.5',
       '--progress-template',
       PROGRESS_TEMPLATE,
-      '--print',
-      'after_move:dm-file|%(filepath)s',
       '--paths',
-      'home:C:\\dl\\Video',
-      '--paths',
-      'temp:' + workFolderFor('C:\\dl\\Video\\100% real.mp4'),
-      '--output=100%% real.%(ext)s',
+      `home:${folder}`,
+      `--output=${folder.slice(-12)}.%(ext)s`,
       '--format=299+140',
       '--merge-output-format',
       'mp4',
       '--remux-video',
       'mp4',
+      '--fixup',
+      'force',
       '--concurrent-fragments',
       '8',
+      '--abort-on-unavailable-fragments',
+      '--keep-fragments',
       '--match-filters',
       '!is_live',
       '--',
@@ -141,10 +142,30 @@ describe('jobArgs', () => {
     expect(args.slice(-2)).toEqual(['--', '--exec=calc'])
   })
 
-  it('keeps a file name that begins with - inside --output=', () => {
-    const args = jobArgs(spec({ fileName: '-evil.mp4' }), noLimit)
-    expect(args).toContain('--output=-evil.%(ext)s')
-    expect(args).not.toContain('-evil.%(ext)s')
+  it.each(['-evil.mp4', '~ $OS ${OS} %OS% evil.mp4'])(
+    'never hands the name %s to the program',
+    (fileName) => {
+      const args = jobArgs(spec({ fileName }), noLimit)
+      expect(args.filter((a) => a.includes('evil') || a.includes('OS'))).toEqual([])
+      expect(args.filter((a) => a.startsWith('--output='))).toEqual([
+        expect.stringMatching(/^--output=[0-9a-f]{12}\.%\(ext\)s$/)
+      ])
+    }
+  )
+
+  // yt-dlp puts in the value of $NAME, ${NAME} and %NAME% in a folder it is given, except between
+  // two ' and after an unpaired one.
+  it.each([
+    ['C:\\100% $OS ${OS}', 'C:\\100%% $$OS $${OS}'],
+    ["C:\\it's $OS 100%", "C:\\it's $OS 100%"],
+    ["C:\\$OS 'a $OS' %OS%", "C:\\$$OS 'a $OS' %%OS%%"],
+    ['C:\\~ plain', 'C:\\~ plain']
+  ])('writes the folder %s so that it is taken as it is', (folder, written) => {
+    const args = jobArgs(spec({ folder, fileName: 'a.mp4' }), noLimit)
+    const digits = workFolderFor('C:\\a.mp4').slice(-12)
+    expect(args.filter((_, i) => args[i - 1] === '--paths')).toEqual([
+      `home:${written}\\.video-parts\\${digits}`
+    ])
   })
 
   it('throws without a usable videoFormat', () => {
@@ -165,6 +186,13 @@ describe('workFolderFor', () => {
     expect(a).toMatch(/^C:\\dl\\Video\\\.video-parts\\[0-9a-f]{12}$/)
     expect(workFolderFor('C:\\dl\\Video\\my clip.MP4')).toBe(a)
     expect(workFolderFor('C:\\dl\\Video\\Other.mp4')).not.toBe(a)
+  })
+})
+
+describe('madeFileFor', () => {
+  it('is an MP4 in the work folder, named by the folder', () => {
+    const folder = workFolderFor('C:\\dl\\Video\\My Clip.mp4')
+    expect(madeFileFor('C:\\dl\\Video\\My Clip.mp4')).toBe(`${folder}\\${folder.slice(-12)}.mp4`)
   })
 })
 

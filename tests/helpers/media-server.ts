@@ -10,6 +10,13 @@ export interface MediaServer {
   close(): Promise<void>
 }
 
+/** An answer given in place of a file: a refusal, a way to another address, or a page. */
+export interface OwnAnswer {
+  status: number
+  headers?: Record<string, string>
+  body?: string
+}
+
 const TYPES: Record<string, string> = {
   '.m3u8': 'application/vnd.apple.mpegurl',
   '.mpd': 'application/dash+xml',
@@ -34,17 +41,23 @@ function fileFor(folder: string, requestUrl: string | undefined): string | null 
 
 /**
  * Serves a folder on 127.0.0.1 for the video tests: playlists, manifests, pieces, MP4 and pages,
- * 404 for what is not there, and each .ts answer held back by segmentDelayMs.
+ * 404 for what is not there, and each .ts answer held back by segmentDelayMs. answer is asked
+ * first, with the path as it was requested: what it gives is sent, null leaves the file to be served.
  */
 export async function startMediaServer(
   folder: string,
-  options: { segmentDelayMs?: number } = {}
+  options: { segmentDelayMs?: number; answer?: (path: string) => OwnAnswer | null } = {}
 ): Promise<MediaServer> {
   const root = resolve(folder)
   const delay = options.segmentDelayMs ?? 0
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     res.on('error', () => {})
+    const own = options.answer?.(req.url ?? '/') ?? null
+    if (own !== null) {
+      res.writeHead(own.status, own.headers).end(req.method === 'HEAD' ? undefined : own.body)
+      return
+    }
     const file = fileFor(root, req.url)
     const info = file === null ? null : await stat(file).catch(() => null)
     if (file === null || info === null || !info.isFile()) {

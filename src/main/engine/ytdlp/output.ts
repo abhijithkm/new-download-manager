@@ -1,9 +1,10 @@
-/** Reading what yt-dlp prints: progress lines, the finished file, the reason for an error, the version. */
+/**
+ * Reading what yt-dlp prints: progress lines, the reason for an error, the version. A web page can
+ * put lines of its own among them, so nothing here may decide which file is touched.
+ */
 
 /** The word that starts every progress line the video engine asks yt-dlp to print. */
 export const PROGRESS_MARK = 'dm-progress'
-/** The word that starts the line naming the finished file. */
-export const FILE_MARK = 'dm-file'
 
 /** One line of the shape dm-progress|status|downloaded|total|estimate|speed|fragment index|fragment count|format id */
 export interface ProgressLine {
@@ -37,14 +38,6 @@ export function parseProgress(line: string): ProgressLine | null {
     fragmentCount: toCount(fields[7]),
     formatId: fields.slice(8).join('|')
   }
-}
-
-/** The path in a line of the shape dm-file|<path>, or null. */
-export function parseFileLine(line: string): string | null {
-  const start = `${FILE_MARK}|`
-  if (!line.startsWith(start)) return null
-  const path = line.slice(start.length).replace(/[\r\n]+$/, '')
-  return path === '' ? null : path
 }
 
 export interface Tally {

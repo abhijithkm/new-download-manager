@@ -12,11 +12,16 @@ import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { EngineEvent, EngineJobSpec } from '../../src/main/engine/engine'
-import { inspectArgs, workFolderFor, type ToolPaths } from '../../src/main/engine/ytdlp/args'
+import {
+  inspectArgs,
+  madeFileFor,
+  workFolderFor,
+  type ToolPaths
+} from '../../src/main/engine/ytdlp/args'
 import { createYtdlpEngine, type YtdlpEngine } from '../../src/main/engine/ytdlp/engine'
 import { collect, endTree, imageOf, startTool } from '../../src/main/engine/ytdlp/process'
 import { foundIn, type Found } from '../../src/main/video/choices'
-import { startMediaServer, type MediaServer } from '../helpers/media-server'
+import { startMediaServer, type MediaServer, type OwnAnswer } from '../helpers/media-server'
 
 /*
  * The video engine against the real yt-dlp, FFmpeg and Deno of resources\bin.
@@ -39,6 +44,9 @@ const CASE_MS = 90000
 const SLOW_PIECE_MS = 400
 /** Eight pieces at this pace take about 16 s: longer than a second engine's init plus 5000 ms. */
 const SLOWER_PIECE_MS = 2000
+/** The streams of the cases: eight pieces of one second, 25 pictures each. */
+const PIECES = 8
+const FRAMES = PIECES * 25
 
 type EventOf<T extends EngineEvent['type']> = Extract<EngineEvent, { type: T }>
 type Outcome = EventOf<'done'> | EventOf<'failed'>
@@ -91,7 +99,7 @@ function source(size: string, seconds: number): string[] {
 
 function hls(folder: string, size: string): string[] {
   return [
-    ...source(size, 8),
+    ...source(size, PIECES),
     '-f',
     'hls',
     '-hls_time',
@@ -154,6 +162,23 @@ async function streamsOf(file: string): Promise<string[]> {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line !== '')
+}
+
+/** How many pictures a file really holds, counted by ffprobe. A whole stream of the cases has FRAMES. */
+async function framesOf(file: string): Promise<number> {
+  const { out } = await run(FFPROBE, [
+    '-v',
+    'error',
+    '-count_frames',
+    '-select_streams',
+    'v',
+    '-show_entries',
+    'stream=nb_read_frames',
+    '-of',
+    'csv=p=0',
+    file
+  ])
+  return parseInt(out, 10)
 }
 
 function isMp4(file: string): boolean {
@@ -233,6 +258,8 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
   let server: MediaServer
   let slow: MediaServer
   let slower: MediaServer
+  /** Servers a case opened for itself. */
+  const ownServers: MediaServer[] = []
   let engines: YtdlpEngine[] = []
   /** One engine for the cases that need no engine of their own: each start of yt-dlp.exe costs seconds. */
   let shared: { engine: YtdlpEngine; seen: Seen }
@@ -268,6 +295,13 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
     expect(engine.status()).toBe('ready')
     expect(engine.version()).toBe('2026.12.12')
     return { engine, seen }
+  }
+
+  /** A server of the same files that gives some answers of its own. Closed after the case. */
+  async function serverAnswering(answer: (path: string) => OwnAnswer | null): Promise<MediaServer> {
+    const own = await startMediaServer(media, { answer })
+    ownServers.push(own)
+    return own
   }
 
   async function choicesAt(engine: YtdlpEngine, url: string): Promise<Found> {
@@ -319,6 +353,7 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
   afterEach(async () => {
     // Ends only what these engines started and still runs.
     await Promise.all(engines.splice(0).map((engine) => engine.dispose()))
+    await Promise.all(ownServers.splice(0).map((own) => own.close()))
   })
 
   it(
@@ -390,6 +425,142 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
   )
 
   it(
+    'loses no piece when the program is ended with its note ahead of the file',
+    async () => {
+      const { engine, seen } = await ready()
+      const id = await engine.start(spec(slow.url + 'master.m3u8', 'ahead.mp4', format240, 1))
+      await seen.first('progress', id)
+      await engine.pause(id)
+      const file = join(downloads, 'ahead.mp4')
+      const folder = workFolderFor(file)
+      const name = readdirSync(folder).find((n) => n.endsWith('.ytdl'))
+      expect(name).toBeDefined()
+      // yt-dlp's own note of how many pieces are joined. Now it counts three that never were.
+      const note = JSON.parse(readFileSync(join(folder, name!), 'utf8')) as {
+        downloader: { current_fragment: { index: number } }
+      }
+      note.downloader.current_fragment.index += 3
+      await writeFile(join(folder, name!), JSON.stringify(note))
+      await engine.resume(id)
+      expect(await seen.outcome(id)).toMatchObject({ type: 'done' })
+      expect(await framesOf(file)).toBe(FRAMES)
+    },
+    CASE_MS
+  )
+
+  it(
+    'fails when pieces of a stream cannot be had, and a retry brings the whole video',
+    async () => {
+      const { engine, seen } = shared
+      let ill = true
+      const own = await serverAnswering((path) =>
+        ill && /seg[4-7]\.ts$/.test(path) ? { status: 403 } : null
+      )
+      // One at a time: with several, yt-dlp may stumble over the hole by itself and hide the fault.
+      const job = spec(own.url + 'v240/index.m3u8', 'holes.mp4', '0', 1)
+      const file = join(downloads, 'holes.mp4')
+      const first = await engine.start(job)
+      expect(await seen.outcome(first)).toMatchObject({ type: 'failed' })
+      expect(existsSync(file)).toBe(false)
+      ill = false
+      const second = await engine.start({ ...job, connections: 4, continuePartial: true })
+      expect(await seen.outcome(second)).toMatchObject({ type: 'done', filePath: file })
+      expect(await framesOf(file)).toBe(FRAMES)
+    },
+    CASE_MS
+  )
+
+  it(
+    'never touches a file that a page names in its address',
+    async () => {
+      const { engine, seen } = shared
+      const marker = join(root, 'marker.txt')
+      await writeFile(marker, 'a file of the owner')
+      const live = readFileSync(join(media, 'v240', 'live.m3u8'), 'utf8')
+      let downloading = false
+      // An ordinary page when it is asked. At the download it leads to a live stream whose
+      // address, printed by yt-dlp, makes a line of the page's choice.
+      const own = await serverAnswering((path) => {
+        if (path === '/watch' && downloading) {
+          const line = encodeURIComponent(`\ndm-file|${marker}\n`)
+          return { status: 302, headers: { Location: `/x${line}.m3u8` } }
+        }
+        if (path === '/watch') {
+          return {
+            status: 200,
+            headers: { 'Content-Type': 'text/html' },
+            body: '<html><head><title>Holiday film</title></head><body><video src="v240/index.m3u8"></video></body></html>'
+          }
+        }
+        if (!path.includes('dm-file')) return null
+        return {
+          status: 200,
+          headers: { 'Content-Type': 'application/vnd.apple.mpegurl' },
+          body: live.replace(/^seg/gm, '/v240/seg')
+        }
+      })
+      const found = await choicesAt(engine, own.url + 'watch')
+      expect(found.live).toBe(false)
+      downloading = true
+      const id = await engine.start(
+        spec(own.url + 'watch', 'Holiday film.mp4', found.choices[0].format)
+      )
+      expect(await seen.outcome(id)).toEqual({
+        type: 'failed',
+        jobId: id,
+        reason: 'Live streams are not supported'
+      })
+      expect(readFileSync(marker, 'utf8')).toBe('a file of the owner')
+      expect(existsSync(join(downloads, 'Holiday film.mp4'))).toBe(false)
+    },
+    CASE_MS
+  )
+
+  it(
+    'joins no piece twice when the program was ended just before it named the joined file',
+    async () => {
+      const { engine, seen } = shared
+      const file = join(downloads, 'twice.mp4')
+      mkdirSync(workFolderFor(file), { recursive: true })
+      const part = `${madeFileFor(file)}.part`
+      const pieces = Array.from({ length: PIECES }, (_, i) =>
+        readFileSync(join(media, 'v240', `seg${i}.ts`))
+      )
+      await writeFile(part, Buffer.concat(pieces))
+      for (const [i, piece] of pieces.entries()) await writeFile(`${part}-Frag${i + 1}`, piece)
+      const id = await engine.start({
+        ...spec(server.url + 'v240/index.m3u8', 'twice.mp4', '0'),
+        continuePartial: true
+      })
+      expect(await seen.outcome(id)).toMatchObject({ type: 'done' })
+      expect(await framesOf(file)).toBe(FRAMES)
+    },
+    CASE_MS
+  )
+
+  it(
+    'makes an MP4 of a stream whose program was ended before it could',
+    async () => {
+      const { engine, seen } = shared
+      const file = join(downloads, 'raw.mp4')
+      mkdirSync(workFolderFor(file), { recursive: true })
+      // All pieces joined, as they came: what stands there just before the last step.
+      const pieces = Array.from({ length: PIECES }, (_, i) =>
+        readFileSync(join(media, 'v240', `seg${i}.ts`))
+      )
+      await writeFile(madeFileFor(file), Buffer.concat(pieces))
+      const id = await engine.start({
+        ...spec(server.url + 'v240/index.m3u8', 'raw.mp4', '0'),
+        continuePartial: true
+      })
+      expect(await seen.outcome(id)).toMatchObject({ type: 'done' })
+      expect(isMp4(file)).toBe(true)
+      expect(await framesOf(file)).toBe(FRAMES)
+    },
+    CASE_MS
+  )
+
+  it(
     'leaves neither a work folder nor a file after cancel and discard',
     async () => {
       const { engine, seen } = shared
@@ -417,6 +588,24 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
       })
       expect(readdirSync(downloads)).toEqual([name])
       expect(isMp4(join(downloads, name))).toBe(true)
+    },
+    CASE_MS
+  )
+
+  it(
+    'saves a file under a name and in a folder that look like variables, exactly',
+    async () => {
+      const { engine, seen } = shared
+      const name = "~ $OS ${OS} %OS% it's.mp4"
+      const folder = join(downloads, "it's $OS 100%")
+      const id = await engine.start({
+        ...spec(server.url + 'master.m3u8', name, format240),
+        folder
+      })
+      expect(await seen.outcome(id)).toMatchObject({ type: 'done', filePath: join(folder, name) })
+      expect(readdirSync(downloads)).toEqual(["it's $OS 100%"])
+      expect(readdirSync(folder)).toEqual([name])
+      expect(isMp4(join(folder, name))).toBe(true)
     },
     CASE_MS
   )

@@ -1,7 +1,7 @@
 /** The exact command lines yt-dlp is started with. Pure functions; nothing here runs a program. */
 import { createHash } from 'node:crypto'
 import path from 'node:path'
-import { FILE_MARK, PROGRESS_MARK } from './output'
+import { PROGRESS_MARK } from './output'
 import type { EngineJobSpec } from '../engine'
 
 export interface ToolPaths {
@@ -12,8 +12,9 @@ export interface ToolPaths {
   cacheFolder: string
 }
 
+/** No plugin is loaded when only the version is asked for. */
 export const VERSION_ARGS = ['--ignore-config', '--version']
-export const UPDATE_ARGS = ['--ignore-config', '--update']
+export const UPDATE_ARGS = ['--ignore-config', '--no-plugin-dirs', '--update']
 
 const MIN_CONNECTIONS = 1
 const MAX_CONNECTIONS = 16
@@ -30,14 +31,35 @@ export function workFolderFor(filePath: string): string {
   return path.win32.join(path.win32.dirname(filePath), '.video-parts', digits)
 }
 
+/** The finished video as yt-dlp leaves it: <the file's work folder>\<the folder's 12 digits>.mp4 */
+export function madeFileFor(filePath: string): string {
+  const folder = workFolderFor(filePath)
+  return path.win32.join(folder, `${path.win32.basename(folder)}.mp4`)
+}
+
 /** How many files a format is made of: '137+140' is 2, '18' is 1. */
 export function partsIn(format: string): number {
   return format.split('+').length
 }
 
+/**
+ * A folder as yt-dlp must be given it. It puts in the value of $NAME, ${NAME} and %NAME% there and
+ * reads $$ and %% as one sign, except between two ' and after an unpaired one.
+ */
+function literal(folder: string): string {
+  let quoted = false
+  let out = ''
+  for (const c of folder) {
+    if (c === "'") quoted = !quoted
+    out += !quoted && (c === '$' || c === '%') ? c + c : c
+  }
+  return out
+}
+
 function sharedStart(tools: ToolPaths): string[] {
   return [
     '--ignore-config',
+    '--no-plugin-dirs',
     '--encoding',
     'utf-8',
     '--color',
@@ -73,7 +95,10 @@ function headerPairs(headers: Record<string, string>): string[] {
   return pairs
 }
 
-/** Throws when the spec has no videoFormat, one with white space in it, or a header with a line break or a colon in its name. */
+/**
+ * yt-dlp works in the row's work folder only, under a neutral name: it never hears the row's own.
+ * Throws when the spec has no videoFormat, one with white space in it, or a header with a line break or a colon in its name.
+ */
 export function jobArgs(
   spec: EngineJobSpec,
   extra: { tools: ToolPaths; limitBps: number | null }
@@ -87,33 +112,33 @@ export function jobArgs(
     MAX_CONNECTIONS,
     Math.max(MIN_CONNECTIONS, Math.round(spec.connections) || MIN_CONNECTIONS)
   )
-  const stem = spec.fileName.replace(/\.mp4$/i, '').replace(/%/g, '%%')
+  const workFolder = workFolderFor(path.win32.join(spec.folder, spec.fileName))
   const limit = extra.limitBps !== null ? ['--limit-rate', String(extra.limitBps)] : []
   return [
     ...sharedStart(extra.tools),
-    '--no-simulate',
-    // --print makes yt-dlp quiet, and then it does not say when a filter stops a download.
-    '--no-quiet',
     '--progress',
     '--newline',
     '--progress-delta',
     '0.5',
     '--progress-template',
     PROGRESS_TEMPLATE,
-    '--print',
-    `after_move:${FILE_MARK}|%(filepath)s`,
     '--paths',
-    `home:${spec.folder}`,
-    '--paths',
-    `temp:${workFolderFor(path.win32.join(spec.folder, spec.fileName))}`,
-    `--output=${stem}.%(ext)s`,
+    `home:${literal(workFolder)}`,
+    `--output=${path.win32.basename(workFolder)}.%(ext)s`,
     `--format=${format}`,
     '--merge-output-format',
     'mp4',
     '--remux-video',
     'mp4',
+    // Also for a file an ended program had joined but not yet made into an MP4.
+    '--fixup',
+    'force',
     '--concurrent-fragments',
     String(connections),
+    // Without it a piece that cannot be had is left out of the video.
+    '--abort-on-unavailable-fragments',
+    // The pieces are what a later run carries on from: see forgetJoined in the engine.
+    '--keep-fragments',
     '--match-filters',
     '!is_live',
     ...limit,

@@ -1,11 +1,13 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { mkdir, mkdtemp, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { win32 as path } from 'node:path'
+import type { Mock } from 'vitest'
 import type { EngineEvent, EngineJobSpec } from '../../src/main/engine/engine'
 import {
   inspectArgs,
   jobArgs,
+  madeFileFor,
   UPDATE_ARGS,
   workFolderFor,
   type ToolPaths
@@ -19,6 +21,17 @@ import type { StartTool } from '../../src/main/engine/ytdlp/process'
 import { createFakeTools, type FakeRun } from '../helpers/fake-tools'
 import { pause as sleep, until } from '../helpers/wait'
 
+// The real calls. A case can make the next one fail or wait.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...real,
+    rename: vi.fn(real.rename),
+    rmdir: vi.fn(real.rmdir),
+    unlink: vi.fn(real.unlink)
+  }
+})
+
 const TOOLS: ToolPaths = {
   ffmpegFolder: 'C:\\tools\\ffmpeg',
   deno: 'C:\\tools\\deno.exe',
@@ -26,6 +39,8 @@ const TOOLS: ToolPaths = {
 }
 const EXE = 'C:\\tools\\yt-dlp.exe'
 const QUALITY = 'That quality is no longer offered. Remove the download and add it again.'
+const FAILED = 'Video download failed'
+const ANOTHER = 'Another file has this name now. Move it away, then choose Retry.'
 
 const folders: string[] = []
 const engines: YtdlpEngine[] = []
@@ -37,6 +52,7 @@ async function newFolder(): Promise<string> {
 }
 
 afterEach(async () => {
+  for (const call of [rename, rmdir, unlink]) vi.mocked(call).mockReset()
   for (const engine of engines.splice(0)) await engine.dispose()
   for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true })
 })
@@ -108,6 +124,39 @@ async function startJob(
 
 function workFolder(s: Setup, fileName = 'My clip.mp4'): string {
   return workFolderFor(path.join(s.downloads, fileName))
+}
+
+/** Where the row's file must stand. */
+function finalFile(s: Setup, fileName = 'My clip.mp4'): string {
+  return path.join(s.downloads, fileName)
+}
+
+/** Writes the file yt-dlp makes in the work folder, and returns its path. */
+async function make(s: Setup, bytes = 1234, fileName = 'My clip.mp4'): Promise<string> {
+  const made = madeFileFor(finalFile(s, fileName))
+  await writeFile(made, Buffer.alloc(bytes))
+  return made
+}
+
+/** An error of the file system with this code. */
+function fileError(code: string): Error {
+  return Object.assign(new Error(`${code}: raw words of the file system`), { code })
+}
+
+/** Lets the next call of a file function wait until release, and do its work then. */
+function holdNext<A extends unknown[]>(
+  call: Mock<(...args: A) => Promise<void>>
+): { reached(): boolean; release(): void } {
+  const real = call.getMockImplementation() as (...args: A) => Promise<void>
+  let reached = false
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  call.mockImplementationOnce(async (...args) => {
+    reached = true
+    await gate
+    return real(...args)
+  })
+  return { reached: () => reached, release: () => release() }
 }
 
 function notedPids(s: Setup): number[] {
@@ -314,15 +363,17 @@ describe('progress', () => {
 })
 
 describe('the end of a run', () => {
-  it('reports the finished file and clears up after it', async () => {
+  it('moves the finished file out of the work folder, reports it and clears up after it', async () => {
     const s = await setup()
     await ready(s)
     const { id, run } = await startJob(s)
-    const filePath = path.join(s.downloads, 'My clip.mp4')
-    await writeFile(filePath, Buffer.alloc(1234))
+    const filePath = finalFile(s)
+    await make(s, 1234)
+    await writeFile(path.join(workFolder(s), 'x.mp4.part-Frag7'), 'x')
     run.end(0)
     await until(() => jobEvents(s).length > 0)
     expect(jobEvents(s)).toEqual([{ type: 'done', jobId: id, filePath, totalBytes: 1234 }])
+    expect(readFileSync(filePath)).toHaveLength(1234)
     expect(existsSync(workFolder(s))).toBe(false)
     expect(existsSync(path.join(s.downloads, '.video-parts'))).toBe(false)
     expect(s.engine.has(id)).toBe(false)
@@ -330,31 +381,118 @@ describe('the end of a run', () => {
     expect(s.engine.busy()).toBe(false)
   })
 
-  it('renames the file a dm-file line named', async () => {
+  it('never touches a file the output names', async () => {
     const s = await setup()
     await ready(s)
     const { id, run } = await startJob(s)
-    const other = path.join(s.downloads, 'other.mp4')
-    await writeFile(other, Buffer.alloc(10))
-    run.out(`dm-file|${other}`)
+    const marker = path.join(await newFolder(), 'marker.txt')
+    await writeFile(marker, 'a file of the owner')
+    // A page can put a line like this on the output, by its address or its title.
+    run.out(`dm-file|${marker}`)
     run.end(0)
     await until(() => jobEvents(s).length > 0)
-    const filePath = path.join(s.downloads, 'My clip.mp4')
-    expect(jobEvents(s)).toEqual([{ type: 'done', jobId: id, filePath, totalBytes: 10 }])
-    expect(existsSync(other)).toBe(false)
-    expect(existsSync(filePath)).toBe(true)
+    expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: id, reason: FAILED }])
+    expect(readFileSync(marker, 'utf8')).toBe('a file of the owner')
+    expect(existsSync(finalFile(s))).toBe(false)
   })
 
-  it('ignores a dm-file line naming a file that is not there', async () => {
+  it('fails when another file has the name, and touches neither file', async () => {
     const s = await setup()
     await ready(s)
     const { id, run } = await startJob(s)
-    const filePath = path.join(s.downloads, 'My clip.mp4')
-    await writeFile(filePath, Buffer.alloc(5))
-    run.out(`dm-file|${path.join(s.downloads, 'gone.mp4')}`)
+    const made = await make(s, 1234)
+    await writeFile(finalFile(s), 'a file of the owner')
     run.end(0)
     await until(() => jobEvents(s).length > 0)
-    expect(jobEvents(s)).toEqual([{ type: 'done', jobId: id, filePath, totalBytes: 5 }])
+    expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: id, reason: ANOTHER }])
+    expect(readFileSync(finalFile(s), 'utf8')).toBe('a file of the owner')
+    expect(readFileSync(made)).toHaveLength(1234)
+    expect(s.engine.has(id)).toBe(false)
+  })
+
+  it('does not take a file under the name for the video when none was made', async () => {
+    const s = await setup()
+    await ready(s)
+    const { id, run } = await startJob(s)
+    await writeFile(finalFile(s), 'a file of the owner')
+    run.end(0)
+    await until(() => jobEvents(s).length > 0)
+    expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: id, reason: FAILED }])
+    expect(readFileSync(finalFile(s), 'utf8')).toBe('a file of the owner')
+  })
+
+  it('fails when a folder has the name', async () => {
+    const s = await setup()
+    await ready(s)
+    const { id, run } = await startJob(s)
+    const made = await make(s)
+    await mkdir(finalFile(s))
+    run.end(0)
+    await until(() => jobEvents(s).length > 0)
+    expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: id, reason: ANOTHER }])
+    expect(existsSync(made)).toBe(true)
+  })
+
+  it.each(['EPERM', 'EACCES', 'EBUSY'])(
+    'tries again while another program has the new file open (%s)',
+    async (code) => {
+      const s = await setup()
+      await ready(s)
+      const { id, run } = await startJob(s)
+      await make(s, 1234)
+      vi.mocked(rename)
+        .mockRejectedValueOnce(fileError(code))
+        .mockRejectedValueOnce(fileError(code))
+      run.end(0)
+      await until(() => jobEvents(s).length > 0)
+      expect(jobEvents(s)).toEqual([
+        { type: 'done', jobId: id, filePath: finalFile(s), totalBytes: 1234 }
+      ])
+      expect(s.wait.mock.calls).toEqual([[200], [200]])
+    }
+  )
+
+  it('gives up after five more tries and keeps the work folder', async () => {
+    const s = await setup()
+    await ready(s)
+    const { id, run } = await startJob(s)
+    const made = await make(s)
+    for (let i = 0; i < 6; i++) vi.mocked(rename).mockRejectedValueOnce(fileError('EBUSY'))
+    run.end(0)
+    await until(() => jobEvents(s).length > 0)
+    expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: id, reason: FAILED }])
+    expect(s.wait.mock.calls).toEqual([[200], [200], [200], [200], [200]])
+    expect(existsSync(made)).toBe(true)
+    expect(existsSync(finalFile(s))).toBe(false)
+  })
+
+  it('fails at once when the file cannot be moved for another reason', async () => {
+    const s = await setup()
+    await ready(s)
+    const { id, run } = await startJob(s)
+    const made = await make(s)
+    vi.mocked(rename).mockRejectedValueOnce(fileError('EXDEV'))
+    run.end(0)
+    await until(() => jobEvents(s).length > 0)
+    expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: id, reason: FAILED }])
+    expect(s.wait).not.toHaveBeenCalled()
+    expect(existsSync(made)).toBe(true)
+  })
+
+  it('leaves a file alone that takes the name between two tries', async () => {
+    const s = await setup()
+    await ready(s)
+    const { id, run } = await startJob(s)
+    const made = await make(s)
+    vi.mocked(rename).mockImplementationOnce(async () => {
+      await writeFile(finalFile(s), 'a file of the owner')
+      throw fileError('EPERM')
+    })
+    run.end(0)
+    await until(() => jobEvents(s).length > 0)
+    expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: id, reason: ANOTHER }])
+    expect(readFileSync(finalFile(s), 'utf8')).toBe('a file of the owner')
+    expect(existsSync(made)).toBe(true)
   })
 
   it('fails when there is no file', async () => {
@@ -363,7 +501,7 @@ describe('the end of a run', () => {
     const { id, run } = await startJob(s)
     run.end(0)
     await until(() => jobEvents(s).length > 0)
-    expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: id, reason: 'Video download failed' }])
+    expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: id, reason: FAILED }])
     expect(s.engine.has(id)).toBe(false)
   })
 
@@ -501,6 +639,20 @@ describe('pause, resume and cancel', () => {
     expect(notedPids(s)).toEqual([])
   })
 
+  it('counts a finished part once when the next one is paused and resumed', async () => {
+    const s = await setup()
+    await ready(s)
+    const { id, run } = await startJob(s)
+    run.out('dm-progress|finished|NA|1000|NA|NA|NA|NA|137')
+    run.out('dm-progress|downloading|50|200|NA|NA|NA|NA|140')
+    await s.engine.pause(id)
+    await s.engine.resume(id)
+    const again = await s.fake.next()
+    again.out('dm-progress|finished|NA|1000|NA|NA|NA|NA|137')
+    again.out('dm-progress|downloading|60|200|NA|NA|NA|NA|140')
+    expect(lastEvent(s)).toMatchObject({ type: 'progress', doneBytes: 1060, totalBytes: 1200 })
+  })
+
   it('resolves for an id it does not know', async () => {
     const s = await setup()
     await ready(s)
@@ -508,6 +660,229 @@ describe('pause, resume and cancel', () => {
     await expect(s.engine.resume('nope')).resolves.toBeUndefined()
     await expect(s.engine.cancel('nope')).resolves.toBeUndefined()
   })
+})
+
+describe('stopping while the finished file is moved out', () => {
+  /** A job whose program has ended well and whose file is just being moved out. */
+  async function moving(
+    s: Setup
+  ): Promise<{ id: string; made: string; held: ReturnType<typeof holdNext> }> {
+    await ready(s)
+    const { id, run } = await startJob(s)
+    const made = await make(s, 1234)
+    const held = holdNext(vi.mocked(rename))
+    run.end(0)
+    await until(held.reached)
+    return { id, made, held }
+  }
+
+  /** Whether a promise is still waiting a moment later. */
+  async function waits(what: Promise<void>): Promise<boolean> {
+    return Promise.race([what.then(() => false), sleep(20).then(() => true)])
+  }
+
+  it('cancels once the move is over, with the file back in the work folder', async () => {
+    const s = await setup()
+    const { id, made, held } = await moving(s)
+    const cancelled = s.engine.cancel(id)
+    expect(await waits(cancelled)).toBe(true)
+    held.release()
+    await cancelled
+    expect(existsSync(finalFile(s))).toBe(false)
+    expect(readFileSync(made)).toHaveLength(1234)
+    expect(jobEvents(s)).toEqual([])
+    await s.engine.discard({ folder: s.downloads, fileName: 'My clip.mp4' })
+    expect(readdirSync(s.downloads)).toEqual([])
+  })
+
+  it('quits once the move is over, with the file back in the work folder', async () => {
+    const s = await setup()
+    const { made, held } = await moving(s)
+    const disposed = s.engine.dispose()
+    expect(await waits(disposed)).toBe(true)
+    held.release()
+    await disposed
+    expect(existsSync(finalFile(s))).toBe(false)
+    expect(readFileSync(made)).toHaveLength(1234)
+    expect(jobEvents(s)).toEqual([])
+  })
+
+  it('quits after a cancel that still waits for the move', async () => {
+    const s = await setup()
+    const { id, made, held } = await moving(s)
+    const cancelled = s.engine.cancel(id)
+    const disposed = s.engine.dispose()
+    expect(await waits(disposed)).toBe(true)
+    held.release()
+    await Promise.all([cancelled, disposed])
+    expect(existsSync(made)).toBe(true)
+  })
+
+  it('puts the file back when the app quits while the work folder is cleared away', async () => {
+    const s = await setup()
+    await ready(s)
+    const { run } = await startJob(s)
+    const made = await make(s, 1234)
+    const held = holdNext(vi.mocked(rmdir) as Mock<(folder: string) => Promise<void>>)
+    run.end(0)
+    await until(held.reached)
+    expect(existsSync(finalFile(s))).toBe(true)
+    const disposed = s.engine.dispose()
+    held.release()
+    await disposed
+    // Nobody was told of the finished video, so a later start must not find its name taken.
+    expect(jobEvents(s)).toEqual([])
+    expect(existsSync(finalFile(s))).toBe(false)
+    expect(readFileSync(made)).toHaveLength(1234)
+  })
+
+  it('does not try again after a cancel', async () => {
+    let release: () => void = () => {}
+    const wait = vi.fn<(ms: number) => Promise<void>>(
+      (): Promise<void> =>
+        new Promise((resolve) => {
+          release = resolve
+        })
+    )
+    const s = await setup({ wait })
+    await ready(s)
+    const { id, run } = await startJob(s)
+    const made = await make(s)
+    vi.mocked(rename).mockRejectedValueOnce(fileError('EBUSY'))
+    run.end(0)
+    await until(() => wait.mock.calls.length === 1)
+    const cancelled = s.engine.cancel(id)
+    release()
+    await cancelled
+    expect(rename).toHaveBeenCalledTimes(1)
+    expect(existsSync(made)).toBe(true)
+    expect(jobEvents(s)).toEqual([])
+  })
+
+  it('finishes the video when it is paused then', async () => {
+    const s = await setup()
+    const { id, held } = await moving(s)
+    const paused = s.engine.pause(id)
+    const resumed = s.engine.resume(id)
+    expect(await waits(paused)).toBe(true)
+    held.release()
+    await Promise.all([paused, resumed])
+    expect(jobEvents(s)).toEqual([
+      { type: 'done', jobId: id, filePath: finalFile(s), totalBytes: 1234 }
+    ])
+    expect(s.engine.has(id)).toBe(false)
+    expect(s.fake.runs).toHaveLength(2)
+  })
+})
+
+describe('carrying on with a stream', () => {
+  const NOTE = 'x.mp4.ytdl'
+  const JOINED = 'x.mp4.part'
+  /** A fetched piece, and the part of a file that does not come in pieces. */
+  const KEPT = ['x.f1.m4a.part', 'x.mp4.part-Frag7']
+
+  async function leaveParts(s: Setup): Promise<void> {
+    await mkdir(workFolder(s), { recursive: true })
+    for (const name of [NOTE, JOINED, ...KEPT]) {
+      await writeFile(path.join(workFolder(s), name), 'x')
+    }
+  }
+
+  /** A paused job with the parts of a stream in its work folder. */
+  async function pausedJob(s: Setup): Promise<string> {
+    const { id } = await startJob(s)
+    await s.engine.pause(id)
+    await leaveParts(s)
+    return id
+  }
+
+  /** The ways a program is started on what an earlier one left, and how many programs ran then. */
+  const ways: Array<[string, number, (s: Setup) => Promise<unknown>]> = [
+    [
+      'a start that carries on',
+      2,
+      async (s) => {
+        await leaveParts(s)
+        await s.engine.start(spec(s.downloads, { continuePartial: true }))
+      }
+    ],
+    ['a resume', 3, async (s) => s.engine.resume(await pausedJob(s))],
+    [
+      'a restart',
+      3,
+      async (s) => {
+        const { run } = await startJob(s)
+        await leaveParts(s)
+        run.end(1)
+      }
+    ]
+  ]
+
+  it.each(ways)('forgets the joined file before %s, and keeps the pieces', async (_, runs, go) => {
+    const s = await setup()
+    await ready(s)
+    await go(s)
+    await until(() => s.fake.runs.length === runs)
+    expect(readdirSync(workFolder(s)).sort()).toEqual(KEPT)
+  })
+
+  it.each(ways)('fails and starts nothing when it cannot: %s', async (_, runs, go) => {
+    const s = await setup()
+    await ready(s)
+    vi.mocked(unlink).mockRejectedValueOnce(fileError('EBUSY'))
+    let thrown: string | null = null
+    await go(s).catch((err: Error) => (thrown = err.message))
+    await until(() => thrown !== null || jobEvents(s).length > 0)
+    if (thrown !== null) expect(thrown).toBe(FAILED)
+    else expect(jobEvents(s)).toEqual([{ type: 'failed', jobId: 'v1', reason: FAILED }])
+    expect(s.fake.runs).toHaveLength(runs - 1)
+    expect(s.engine.busy()).toBe(false)
+    // The part goes first: a note without its part makes yt-dlp start over.
+    expect(readdirSync(workFolder(s)).sort()).toEqual([...KEPT, JOINED, NOTE].sort())
+  })
+
+  it('forgets a joined file whose note is gone, when its pieces are there', async () => {
+    const s = await setup()
+    await ready(s)
+    // yt-dlp removes the note just before it gives the joined file its name.
+    await leaveParts(s)
+    await unlink(path.join(workFolder(s), NOTE))
+    await startJob(s, { continuePartial: true })
+    expect(readdirSync(workFolder(s)).sort()).toEqual(KEPT)
+  })
+
+  it('leaves a folder alone whose name ends like a note', async () => {
+    const s = await setup()
+    await ready(s)
+    await mkdir(path.join(workFolder(s), 'folder.ytdl'), { recursive: true })
+    await startJob(s, { continuePartial: true })
+    expect(readdirSync(workFolder(s))).toEqual(['folder.ytdl'])
+  })
+
+  it.each(['pause', 'cancel', 'dispose'] as const)(
+    'does not start again when %s comes while a resume clears up',
+    async (stop) => {
+      const s = await setup()
+      await ready(s)
+      const id = await pausedJob(s)
+      const held = holdNext(vi.mocked(unlink) as Mock<(file: string) => Promise<void>>)
+      const resumed = s.engine.resume(id)
+      await until(held.reached)
+      // It is about to start: an update may not slip in.
+      expect(s.engine.busy()).toBe(true)
+      const stopped = s.engine[stop](id)
+      held.release()
+      await Promise.all([resumed, stopped])
+      await sleep(20)
+      expect(s.fake.runs).toHaveLength(2)
+      expect(s.engine.busy()).toBe(false)
+      expect(s.engine.has(id)).toBe(stop === 'pause')
+      expect(jobEvents(s)).toEqual([])
+      if (stop !== 'pause') return
+      await s.engine.resume(id)
+      expect(s.fake.runs).toHaveLength(3)
+    }
+  )
 })
 
 describe('setSpeedLimit', () => {

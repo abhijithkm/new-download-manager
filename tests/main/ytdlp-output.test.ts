@@ -2,7 +2,6 @@ import {
   createTally,
   hasError,
   isNewer,
-  parseFileLine,
   parseProgress,
   reasonFor,
   versionFrom,
@@ -79,16 +78,6 @@ describe('parseProgress', () => {
       expect(parseProgress(text)).toBeNull()
     }
   )
-})
-
-describe('parseFileLine', () => {
-  it('returns the path', () => {
-    expect(parseFileLine('dm-file|C:\\dl\\Video\\My clip.mp4')).toBe('C:\\dl\\Video\\My clip.mp4')
-  })
-
-  it.each(['dm-file|', 'x'])('is null for %j', (text) => {
-    expect(parseFileLine(text)).toBeNull()
-  })
 })
 
 describe('createTally', () => {

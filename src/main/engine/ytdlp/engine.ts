@@ -1,12 +1,13 @@
 /** The Engine that downloads video: one yt-dlp.exe per job, read line by line. */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { mkdir, readdir, rename, rm, rmdir, stat, unlink } from 'node:fs/promises'
+import { lstat, mkdir, readdir, rename, rm, rmdir, stat, unlink } from 'node:fs/promises'
 import { win32 as path } from 'node:path'
 import type { EngineStatus } from '../../../shared/types'
 import type { Engine, EngineEvent, EngineJobSpec, JobFile } from '../engine'
 import {
   inspectArgs,
   jobArgs,
+  madeFileFor,
   partsIn,
   UPDATE_ARGS,
   VERSION_ARGS,
@@ -16,7 +17,6 @@ import {
 import {
   createTally,
   hasError,
-  parseFileLine,
   parseProgress,
   reasonFor,
   versionFrom,
@@ -64,11 +64,20 @@ const UPDATE_TIMEOUT_MS = 180000
 const UPDATE_MAX_BYTES = 1048576
 const STOPPED = 'Video engine stopped unexpectedly'
 const FAILED = 'Video download failed'
+const ANOTHER = 'Another file has this name now. Move it away, then choose Retry.'
 const LIVE = 'Live streams are not supported'
 const VERSION_TIMEOUT_MS = 30000
 const VERSION_MAX_BYTES = 1048576
 const RESTART_TRIES = 3
 const RESTART_WAIT_MS = 2000
+/** How often moving the finished file out is tried again while another program has it open. */
+const MOVE_TRIES = 5
+const MOVE_WAIT_MS = 200
+/** What Windows answers then: a virus scanner looks at every new file. */
+const HELD_OPEN = ['EPERM', 'EACCES', 'EBUSY']
+/** How the names of yt-dlp's unfinished files, and of its notes about them, end. */
+const PART = '.part'
+const NOTE = '.ytdl'
 /** The program a noted process number must still belong to before it is ended. */
 const IMAGE = 'yt-dlp.exe'
 /** What yt-dlp prints when --match-filters left the video out (a live stream). */
@@ -83,6 +92,8 @@ interface Job {
   /** <folder>\<fileName>, where the finished file must stand. */
   filePath: string
   workFolder: string
+  /** Where yt-dlp leaves the finished file, in the work folder. The one path that is looked at. */
+  madeFile: string
   /** How many fragments yt-dlp fetches at once for this job. */
   connections: number
   tally: Tally
@@ -91,11 +102,10 @@ interface Job {
   paused: boolean
   /** How many times it was started again after an unexplained end. */
   restarts: number
-  /** Set while it waits to be started again; cleared to call that off. */
+  /** Set while it is about to be started again; cleared to call that off. */
   retry: object | null
-  /** What the current run printed that decides how it ended. */
+  /** What the current run printed. It gives the words for a failure, and decides nothing about files. */
   lastError: string | null
-  namedFile: string | null
   filtered: boolean
 }
 
@@ -103,25 +113,54 @@ function defaultWait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function codeOf(err: unknown): string | undefined {
+  return (err as NodeJS.ErrnoException).code
+}
+
 function isMissing(err: unknown): boolean {
-  return (err as NodeJS.ErrnoException).code === 'ENOENT'
+  return codeOf(err) === 'ENOENT'
+}
+
+/** The names of the files directly inside a folder; none for a folder that is not there. */
+async function filesIn(folder: string): Promise<string[]> {
+  try {
+    const entries = await readdir(folder, { withFileTypes: true })
+    return entries.filter((entry) => !entry.isDirectory()).map((entry) => entry.name)
+  } catch (err) {
+    if (isMissing(err)) return []
+    throw err
+  }
+}
+
+/** Deletes one file. One that is not there is fine. */
+async function deleteFile(file: string): Promise<void> {
+  await unlink(file).catch((err: unknown) => {
+    if (!isMissing(err)) throw err
+  })
 }
 
 /** Deletes the files directly inside a folder. Never goes into a folder inside it. */
 async function deleteFilesIn(folder: string): Promise<void> {
-  let entries
-  try {
-    entries = await readdir(folder, { withFileTypes: true })
-  } catch (err) {
-    if (isMissing(err)) return
-    throw err
+  for (const name of await filesIn(folder)) await deleteFile(path.join(folder, name))
+}
+
+/**
+ * Makes yt-dlp join a stream's pieces again from the ones on disk, which stay. It keeps a note,
+ * <x>.ytdl, of how many pieces it has joined in <x>.part. A program that was ended may have noted
+ * more than it had written, and carrying on from there leaves a hole in the video. Without the
+ * note, all pieces are joined to a part that is still there, some of them twice: so every part
+ * goes before any note. The part of a plain file has neither a note nor pieces, and stays.
+ */
+async function forgetJoined(folder: string): Promise<void> {
+  const names = await filesIn(folder)
+  for (const name of names.filter((n) => n.endsWith(PART))) {
+    const note = name.slice(0, -PART.length) + NOTE
+    if (names.some((other) => other === note || other.startsWith(`${name}-Frag`))) {
+      await deleteFile(path.join(folder, name))
+    }
   }
-  for (const entry of entries) {
-    if (entry.isDirectory()) continue
-    await unlink(path.join(folder, entry.name)).catch((err: unknown) => {
-      if (!isMissing(err)) throw err
-    })
-  }
+  for (const name of names.filter((n) => n.endsWith(NOTE)))
+    await deleteFile(path.join(folder, name))
 }
 
 /** The files directly inside a work folder, then the folder and .video-parts when they are empty. */
@@ -155,6 +194,20 @@ async function sizeOf(file: string): Promise<number | null> {
   }
 }
 
+/** Whether anything has this name. Yes also when that cannot be told: what is there is not touched. */
+async function isTaken(file: string): Promise<boolean> {
+  try {
+    await lstat(file)
+    return true
+  } catch (err) {
+    return !isMissing(err)
+  }
+}
+
+function tallyFor(spec: EngineJobSpec): Tally {
+  return createTally(partsIn(spec.videoFormat ?? ''))
+}
+
 /** The video engine. It runs nothing until init. */
 export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
   const wait = deps.wait ?? defaultWait
@@ -165,6 +218,8 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
   const jobs = new Map<string, Job>()
   /** Every program of this engine that has not ended yet. */
   const running = new Set<ToolRun>()
+  /** The work on a job's files that is under way. Whoever stops the job waits for it. */
+  const fileWork = new Map<Job, Promise<void>>()
   /** Process numbers of the job programs that run, as written to jobs.json. */
   const notedPids = new Set<number>()
   /** What the last init found. While held, the status says 'restarting' instead. */
@@ -302,15 +357,14 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       })
       return
     }
-    const named = parseFileLine(line)
-    if (named !== null) job.namedFile = named
-    else if (line.includes(FILTERED)) job.filtered = true
+    if (line.includes(FILTERED)) job.filtered = true
   }
 
   function launch(job: Job): void {
     job.lastError = null
-    job.namedFile = null
     job.filtered = false
+    // A new program counts every part from its start again.
+    job.tally = tallyFor(job.spec)
     const run = deps.start(deps.exe, job.args, env)
     job.run = run
     track(run)
@@ -325,19 +379,54 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     emit({ type: 'failed', jobId: job.id, reason })
   }
 
+  /** Neither cancelled nor finished, and the app is not quitting. */
+  function wanted(job: Job): boolean {
+    return !disposed && jobs.get(job.id) === job
+  }
+
+  /** Does work on a job's files, after any that is under way for it. */
+  function onFiles(job: Job, work: () => Promise<void>): Promise<void> {
+    const done = (fileWork.get(job) ?? Promise.resolve()).then(work)
+    const settled = done
+      .catch(() => {})
+      .then(() => {
+        if (fileWork.get(job) === settled) fileWork.delete(job)
+      })
+    fileWork.set(job, settled)
+    return done
+  }
+
   async function ended(job: Job, run: ToolRun, code: number | null): Promise<void> {
     forget(run)
     // Stopped on purpose: pause, cancel or dispose took the run away first.
     if (disposed || job.run !== run) return
     job.run = null
-    if (code === 0) return finish(job)
+    if (code === 0) {
+      return onFiles(job, () => finish(job)).catch(() => {
+        if (wanted(job)) fail(job, FAILED)
+      })
+    }
     if (job.lastError !== null) return fail(job, reasonFor(job.lastError).reason)
     if (job.restarts >= RESTART_TRIES) return fail(job, STOPPED)
     job.restarts++
     const token = {}
     job.retry = token
     await wait(RESTART_WAIT_MS)
-    if (disposed || job.retry !== token || jobs.get(job.id) !== job) return
+    await launchAgain(job, token)
+  }
+
+  /** Starts the job's program on what an earlier one left, unless the token was taken away. */
+  async function launchAgain(job: Job, token: object): Promise<void> {
+    const calledOff = (): boolean => !wanted(job) || job.retry !== token
+    if (calledOff()) return
+    try {
+      await onFiles(job, () => forgetJoined(job.workFolder))
+    } catch {
+      // Nothing runs on a note that may be wrong.
+      if (!calledOff()) fail(job, FAILED)
+      return
+    }
+    if (calledOff()) return
     job.retry = null
     try {
       launch(job)
@@ -346,22 +435,50 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
     }
   }
 
-  /** Exit code 0: the file must stand under its own name. */
+  /**
+   * Exit code 0: the video must stand in the work folder. It is moved out here and nowhere else.
+   * When the job is stopped on the way, it goes back, or its own name would be taken the next time.
+   */
   async function finish(job: Job): Promise<void> {
-    let size = await sizeOf(job.filePath)
-    if (size === null && job.namedFile !== null && (await sizeOf(job.namedFile)) !== null) {
-      try {
-        await rename(job.namedFile, job.filePath)
-        size = await sizeOf(job.filePath)
-      } catch {
-        // Left where it is; the job fails below.
-      }
-    }
-    if (disposed || jobs.get(job.id) !== job) return
+    const size = await sizeOf(job.madeFile)
+    if (!wanted(job)) return
     if (size === null) return fail(job, job.filtered ? LIVE : FAILED)
+    const problem = await moveOut(job)
+    if (problem !== null) {
+      if (wanted(job)) fail(job, problem)
+      return
+    }
+    if (wanted(job)) await removeWorkFolder(job.workFolder).catch(() => {})
+    if (!wanted(job)) return moveBack(job)
     jobs.delete(job.id)
-    await removeWorkFolder(job.workFolder).catch(() => {})
     emit({ type: 'done', jobId: job.id, filePath: job.filePath, totalBytes: size })
+  }
+
+  /** Gives the finished file the row's name, never over a file that has it. Null, or why it could not. */
+  async function moveOut(job: Job): Promise<string | null> {
+    for (let again = 0; ; again++) {
+      const taken = await isTaken(job.filePath)
+      // Nobody hears the reason of a job that was stopped.
+      if (!wanted(job)) return FAILED
+      if (taken) return ANOTHER
+      try {
+        await rename(job.madeFile, job.filePath)
+        return null
+      } catch (err) {
+        if (!HELD_OPEN.includes(codeOf(err) ?? '') || again === MOVE_TRIES) return FAILED
+      }
+      await wait(MOVE_WAIT_MS)
+    }
+  }
+
+  /** Only for a file moveOut has moved. */
+  async function moveBack(job: Job): Promise<void> {
+    try {
+      await mkdir(job.workFolder, { recursive: true })
+      await rename(job.filePath, job.madeFile)
+    } catch {
+      // It stays under the row's name.
+    }
   }
 
   function workFolderOf(file: JobFile): string {
@@ -430,7 +547,11 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       const args = jobArgs(spec, { tools: deps.tools, limitBps })
       const filePath = path.join(spec.folder, spec.fileName)
       const workFolder = workFolderFor(filePath)
-      if (!spec.continuePartial) await deleteFilesIn(workFolder)
+      if (spec.continuePartial) {
+        await forgetJoined(workFolder).catch(() => {
+          throw new Error(FAILED)
+        })
+      } else await deleteFilesIn(workFolder)
       await mkdir(workFolder, { recursive: true })
       await mkdir(tempFolder, { recursive: true })
       // A hold may have been taken while the folders were made: the job is not yet busy then.
@@ -441,14 +562,14 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
         args,
         filePath,
         workFolder,
+        madeFile: madeFileFor(filePath),
         connections: Number(args[args.indexOf('--concurrent-fragments') + 1]),
-        tally: createTally(partsIn(spec.videoFormat ?? '')),
+        tally: tallyFor(spec),
         run: null,
         paused: false,
         restarts: 0,
         retry: null,
         lastError: null,
-        namedFile: null,
         filtered: false
       }
       jobs.set(job.id, job)
@@ -466,6 +587,8 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       const run = job.run
       job.run = null
       await run?.stop()
+      // A video that is just being moved out is finished, and the job is gone then.
+      await fileWork.get(job)
     },
 
     async resume(jobId): Promise<void> {
@@ -473,10 +596,13 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       if (!job || !job.paused || disposed) return
       // Nothing starts while the engine is held; the job stays paused.
       if (held) throw new Error(NOT_READY)
-      job.paused = false
       // A start of the program like any other: it gets the speed limit that holds now.
       job.args = jobArgs(job.spec, { tools: deps.tools, limitBps })
-      launch(job)
+      job.paused = false
+      // It counts as busy from here on, so no hold comes in between; a pause calls it off.
+      const token = {}
+      job.retry = token
+      await launchAgain(job, token)
     },
 
     async cancel(jobId): Promise<void> {
@@ -487,6 +613,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       const run = job.run
       job.run = null
       await run?.stop()
+      await fileWork.get(job)
     },
 
     async setSpeedLimit(bytesPerSecond): Promise<void> {
@@ -514,6 +641,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       }
       jobs.clear()
       await Promise.all([...running].map((run) => run.stop()))
+      await Promise.all(fileWork.values())
       notedPids.clear()
       writeNote()
       await cleaning
