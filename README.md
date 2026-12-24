@@ -16,7 +16,8 @@ in [download-manager-design.md](download-manager-design.md).
 
 Download `download-manager-<version>-setup.exe` from the
 [latest release](https://github.com/abhijithkm/new-download-manager/releases/latest) and run it.
-It installs for the current user and needs nothing else on the computer.
+It installs for the current user and needs nothing else on the computer. Browser capture and video
+need a version newer than 0.2.0.
 
 The installer is not signed, so Windows SmartScreen asks before running it: choose **More info**,
 then **Run anyway**. Each release lists the SHA-256 of its installer, to compare with the file
@@ -25,7 +26,8 @@ you downloaded.
 Version 0.1.0 cannot update itself. Install 0.2.0 or newer over it once by hand; your list of
 downloads is kept. From then on the app updates itself (see [Updates](#updates)).
 
-The rest of this page is for building the app from its source.
+The next three sections start the app from its source. What **Run** says about using it, and the
+sections from [Settings](#settings) to [Updates](#updates), hold for the installed app too.
 
 ## What you need
 
@@ -55,9 +57,9 @@ The second command downloads four programs, about 190 MB in all:
 It checks every download against the SHA-256 in `scripts/tools.lock.json` before it unpacks or
 copies anything, and puts the programs and their licence texts in `resources/bin`. A program
 that is already there in its version is skipped; `pwsh scripts/fetch-tools.ps1 -Force` fetches
-everything again. The app opens without the programs, but without aria2 it shows "Download
-engine could not start" and cannot download, and as long as it has no yt-dlp a page address is
-refused with "Video engine could not start".
+everything again. The app opens without the programs, and its window says what is missing: without
+aria2 "Download engine could not start", and no file can be downloaded; without yt-dlp "Video
+engine could not start", and a page address is refused with the same words.
 
 ## Run
 
@@ -83,9 +85,9 @@ The address of a page with a video offers a list of qualities first (see [Video]
 - The installed app takes a web address on its command line:
   `download-manager.exe https://example.com/file.zip`. If the app is already running, the
   download is added to it. The address of a page with a video is added without asking, in the
-  quality that **Preferred quality** in Settings chooses first. Give such an address to the app
-  while it is running: the video engine needs a few seconds after the app's start, and until then
-  a page is answered with "Video engine could not start".
+  quality that **Preferred quality** in Settings chooses first. When such an address starts the
+  app, it takes a few seconds longer: the app waits until its video engine is up before it asks
+  about the page.
 
 ## Settings
 
@@ -142,7 +144,8 @@ Install the app and start it once. Then, in each browser you use:
 
 The extension's button in the browser's toolbar says whether the app is connected, and has a
 switch that turns capture off for the site you are on. A right-click on a link offers
-**Download later**, which puts the link in the app for the schedule.
+**Download later**, which puts the link in the app for the schedule. It does not ask about video:
+add the address of a page with a video in the app instead (see [Video](#video)).
 
 Good to know:
 
@@ -275,14 +278,18 @@ plan. The checks of video added by its address are in [Check video by hand](#che
 ## Video
 
 Click **Add URL**, paste the address of a page that plays a video, and press Enter. While the app
-asks, the dialog says "Checking the address…"; that can take some seconds. When the page has a
-video, the dialog shows its title and a list of qualities: one line per picture height, highest
-first, at most eight, such as `1080p60 · MP4 · 58 MB`. A size is shown only where the site states it, with "about" when it is the site's estimate; a stream's size is not known before
-it is downloaded. A video whose height is not known offers one line, **Original**. The line
-chosen first follows **Preferred quality** in Settings: that quality, else the next lower one,
-else the lowest. Choose a line and click **Download**. **Back** returns to the address, and
-**Download later** works as for any download. A list can be chosen from for 30 minutes; after
-that the dialog says "That list is out of date. Add the address again."
+asks, the dialog says "Checking the address…"; that can take some seconds, and a few more when the
+app has only just started. **Cancel** or Escape closes the dialog but does not call the question
+back: a plain file is still added when the server's answer comes.
+
+When the page has a video, the dialog shows its title and a list of qualities: one line per
+picture height, highest first, at most eight, such as `1080p60 · MP4 · 58 MB`. A size is shown
+only where the site states it, with "about" when it is the site's estimate; a stream's size is
+not known before it is downloaded. A video whose height is not known offers one line,
+**Original**. The line chosen first follows **Preferred quality** in Settings: that quality, else
+the next lower one, else the lowest. Choose a line and click **Download**. **Back** returns to
+the address, and **Download later** works as for any download. A list can be chosen from for 30
+minutes; after that the dialog says "That list is out of date. Add the address again."
 
 The video arrives as one MP4 file, named after its title, in the Video folder (the folder for
 files ending in `mp4` under **Folders by type**). Picture and sound that the site sends apart are
@@ -294,39 +301,60 @@ Which addresses are asked about: the app asks the server for the address first, 
 download. When the answer is a web page, or a list of streams (HLS or DASH, or an address that
 ends in `.m3u8` or `.mpd`), yt-dlp is asked what it offers. Any other file downloads as before.
 An address whose server keeps the app's request back, for example with status 403, is asked about
-too, because yt-dlp often gets through where a plain request does not.
+too, because yt-dlp may get through where a plain request does not.
 
 What is refused, and the words for it. Nothing is added then:
 
 - a page without a video: "No video found on this page". (Before, the page itself would have been
   saved as an `.html` file.)
 - a protected video, which is encrypted (DRM): "Protected video, can't download". The app does
-  not try to get round the protection.
+  not try to get round the protection. It can say this only where yt-dlp knows of the protection,
+  as for Prime Video. The page of a service yt-dlp does not know, such as Netflix, gives "No
+  video found on this page" or the like.
 - a live stream: "Live streams are not supported"
 - a video that needs a login: "This video needs a login". yt-dlp runs without any login of yours;
   "Use my login on this site" comes with the next plan.
 
-Some other reasons a video can stop with: "Video not found", "This video is not available in
-your country", "The site's video could not be read. Try "Update video engine" in Settings.", and
-"That quality is no longer offered. Remove the download and add it again."
+When the server kept the app's own request back and yt-dlp offers no video either, the dialog
+shows the server's answer, such as "Server answered 403". A protected video, a live stream and a
+video that needs a login are named in the words above in that case too.
+
+Other reasons, in the dialog or later on the row: "Video not found", "This video is not
+available", "This video is not available in your country", "The site refused the download", "The
+site is limiting requests. Try again later.", "The site has a problem. Try again later.", "Could
+not reach the site", "The site took too long to answer" (after 60 seconds), "Could not turn the
+video into an MP4 file", "The disk is full", "The site's video could not be read. Try "Update
+video engine" in Settings.", and "That quality is no longer offered. Remove the download and add
+it again." On a failed row **Retry** tries again and carries on with the parts it has.
 
 Good to know:
 
 - A playlist gives its first video only.
-- Pause ends the video's program; resume starts it again, and it carries on with the parts it
-  has. Until the video is done, its parts are kept in a folder `.video-parts` in the same folder,
-  so no half file ever stands under the final name. That folder goes when the video is done,
-  restarted or removed. Removing an unfinished video always removes its parts; the finished file
-  goes only when you choose to delete files.
+- A video is made in a folder of its own inside `.video-parts`, in the folder it will go to, and
+  moved out under its name when it is finished, so no half file ever stands under the final name.
+  Pause ends the video's program; resume starts it again, and it carries on with the parts it has.
+- The folder with the parts goes when the video is done, restarted or removed. Removing an
+  unfinished video always removes its parts; the file of a finished one goes only when you choose
+  to delete files.
+- If another file has the video's name by the time it is finished, the row fails with "Another
+  file has this name now. Move it away, then choose Retry." Neither file is touched, and **Retry**
+  then finishes the video from what is there. **Restart** and **Delete** of an unfinished video
+  leave such a file alone too.
+- A stream of which a piece cannot be fetched fails, and is never shown as finished. **Retry**
+  carries on.
+- The pieces of a stream are kept until it is finished, so it needs about twice its size on the
+  disk while it downloads, and a third copy for a moment at the end.
 - The speed limit holds for a video from its start, and each video gets the whole limit to
-  itself: it is not shared with the other downloads. A limit changed while a video runs reaches
-  it after you pause and resume it.
-- **Connections per download** is how many pieces of a stream are fetched at once. A video that
-  is one plain file comes over one connection.
+  itself: it is not shared with the other downloads. While a limit is on, a stream's pieces are
+  fetched one at a time, because yt-dlp counts the limit for each piece. A limit changed while a
+  video runs reaches it after you pause and resume it.
+- **Connections per download** is how many pieces of a stream are fetched at once while no speed
+  limit is on. A video that is one plain file comes over one connection.
 - When a video's program ends without saying why, the app starts it again after two seconds, up
   to three times. After that the row fails with "Video engine stopped unexpectedly".
 - **Quit** ends the programs of the videos that run and keeps their parts. The next time the app
-  starts, those videos carry on by themselves.
+  starts, those videos carry on by themselves. One marked "Download later" waits for the
+  schedule's hours if the app starts outside them.
 - If the app is ended from outside while a video downloads, yt-dlp runs on. The next time the app
   starts it ends those programs before the video carries on.
 
@@ -336,7 +364,14 @@ The app runs its own copy of yt-dlp, `%APPDATA%\download-manager\video-engine\yt
 copy inside the installed app is the spare: it is put there when there is no copy, when an app
 update brings a newer version, and when the copy does not run. FFmpeg and Deno are always the
 ones inside the app; a yt-dlp, FFmpeg, Deno or Node that is installed on the PC is never used,
-and neither are your own yt-dlp settings.
+and neither are your own yt-dlp settings and plugins.
+
+When the video engine cannot start, the window says "Video engine could not start". Page
+addresses are refused with the same words, videos wait in the queue, and other files download as
+usual. While a video waits, **Shut down Windows when downloads are done** waits too. The app
+tries to start the engine again by itself: when you add the address of a page, 60 seconds after
+the app's start, and every 6 hours. If the words stay, quit the app from the tray icon and start
+it again, and look whether your antivirus has taken `yt-dlp.exe` away.
 
 Sites change often, and yt-dlp changes with them. **Update video engine** in Settings > Video
 replaces only that copy, with the newest yt-dlp from yt-dlp's own releases. The app, FFmpeg and
@@ -344,8 +379,8 @@ Deno stay as they are.
 
 - It says "Video engine is up to date." or "Video engine updated to <version>.", and the line
   above the button shows the version and the day of the last check.
-- While a video downloads, or waits to be started again, it says "Pause the video downloads
-  first". Paused videos do not count.
+- While a video downloads or waits to be started again, or an address is being checked, it says
+  "Pause the video downloads first". Paused videos do not count.
 - While the update runs, videos wait, and a page address is answered with "The video engine is
   being updated. Try again in a moment."
 - The copy it replaces is kept beside it as `yt-dlp.previous.exe`, and is put back when the new
@@ -357,18 +392,34 @@ Deno stay as they are.
 
 Once a week the app does the same update by itself, when no video downloads: it looks 60 seconds
 after it starts and every 6 hours after that, and updates when the last check is 7 days old.
-When yt-dlp's update ran and failed, it waits a day. A copy put in place from the app counts as a
-check, so the first one comes a week after the app's first start.
+When yt-dlp's update ran and failed, it waits a day. The copy put in place at the app's first
+start, or because an app update brought a newer one, counts as a check, so the next one comes a
+week later. The weekly update cannot be switched off. Of a new copy the app itself checks only
+that it runs.
+
+If videos stop working after such an update, and **Update video engine** brings nothing newer, go
+back to the yt-dlp that came with the app:
+
+1. Right-click the tray icon and choose **Quit**. Closing the window is not enough.
+2. Delete the file `%APPDATA%\download-manager\video-engine\yt-dlp.exe`. Leave the other files in
+   that folder.
+3. Start the app. It puts the shipped copy in place, and **Settings** > **Video** shows its
+   version.
+
+This lasts for a week: then the weekly update fetches the newest yt-dlp again, as **Update video
+engine** does at once. If the newest one still does not work, do the same again.
 
 The button over a video player in the browser, the list of the page's videos in the extension's
 popup and "Use my login on this site" come with the next plan,
 [the video button](docs/superpowers/plans/2026-12-23-video-button.md). Until then a video is
-added by its address.
+added by its address. **Download later** on a link in the browser does not ask about video: for a
+page with one it saves the page itself.
 
 ### Check video by hand
 
 The tests use media they make on this computer and never reach a video site. Go through this list
-once with the installed app, and again after a change to the video engine:
+once with an installed app newer than 0.2.0 (see [Build the installer](#build-the-installer)), and
+again after a change to the video engine:
 
 1. With **Preferred quality** at 1080p, paste the address of a YouTube video page. The list shows
    its qualities, with 1080p chosen first. Download it in 1080p: one MP4 file with picture and
@@ -381,11 +432,13 @@ once with the installed app, and again after a change to the video engine:
    no `.video-parts` folder is left in the Video folder.
 6. With the schedule off, tick **Download later** on the quality list. The row waits until you
    resume it.
-7. Switch the speed limit on and add a video. Its speed stays near the limit.
+7. Switch the speed limit on and add one of the two streams above. Its speed stays near the
+   limit.
 8. Click **Update video engine** with no video running. It says the engine is up to date or names
    the new version, and the line above shows today's date.
-9. Paste the page of a film on a service that protects its video. The dialog says "Protected
-   video, can't download", and nothing is added.
+9. Paste the page of a film on Prime Video. The dialog says "Protected video, can't download", and
+   nothing is added. (Another service may give "No video found on this page" or "This video needs
+   a login"; what counts is that nothing is added.)
 
 Both stream addresses answered on 2026-12-23. When one no longer does, use another public test
 stream of the same kind.
@@ -427,8 +480,8 @@ Some tests start the real `aria2c.exe` against a server on this computer. They a
 The tests of the video engine against the real yt-dlp, FFmpeg and Deno make their own short
 videos with `ffmpeg.exe` in a temporary folder and serve them from this computer; they open no
 internet address. They are skipped unless `resources/bin` holds `yt-dlp.exe`, `ffmpeg.exe`,
-`ffprobe.exe` and `deno.exe`, so `npm test` passes without the programs too. With them it takes
-about a minute and a half instead of about 46 seconds, because every start of `yt-dlp.exe` costs
+`ffprobe.exe` and `deno.exe`, so `npm test` passes without the programs too. With them it takes a
+minute and a half or more instead of about 46 seconds, because every start of `yt-dlp.exe` costs
 about 3 seconds. No test runs yt-dlp's own update.
 
 ```powershell
