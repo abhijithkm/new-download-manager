@@ -184,7 +184,7 @@ function webAddress(text: string | null): URL | null {
 }
 
 /** A page's address as it is kept: a web address, without a name and password. */
-function pageAddress(text: string | null): URL | null {
+export function pageAddress(text: string | null): URL | null {
   const page = webAddress(text)
   if (page === null) return null
   page.username = ''
@@ -198,7 +198,7 @@ function pageAddress(text: string | null): URL | null {
  * and nothing from https to plain http. A page's path can hold what only its own site
  * should see.
  */
-function refererFor(page: URL | null, target: URL): string | null {
+export function refererFor(page: URL | null, target: URL): string | null {
   if (page === null) return null
   if (page.origin !== target.origin) {
     return page.protocol === 'https:' && target.protocol === 'http:' ? null : `${page.origin}/`

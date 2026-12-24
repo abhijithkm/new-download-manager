@@ -1,0 +1,311 @@
+/** What can be downloaded from a browser's tab, as one list of qualities and files. */
+import { endingOf, type SiteCookie, type SniffedMedia, type VideoRow } from '../../shared/capture'
+import { choiceLine, formatBytes, SEPARATOR } from '../../shared/format'
+import type { VideoChoice, VideoQuality } from '../../shared/types'
+import { pageAddress, refererFor, type CapturedDownload, type NewVideo } from '../downloads/manager'
+import type { Asked } from '../engine/ytdlp/engine'
+import { videoFileName } from '../files/names'
+import { foundIn, preferredIndex, type Found } from './choices'
+
+/** What a browser says about a tab, as parseMessage lets it through. */
+export interface TabAsk {
+  /** The tab's own address. */
+  tab: string
+  title: string
+  /** What to ask the video engine about, the most likely first. */
+  pages: string[]
+  media: SniffedMedia[]
+  /** The place in media of the file the clicked player plays. */
+  here: number | null
+  userAgent: string
+  /** Empty when the browser sent no login. */
+  cookies: SiteCookie[]
+}
+
+/** The download a row stands for. */
+export type TabPick =
+  | { kind: 'video'; video: NewVideo }
+  // The cookie is added when the row is picked.
+  | { kind: 'file'; file: Omit<CapturedDownload, 'cookie'> }
+
+export type TabOffer =
+  | {
+      ok: true
+      title: string
+      rows: VideoRow[]
+      /** The place of the row that is chosen first. */
+      preferred: number
+      /** One for each row. */
+      picks: TabPick[]
+    }
+  | { ok: false; message: string; protected: boolean }
+
+export interface TabSearch {
+  /** Never rejects. */
+  find(ask: TabAsk): Promise<TabOffer>
+}
+
+const PROTECTED = "Protected video, can't download"
+const NO_VIDEO = 'No video found on this page'
+const LIVE = 'Live streams are not supported'
+const HERE = "This player's file"
+
+const MAX_STREAMS = 2
+const MAX_FILES = 4
+const MAX_TITLE = 120
+const MAX_NAME = 40
+const MAX_KIND = 5
+
+const SHORT_ENDING = /^[a-z0-9]{2,4}$/
+const ENDINGS = new Map([
+  ['video/mp4', 'mp4'],
+  ['video/webm', 'webm'],
+  ['video/quicktime', 'mov'],
+  ['video/x-matroska', 'mkv'],
+  ['video/ogg', 'ogv'],
+  ['audio/mpeg', 'mp3'],
+  ['audio/mp4', 'm4a'],
+  ['audio/aac', 'aac'],
+  ['audio/ogg', 'ogg'],
+  ['audio/webm', 'weba'],
+  ['audio/wav', 'wav'],
+  ['audio/x-wav', 'wav'],
+  ['audio/flac', 'flac']
+])
+
+/** The last part of an address's path, readable if it can be decoded. */
+function nameIn(address: string): string {
+  const part = new URL(address).pathname.split('/').pop() ?? ''
+  try {
+    return decodeURIComponent(part)
+  } catch {
+    return part
+  }
+}
+
+/** The ending of a name in small letters when it looks like one of a media file, else null. */
+function shortEnding(name: string): string | null {
+  const ending = endingOf(name)
+  return SHORT_ENDING.test(ending) ? ending : null
+}
+
+/** The first characters of a text. An emoji counts as one: it is never cut in two. */
+function start(text: string, count: number): string {
+  return [...text].slice(0, count).join('')
+}
+
+function kindOf(media: SniffedMedia): string {
+  const ending = shortEnding(nameIn(media.url))
+  if (ending !== null) return ending.toUpperCase()
+  const type = media.mime?.split('/')[1] ?? ''
+  return type !== '' && type.length <= MAX_KIND ? type.toUpperCase() : 'FILE'
+}
+
+/** "clip.mp4 · MP4 · 3.2 MB" */
+export function fileLine(media: SniffedMedia, here: boolean): string {
+  const name = nameIn(media.url)
+  const shown = [...name].length > MAX_NAME ? `${start(name, MAX_NAME - 1)}…` : name
+  const parts = [here ? HERE : shown, kindOf(media)]
+  if (media.totalBytes !== null) parts.push(formatBytes(media.totalBytes))
+  // An address that ends in a slash has no name to show.
+  return parts.filter((part) => part !== '').join(SEPARATOR)
+}
+
+/** The name a file gets when its server names none with an ending. */
+export function fallbackFileName(title: string, media: SniffedMedia): string {
+  const ending = ENDINGS.get(media.mime ?? '') ?? shortEnding(nameIn(media.url)) ?? 'mp4'
+  return videoFileName(title).slice(0, -'mp4'.length) + ending
+}
+
+/** One question to the video engine. */
+interface Question {
+  url: string
+  /** false: about a stream the browser saw. */
+  isPage: boolean
+  /** Sent with a stream, as the browser did. For a page the engine knows best what a site expects. */
+  headers?: Record<string, string>
+}
+
+/** What a question came to. */
+interface Heard {
+  found: Found | null
+  /** Why there was no answer, when there was none. */
+  reason: string | null
+  isProtected: boolean
+}
+
+function withoutHash(address: string): string {
+  return address.split('#')[0]
+}
+
+function streamQuestion(stream: SniffedMedia, userAgent: string): Question {
+  const headers: Record<string, string> = {}
+  const referer = refererFor(pageAddress(stream.from), new URL(stream.url))
+  if (referer !== null) headers.Referer = referer
+  if (userAgent !== '') headers['User-Agent'] = userAgent
+  const question = { url: stream.url, isPage: false }
+  return Object.keys(headers).length > 0 ? { ...question, headers } : question
+}
+
+/** The pages, then the first streams. A page that is a file has that file as its row already. */
+function questionsFor(ask: TabAsk): Question[] {
+  const files = ask.media.filter((m) => m.kind === 'file').map((m) => withoutHash(m.url))
+  const pages = ask.pages.filter((url) => !files.includes(withoutHash(url)))
+  const streams = ask.media.filter((m) => m.kind === 'stream').slice(0, MAX_STREAMS)
+  return [
+    ...pages.map((url) => ({ url, isPage: true })),
+    ...streams.map((stream) => streamQuestion(stream, ask.userAgent))
+  ]
+}
+
+/** One row of the list and what it stands for. */
+interface Entry {
+  row: VideoRow
+  pick: TabPick
+}
+
+/** The file of the clicked player, then the others, the largest first. */
+function fileEntries(ask: TabAsk): Entry[] {
+  const files = ask.media.flatMap((media, place) =>
+    media.kind === 'file' ? [{ media, place, here: place === ask.here }] : []
+  )
+  files.sort(
+    (a, b) =>
+      Number(b.here) - Number(a.here) || (b.media.totalBytes ?? -1) - (a.media.totalBytes ?? -1)
+  )
+  return files.slice(0, MAX_FILES).map(({ media, place, here }) => ({
+    row: { line: fileLine(media, here), media: place },
+    pick: {
+      kind: 'file',
+      file: {
+        url: media.url,
+        sourcePage: ask.tab,
+        referrer: media.from,
+        userAgent: ask.userAgent,
+        expect: {
+          totalBytes: media.totalBytes,
+          mime: media.mime,
+          // Not after the qualities' title: that can be another video of the page.
+          fileName: fallbackFileName(ask.title, media)
+        }
+      }
+    }
+  }))
+}
+
+/** The answer the qualities come from, and the question it belongs to. */
+interface Best {
+  question: Question
+  found: Found
+}
+
+function qualityEntry(
+  ask: TabAsk,
+  title: string,
+  { question, found }: Best,
+  choice: VideoChoice
+): Entry {
+  return {
+    row: { line: choiceLine(choice), media: null },
+    pick: {
+      kind: 'video',
+      video: {
+        url: found.pageUrl ?? question.url,
+        title,
+        format: choice.format,
+        totalBytes: choice.totalBytes,
+        sourcePage: ask.tab,
+        ...(question.headers && { headers: question.headers }),
+        ...(ask.cookies.length > 0 && { cookies: ask.cookies })
+      }
+    }
+  }
+}
+
+/** The list of a tab that has qualities, files or both. */
+function offerOf(ask: TabAsk, best: Best | null, files: Entry[], quality: VideoQuality): TabOffer {
+  const tabTitle = start(ask.title.trim(), MAX_TITLE)
+  const title = (best?.question.isPage ? best.found.title : tabTitle) || 'Video'
+  const choices = best?.found.choices ?? []
+  const qualities = best ? choices.map((choice) => qualityEntry(ask, title, best, choice)) : []
+  // A site yt-dlp knows by name gives the right video. Else the clicked player's file is surer.
+  const siteKnown = best?.question.isPage === true && !best.found.generic
+  const hereFirst = !siteKnown && files[0]?.row.media === ask.here
+  const before = hereFirst ? 1 : 0
+  const entries = [...files.slice(0, before), ...qualities, ...files.slice(before)]
+  return {
+    ok: true,
+    title,
+    rows: entries.map((entry) => entry.row),
+    // Without a file in front of them the qualities are the first rows, in the same order.
+    preferred: hereFirst ? 0 : preferredIndex(choices, quality),
+    picks: entries.map((entry) => entry.pick)
+  }
+}
+
+/** Finds what a tab offers: asks the video engine about it and adds the files the browser saw. */
+export function createTabSearch(deps: {
+  /** Settles when the engine can be asked, or when it is known that it cannot. */
+  up(): Promise<void>
+  ask(
+    url: string,
+    extra?: { headers?: Record<string, string>; cookies?: SiteCookie[] }
+  ): Promise<Asked>
+  quality(): VideoQuality
+}): TabSearch {
+  /**
+   * Never rejects: nobody may be waiting any more. The engine's answer repeats the login, so
+   * only what foundIn takes out of it goes on from here.
+   */
+  async function hear({ url, headers }: Question, cookies: SiteCookie[]): Promise<Heard> {
+    let asked: Asked
+    try {
+      asked = await deps.ask(url, { ...(headers && { headers }), cookies })
+    } catch {
+      return { found: null, reason: NO_VIDEO, isProtected: false }
+    }
+    if (asked.ok) return { found: foundIn(asked.answer), reason: null, isProtected: false }
+    return { found: null, reason: asked.reason, isProtected: asked.protected === true }
+  }
+
+  return {
+    async find(ask) {
+      const questions = questionsFor(ask)
+      if (questions.length > 0) {
+        try {
+          await deps.up()
+        } catch {
+          // Asked all the same: the engine's own answer says what is wrong.
+        }
+      }
+      const answers = questions.map((question) => hear(question, ask.cookies))
+
+      let best: Best | null = null
+      let firstReason: string | null = null
+      let isProtected = false
+      let isLive = false
+      // In the order of the questions, whichever is answered first. Those after the best are left.
+      for (const [i, question] of questions.entries()) {
+        const heard = await answers[i]
+        if (heard.found !== null && !heard.found.live) {
+          best = { question, found: heard.found }
+          break
+        }
+        if (question.isPage && question.url === ask.pages[0]) {
+          if (heard.isProtected) return { ok: false, message: PROTECTED, protected: true }
+          firstReason = heard.reason
+        }
+        isProtected ||= heard.isProtected
+        isLive ||= heard.found !== null
+      }
+
+      const files = fileEntries(ask)
+      if (best === null && files.length === 0) {
+        if (isProtected) return { ok: false, message: PROTECTED, protected: true }
+        const message = firstReason ?? (isLive ? LIVE : NO_VIDEO)
+        return { ok: false, message, protected: false }
+      }
+      return offerOf(ask, best, files, deps.quality())
+    }
+  }
+}

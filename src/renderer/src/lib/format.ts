@@ -1,20 +1,7 @@
-import { CATEGORY_LABELS, type DownloadRow, type VideoChoice } from '../../../shared/types'
+import { formatBytes, KB, MB, SEPARATOR } from '../../../shared/format'
+import { CATEGORY_LABELS, type DownloadRow } from '../../../shared/types'
 
-const KB = 1024
-const MB = KB * 1024
-const GB = MB * 1024
-const SEPARATOR = ' · '
-
-/** 1024-based. The unit is chosen after rounding, so "1024 KB" never shows. */
-export function formatBytes(n: number | null): string {
-  if (n === null) return 'Unknown size'
-  if (n < KB) return `${Math.max(0, Math.round(n))} B`
-  if (Math.round(n / KB) < 1024) return `${Math.round(n / KB)} KB`
-  const mb = n / MB
-  if (mb < 9.95) return `${mb.toFixed(1)} MB`
-  if (Math.round(mb) < 1024) return `${Math.round(mb)} MB`
-  return `${(n / GB).toFixed(1)} GB`
-}
+export { choiceLine, formatBytes } from '../../../shared/format'
 
 export function formatSpeed(bps: number): string {
   const kb = Math.round(Math.max(0, bps) / KB)
@@ -83,13 +70,4 @@ export function factsLine(row: DownloadRow, scheduleOn = false): string {
     case 'failed':
       return row.error ?? 'Download failed'
   }
-}
-
-/** One row of the quality list: "1080p60 · MP4 · 58 MB", or "about" an estimated size. */
-export function choiceLine(choice: VideoChoice): string {
-  const parts = [choice.label, 'MP4']
-  if (choice.totalBytes !== null) {
-    parts.push(`${choice.approximate ? 'about ' : ''}${formatBytes(choice.totalBytes)}`)
-  }
-  return parts.join(SEPARATOR)
 }

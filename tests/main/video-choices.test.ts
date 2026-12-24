@@ -23,6 +23,7 @@ describe('foundIn', () => {
       title: 'A/B: test?',
       pageUrl: 'https://video.test/watch?v=abc',
       live: false,
+      generic: false,
       choices: [
         { format: '313+140', label: '2160p', height: 2160, totalBytes: null, approximate: false },
         {
@@ -118,6 +119,29 @@ describe('foundIn', () => {
     expect(foundIn(answer([pic('a', 720)], { live_status: 'is_upcoming' }))?.live).toBe(true)
     expect(foundIn(answer([pic('a', 720)], { live_status: 'is_live' }))?.live).toBe(true)
     expect(foundIn(answer([pic('a', 720)], { live_status: 'not_live' }))?.live).toBe(false)
+  })
+
+  it('tells the general page reader from one made for the site', () => {
+    const formats = [pic('a', 720)]
+    expect(foundIn({ formats, extractor_key: 'Generic' })?.generic).toBe(true)
+    expect(foundIn({ formats, extractor_key: 'Youtube' })?.generic).toBe(false)
+    expect(foundIn({ formats, extractor: 'generic' })?.generic).toBe(true)
+    expect(foundIn({ formats, extractor_key: 'Youtube', extractor: 'generic' })?.generic).toBe(
+      false
+    )
+    expect(foundIn({ formats })?.generic).toBe(false)
+    expect(foundIn({ formats, extractor_key: 7, extractor: ['generic'] })?.generic).toBe(false)
+  })
+
+  it('asks the first entry of a playlist for its reader, then the playlist', () => {
+    const list = (entry: Raw, over: Raw = {}): boolean | undefined =>
+      foundIn({ _type: 'playlist', entries: [answer([pic('a', 720)], entry)], ...over })?.generic
+    expect(list({ extractor_key: 'Generic' })).toBe(true)
+    expect(list({ extractor_key: 'Generic' }, { extractor_key: 'Youtube' })).toBe(true)
+    expect(list({ extractor: 'youtube' }, { extractor_key: 'Generic' })).toBe(false)
+    expect(list({}, { extractor_key: 'Generic' })).toBe(true)
+    expect(list({}, { extractor: 'generic' })).toBe(true)
+    expect(list({})).toBe(false)
   })
 
   it('keeps the eight highest heights', () => {
