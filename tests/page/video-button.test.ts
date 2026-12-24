@@ -54,11 +54,14 @@ let listening: { target: EventTarget; args: Parameters<EventTarget['addEventList
 /** What a test put over the videos of the page, the topmost last. */
 let things: Element[] = []
 
+/** Where such a thing takes the pointer, when that is not its own box: a ::before or ::after reaches further. */
+const reaches = new WeakMap<Element, DOMRect>()
+
 /** jsdom has no elementsFromPoint. As the browser's: the topmost first, and nothing outside the window. */
 function elementsAt(x: number, y: number): Element[] {
   if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return []
   const under = (element: Element): boolean => {
-    const box = element.getBoundingClientRect()
+    const box = reaches.get(element) ?? element.getBoundingClientRect()
     return x >= box.left && x < box.right && y >= box.top && y < box.bottom
   }
   const own = shown() && under(button()) ? [host()] : []
@@ -260,7 +263,9 @@ describe('which video gets the button', () => {
     const video = addVideo()
     const checkVisibility = vi.fn(() => visible)
     video.checkVisibility = checkVisibility
-    expect(isPlayer(video)).toBe(visible)
+    expect(playerAt([video], 200, 200)).toBe(visible ? video : null)
+    // A hidden one is a player all the same: the page can draw its picture on a canvas.
+    expect(isPlayer(video)).toBe(true)
     expect(checkVisibility).toHaveBeenCalledWith({
       opacityProperty: true,
       visibilityProperty: true
@@ -464,13 +469,23 @@ describe('showing the button', () => {
         vi.stubGlobal('MediaStream', MediaStream)
         return { srcObject: new MediaStream() }
       }
-    ],
-    ['not shown by the page', () => ({ visible: false })]
+    ]
   ])('says nothing to the worker about a video that is %s', async (_, look) => {
     const sent = start()
     loadVideo(look())
     await moveTo(110, 110)
     expect(sent).toEqual([])
+    expect(overlays).toEqual([])
+  })
+
+  it('tells the worker of a video the page hides, and shows no button over it', async () => {
+    const sent = start()
+    loadVideo({ visible: false })
+    expect(sent).toEqual([{ type: 'video-here' }])
+    await moveTo(200, 200)
+    await pass(6000)
+    await moveTo(210, 210)
+    expect(sent).toEqual([{ type: 'video-here' }])
     expect(overlays).toEqual([])
   })
 
@@ -717,6 +732,10 @@ describe("keeping off the page's own controls", () => {
     fire(video, 'loadedmetadata')
     await moveTo(400, 300)
     expect(spot()).toBe(TOP_RIGHT)
+    // Nor when the picture itself, by which the link has every click, is under something else.
+    put('<iframe></iframe>', { left: 100, top: 150, width: 640, height: 310 })
+    await moveTo(401, 300)
+    expect(spot()).toBe(TOP_RIGHT)
   })
 
   it('does not mind a sheet that catches every click on the player', async () => {
@@ -745,10 +764,124 @@ describe("keeping off the page's own controls", () => {
     expect(spot()).toBe(TOP_LEFT)
   })
 
-  it('does mind a bar over a smaller part of the player', async () => {
-    put('<a href="/film"></a>', { left: 100, top: 100, width: 640, height: 110 })
+  it('minds a frame over less than half of the player, however many clicks it catches', async () => {
+    put('<iframe></iframe>', { left: 100, top: 100, width: 640, height: 170 })
+    await hover()
+    expect(shown()).toBe(false)
+  })
+
+  it('does mind a title bar along the whole top edge', async () => {
+    put('<a href="/film"></a>', { left: 100, top: 100, width: 640, height: 44 })
     await hover()
     expect(spot()).toBe(THIRD_RIGHT)
+  })
+
+  it.each([
+    ['a link with ::after', '<a href="/film">Film</a>', { left: 110, top: 470, width: 80 }],
+    ['a play button with ::before', '<button>Play</button>', { left: 400, top: 260 }]
+  ])('does not mind a sheet that is only a part of %s', async (_, html, look) => {
+    // Its own box is small, and all that the browser tells the size of.
+    reaches.set(put(html, look), boxOf({}))
+    await hover()
+    expect(spot()).toBe(TOP_RIGHT)
+    put('<button>Cast</button>')
+    await moveTo(401, 300)
+    expect(spot()).toBe(TOP_LEFT)
+  })
+
+  it.each([2, 3])('does not mind a sheet of %d controls side by side', async (parts) => {
+    const width = 640 / parts
+    for (let i = 0; i < parts; i++) {
+      const part = put('<button><i></i></button>', { left: 100 + i * width, width, height: 360 })
+      // The browser names the sign in it.
+      const sign = part.firstElementChild!
+      sign.getBoundingClientRect = () => part.getBoundingClientRect()
+      things[i] = sign
+    }
+    await hover()
+    expect(spot()).toBe(TOP_RIGHT)
+    put('<button>Cast</button>')
+    await moveTo(401, 300)
+    expect(spot()).toBe(TOP_LEFT)
+  })
+
+  it('takes a control for a sheet from a third of the player on', async () => {
+    // Nine points are looked at, three by three. This one lies over two of them.
+    const bar = put('<button></button>', { left: 340, top: 100, width: 400, height: 100 })
+    await hover()
+    expect(spot()).toBe(TOP_LEFT)
+    take(bar)
+    put('<button></button>', { left: 100, top: 100, width: 640, height: 100 })
+    await moveTo(10, 10)
+    await pass(1000)
+    await moveTo(400, 300)
+    expect(spot()).toBe(TOP_RIGHT)
+  })
+
+  it.each<[string, Look, [number, number], string]>([
+    ['below it', { top: 600, height: 600 }, [400, 700], 'right 608px'],
+    ['above it', { top: -240, height: 600 }, [400, 300], 'right 8px'],
+    ['right of it', { left: 640 }, [800, 300], TOP_RIGHT],
+    ['left of it', { left: -250 }, [300, 300], TOP_RIGHT]
+  ])('knows a sheet also when much of the player is outside the window, %s', async (...row) => {
+    const [, look, at, expected] = row
+    // It takes three of the nine points, all along the direction in which the player goes on.
+    const along = look.left === undefined ? { left: 452, width: 288 } : { height: 162 }
+    put('<button></button>', { left: 100, top: 100, width: 640, height: 360, ...look, ...along })
+    await hover(look)
+    await moveTo(...at)
+    expect(spot()).toBe(expected)
+  })
+
+  it('looks for a sheet only when a control is in the way, and once in a look', async () => {
+    const look = vi.fn(elementsAt)
+    document.elementsFromPoint = look
+    /** The middle of the player is one of the nine points, and in none of the places. */
+    const middle = (): number => look.mock.calls.filter(([x, y]) => x === 420 && y === 280).length
+    await hover()
+    expect(spot()).toBe(TOP_RIGHT)
+    expect(middle()).toBe(0)
+    for (const over of OVER) put('<button></button>', over)
+    await moveTo(401, 300)
+    expect(shown()).toBe(false)
+    expect(middle()).toBe(1)
+  })
+
+  it.each([
+    [650, 120, TOP_LEFT],
+    // 8 px beside the button, and a little more.
+    [594, 146, TOP_LEFT],
+    [593, 120, TOP_RIGHT],
+    [650, 147, TOP_RIGHT]
+  ])('does not appear under the pointer: at %d, %d', async (x, y, expected) => {
+    start()
+    loadVideo()
+    await moveTo(x, y)
+    expect(spot()).toBe(expected)
+  })
+
+  it('does not appear under it in another place or on another player either', async () => {
+    await hover()
+    put('<button></button>')
+    await moveTo(120, 120)
+    expect(spot()).toBe(THIRD_RIGHT)
+    loadVideo({ left: 400, top: 300, width: 240, height: 135 })
+    await moveTo(600, 315)
+    expect(spot()).toBe('left 308px')
+  })
+
+  it('stays when the pointer comes to it, and when its list closes under the pointer', async () => {
+    await showButton({ 'video-ask': () => CHOICES })
+    await moveTo(735, 120)
+    expect(spot()).toBe(TOP_RIGHT)
+    await moveTo(700, 120, button())
+    click(button())
+    await pass(200)
+    expect(rows()).toHaveLength(2)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await pass(200)
+    expect(listOpen()).toBe(false)
+    expect(spot()).toBe(TOP_RIGHT)
   })
 
   it('takes the first free place', async () => {

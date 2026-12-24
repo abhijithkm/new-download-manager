@@ -68,26 +68,66 @@ function coversMost(element: Element, box: DOMRect): boolean {
   return width > 0 && height > 0 && width * height > (box.width * box.height) / 2
 }
 
-/**
- * Whether a click on an element of the page is for a control in the player or over it. What
- * holds the player itself, or lies over most of it, is none: every place is under such a one.
- */
-function isForControl(hit: Element, player: HTMLVideoElement, playerBox: DOMRect): boolean {
-  for (let at: Element | null = hit; at !== null; at = holderOf(at)) {
-    if (at.contains(player) || coversMost(at, playerBox)) return false
-    if (at.matches(CONTROLS)) return true
-  }
-  return false
+/** Nine points spread over the part of a box that is in the window, three by three. */
+function spreadOver(box: DOMRect): [number, number][] {
+  const left = Math.max(0, box.left)
+  const top = Math.max(0, box.top)
+  const width = Math.min(window.innerWidth, box.right) - left
+  const height = Math.min(window.innerHeight, box.bottom) - top
+  const parts = [1 / 6, 1 / 2, 5 / 6]
+  return parts.flatMap((down) =>
+    parts.map((along): [number, number] => [left + width * along, top + height * down])
+  )
 }
 
+/** How many of the nine points a control takes to be a sheet over the player: a third. */
+const SHEET_POINTS = 3
+
 /**
- * Whether the button can be at a place over a player: all of it is in the window, and no
- * control of the page is under it. own is our own element, which may be there already.
+ * Tells of a place over a player whether the button can be there: all of it is in the
+ * window, and no control of the page is under it. own is our own element, which may be
+ * there already. Made anew for every look: it looks at the player as a whole once at most.
  */
-export function isFree(button: DOMRect, player: HTMLVideoElement, own: Element): boolean {
+export function placeCheck(player: HTMLVideoElement, own: Element): (button: DOMRect) => boolean {
+  const doc = player.ownerDocument
   const playerBox = player.getBoundingClientRect()
-  return pointsOf(button).every(([x, y]) => {
-    const hit = hitAt(player.ownerDocument, x, y, own)
-    return hit !== undefined && !isForControl(hit, player, playerBox)
-  })
+  /** The controls that take a click at the nine points. */
+  let spread: (Element | null)[] | undefined
+
+  function controlAt(x: number, y: number): Element | null {
+    let at = hitAt(doc, x, y, own) ?? null
+    while (at !== null && !at.matches(CONTROLS)) at = holderOf(at)
+    return at
+  }
+
+  /**
+   * Whether a control takes the clicks on much of the player. Its own box does not tell: a
+   * ::before or ::after that reaches further is not in it, and a sheet can be made of two or
+   * three controls side by side. Of a frame the box does tell, and a large one can be a
+   * sign-in.
+   */
+  function isSheet(control: Element): boolean {
+    if (control.matches('iframe')) return false
+    spread ??= spreadOver(playerBox).map(([x, y]) => controlAt(x, y))
+    return spread.filter((one) => one === control).length >= SHEET_POINTS
+  }
+
+  /**
+   * Whether a click on an element of the page is for a control in the player or over it.
+   * What holds the player itself, or lies over most of it, is none: every place is under
+   * such a one.
+   */
+  function isForControl(hit: Element): boolean {
+    for (let at: Element | null = hit; at !== null; at = holderOf(at)) {
+      if (at.contains(player) || coversMost(at, playerBox)) return false
+      if (at.matches(CONTROLS)) return !isSheet(at)
+    }
+    return false
+  }
+
+  return (button) =>
+    pointsOf(button).every(([x, y]) => {
+      const hit = hitAt(doc, x, y, own)
+      return hit !== undefined && !isForControl(hit)
+    })
 }

@@ -13,16 +13,20 @@ function isShown(video: HTMLVideoElement): boolean {
 }
 
 /**
- * Whether the button belongs over a video: it has loaded its first data, is at least
- * 200 by 120 on screen, is not hidden by the page, and does not show a camera or a call.
+ * Whether a video is one to download: it has loaded its first data, is at least 200 by 120
+ * on screen, and does not show a camera or a call. The page may hide it all the same, and
+ * draw its picture on a canvas.
  */
 export function isPlayer(video: HTMLVideoElement): boolean {
   if (video.readyState < 1 || isLive(video)) return false
   const box = video.getBoundingClientRect()
-  return box.width >= MIN_WIDTH && box.height >= MIN_HEIGHT && isShown(video)
+  return box.width >= MIN_WIDTH && box.height >= MIN_HEIGHT
 }
 
-/** The player under a point of the window; the smallest one when several lie there. */
+/**
+ * The player under a point of the window, which gets the button; the smallest one when
+ * several lie there. One that the page hides gets none.
+ */
 export function playerAt(
   videos: Iterable<HTMLVideoElement>,
   x: number,
@@ -34,7 +38,7 @@ export function playerAt(
     const box = video.getBoundingClientRect()
     if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) continue
     const size = box.width * box.height
-    if (size >= smallest || !isPlayer(video)) continue
+    if (size >= smallest || !isPlayer(video) || !isShown(video)) continue
     found = video
     smallest = size
   }

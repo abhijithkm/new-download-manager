@@ -1,5 +1,5 @@
 import { createOverlay, PLACES, type ListView, type Overlay } from './overlay'
-import { isFree } from './page-controls'
+import { placeCheck } from './page-controls'
 import { isPlayer, playerAt } from './players'
 
 /** How the script reaches the extension's worker. */
@@ -22,6 +22,8 @@ const ASK_AGAIN_MS = 5000
 const LEAVE_MS = 800
 /** How long the list says that the download started before it closes. */
 const STARTED_MS = 1500
+/** How far from the pointer the button comes up at least, in pixels. */
+const CLEAR = 8
 
 const NEVER = -Infinity
 
@@ -225,9 +227,19 @@ export function startVideoButton(
   }
 
   /**
+   * Whether the button would come up under the pointer, or right beside it. The click on its
+   * way there is for something else: the page may show a control of its own there next.
+   */
+  function isUnderPointer({ left, top, right, bottom }: DOMRect): boolean {
+    if (pointer === null) return false
+    const { x, y } = pointer
+    return x >= left - CLEAR && x <= right + CLEAR && y >= top - CLEAR && y <= bottom + CLEAR
+  }
+
+  /**
    * Puts the button over a player, where it covers no control of the page. It stays at its
-   * place as long as that one is free, and takes the first free one otherwise. Without a
-   * free one there is no button: the popup finds the video too.
+   * place as long as that one is free, and takes the first free one otherwise, but never one
+   * under the pointer. Without a free one there is no button: the popup finds the video too.
    */
   function show(video: HTMLVideoElement): void {
     // A picture or a data file that the browser shows by itself: a button has no place there.
@@ -243,13 +255,17 @@ export function startVideoButton(
       return
     }
     const made = (overlay ??= makeOverlay())
-    if (video !== player) place = PLACES[0]
+    /** Where it is to be seen on this player already: going to it there is what it is for. */
+    const stays = video === player ? place : null
+    if (stays === null) place = PLACES[0]
     player = video
     drawButton()
     const box = video.getBoundingClientRect()
+    const isFree = placeCheck(video, made.root.host)
     const free = [...new Set([place, ...PLACES])].find((one) => {
       made.showAt(box, one)
-      return isFree(made.buttonBox(), video, made.root.host)
+      const button = made.buttonBox()
+      return (one === stays || !isUnderPointer(button)) && isFree(button)
     })
     if (free === undefined) hide()
     else place = free
