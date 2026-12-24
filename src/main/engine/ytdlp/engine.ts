@@ -357,7 +357,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
   function read(job: Job, from: 'out' | 'err', line: string): void {
     if (from === 'err') {
       if (!line.trimStart().startsWith('ERROR:')) return
-      // That a piece is missing comes last; the error before it says why.
+      // That the stream was given up comes last; the error before it says why.
       if (job.lastError === null || !isLostPiece(line)) job.lastError = line
       return
     }

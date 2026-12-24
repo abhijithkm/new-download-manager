@@ -99,8 +99,11 @@ const NOT_READ = 'The site\'s video could not be read. Try "Update video engine"
 /** The reasons that are certain. */
 const DEFINITE = [PROTECTED, LOGIN, LIVE]
 
-/** What yt-dlp says last when it gives a stream up. The line before it says why. */
-const LOST_PIECE = /^fragment \d+ not found, unable to continue/i
+/**
+ * What yt-dlp says last when it gives a stream up; the second often when several pieces come at
+ * once. The line before it says why.
+ */
+const LOST_PIECE = /^(?:fragment \d+ not found, unable to continue|write to closed file)/i
 
 /** Rows in order: the first that matches wins. */
 const RULES: Array<[RegExp, string]> = [
@@ -152,7 +155,7 @@ function wordsOf(errorLine: string): string {
     .replace(/^\[[^\]]*\]\s*(?:[^\s:]+:\s*)?/, '')
 }
 
-/** Whether an error line only says that a piece is missing, and not why. */
+/** Whether an error line only says that a stream was given up for a missing piece, and not why. */
 export function isLostPiece(errorLine: string): boolean {
   return LOST_PIECE.test(wordsOf(errorLine))
 }

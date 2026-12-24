@@ -549,11 +549,16 @@ describe('the end of a run', () => {
   const REFUSED =
     'ERROR: \r[download] Got error: HTTP Error 403: Forbidden. Giving up after 10 retries'
   const LOST = 'ERROR: fragment 6 not found, unable to continue'
+  /** What it often says instead when several pieces come at once. */
+  const CLOSED = 'ERROR: write to closed file'
 
   it.each([
     ['the reason before it', [REFUSED, LOST], 'The site refused the download'],
     ['the reason after it', [LOST, REFUSED], 'The site refused the download'],
-    ['itself when it stands alone', [LOST], 'Could not reach the site']
+    ['itself when it stands alone', [LOST], 'Could not reach the site'],
+    ['the reason before it (closed file)', [REFUSED, CLOSED], 'The site refused the download'],
+    ['the reason before both', [REFUSED, LOST, CLOSED], 'The site refused the download'],
+    ['itself when it stands alone (closed file)', [CLOSED], 'Could not reach the site']
   ])('lets a line about a lost piece give way to %s', async (_, lines, reason) => {
     const s = await setup()
     await ready(s)

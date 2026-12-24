@@ -241,6 +241,7 @@ describe('reasonFor', () => {
       'Could not reach the site'
     ],
     ['ERROR: fragment 6 not found, unable to continue', 'Could not reach the site'],
+    ['ERROR: write to closed file', 'Could not reach the site'],
     [
       'ERROR: Unsupported URL: http://127.0.0.1:14671/drm-free-music',
       'No video found on this page'
