@@ -52,6 +52,7 @@ import {
 import { openStore } from './store/store'
 import { createUpdater, type UpdateBackend } from './updates/updater'
 import { createVideoService } from './video/service'
+import { createTabSearch } from './video/tab'
 import { createVideoTool, workingExe } from './video/tool'
 
 /** The same id the installer gives the Start menu shortcut. Windows shows notifications only when they match. */
@@ -283,6 +284,12 @@ async function startApp(): Promise<void> {
     quality: () => settings.get().videoQuality,
     now: () => new Date()
   })
+  // The same for a browser's tab, with what the browser adds to the question.
+  const tabSearch = createTabSearch({
+    up: () => videoTool.bringUp(),
+    ask: (url, extra) => ytdlp.ask(url, extra),
+    quality: () => settings.get().videoQuality
+  })
 
   // "Download later" items start when the schedule's window opens and pause when it closes.
   const scheduler = createScheduler({
@@ -398,7 +405,11 @@ async function startApp(): Promise<void> {
     engineUp: () => engine.status() !== 'down',
     stopCountdown: () => shutdown.cancel(),
     announce: (id, fallbackName, title) => announceOutside(outside, id, fallbackName, title),
-    refused: (message) => notify('Download not added', message)
+    refused: (message) => notify('Download not added', message),
+    video: {
+      find: (ask) => tabSearch.find(ask),
+      addVideo: (video) => manager.addVideo(video)
+    }
   })
   const registration = createRegistration({
     dir: linkFolder,
