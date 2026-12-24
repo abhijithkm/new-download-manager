@@ -46,6 +46,10 @@ const STREAM_HEADERS = { Referer: 'https://site.test/', 'User-Agent': 'UA 1' }
 const PROTECTED = "Protected video, can't download"
 const NO_VIDEO = 'No video found on this page'
 const LIVE = 'Live streams are not supported'
+/** A Malayalam and a Persian word and a family, each held together by joiners. */
+const JOINED =
+  '\u0d28\u0d28\u0d4d\u200d\u0d2e \u0645\u06cc\u200c\u0631\u0648\u0645 👨\u200d👩\u200d👧'
+
 const FILE_LINE = 'clip.mp4 · MP4 · 5.0 MB'
 const HERE_LINE = "This player's file · MP4 · 5.0 MB"
 
@@ -350,10 +354,53 @@ describe('the title', () => {
     }
   )
 
-  it('of a tab has no invisible characters either', async () => {
-    expect(offered(await rig().find({ title: ' My\u200e \u202epage\u2069 ' })).title).toBe(
-      'My page'
-    )
+  it('of a tab has no invisible characters either, nor has any name made from it', async () => {
+    const r = rig({ [STREAM.url]: video([720]) })
+    const media = [STREAM, FILE, { ...FILE, url: 'https://cdn.test/v/other.mp4' }]
+    const offer = offered(await r.find({ title: ' My\u200e \u202epage\u2069 ', media, here: 1 }))
+    expect(offer.title).toBe('My page')
+    const file = { expect: { fileName: 'My page.mp4' } }
+    expect(offer.picks).toMatchObject([
+      { kind: 'file', file },
+      { kind: 'video', video: { title: 'My page' } },
+      { kind: 'file', file }
+    ])
+    expect(JSON.stringify(offer)).not.toMatch(/\p{Cf}/u)
+  })
+
+  it('keeps the joiners that scripts and emoji need, also in the names made from it', async () => {
+    const tab = offered(await rig({ [STREAM.url]: video([720]) }).find({ title: JOINED }))
+    expect(tab.title).toBe(JOINED)
+    expect(tab.picks).toMatchObject([
+      { kind: 'video', video: { title: JOINED } },
+      { kind: 'file', file: { expect: { fileName: `${JOINED}.mp4` } } }
+    ])
+    const site = video([1080], { extractor_key: 'Youtube', title: JOINED })
+    expect(offered(await rig({ [PAGE]: site }).find()).title).toBe(JOINED)
+  })
+
+  it('has no joiner at its ends, and is no title when it holds nothing else', async () => {
+    const r = rig()
+    expect(offered(await r.find({ title: '\u200d My page\u200c \u200d' })).title).toBe('My page')
+    const offer = offered(await r.find({ title: '\u200d \u200c\u200d' }))
+    expect(offer.title).toBe('Video')
+    expect(offer.picks).toMatchObject([
+      { kind: 'file', file: { expect: { fileName: 'video.mp4' } } }
+    ])
+  })
+
+  it('does not end in a joiner when it is cut right after one', async () => {
+    const x = 'x'.repeat(118)
+    // The 120th character is the joiner between the two people.
+    expect(offered(await rig().find({ title: `${x}👨\u200d👩` })).title).toBe(`${x}👨`)
+  })
+
+  it('does not shorten the name of a file more than the name itself is cut', async () => {
+    const offer = offered(await rig().find({ title: '🎬'.repeat(59) + 'x'.repeat(100) }))
+    expect([...offer.title]).toHaveLength(120)
+    expect(offer.picks).toMatchObject([
+      { kind: 'file', file: { expect: { fileName: `${'🎬'.repeat(59)}xx.mp4` } } }
+    ])
   })
 })
 
@@ -746,10 +793,24 @@ describe('fileLine', () => {
     ['characters without a width', '%EF%BB%BFa%E2%80%8Bb%C2%AD.mp4', 'ab.mp4 · MP4'],
     ['spaces around it', '%20a.mp4%0A', 'a.mp4 · MP4'],
     ['spaces only', '%20%20', 'FILE'],
-    ['nothing that shows', '%E2%80%8B%0A%E2%80%AE', 'FILE']
+    ['nothing that shows', '%E2%80%8B%0A%E2%80%AE', 'FILE'],
+    ['joiners only', '%E2%80%8D%20%E2%80%8C', 'FILE'],
+    ['joiners around it', '%E2%80%8D%20a.mp4%E2%80%8C', 'a.mp4 · MP4']
   ])('cleans up a name with %s', (_, name, line) => {
     const url = `https://cdn.test/v/${name}`
     expect(fileLine(clip({ url, mime: null, totalBytes: null }), false)).toBe(line)
+  })
+
+  it('keeps the joiners in a name, but none where it is cut', () => {
+    const line = (name: string): string =>
+      fileLine(
+        clip({ url: `https://cdn.test/${encodeURIComponent(name)}`, totalBytes: null }),
+        false
+      )
+    expect(line(`${JOINED}.mp4`)).toBe(`${JOINED}.mp4 · MP4`)
+    const n = 'n'.repeat(37)
+    // The 39th character is the first joiner of the family.
+    expect(line(`${n}👨\u200d👩\u200d👧.mp4`)).toBe(`${n}👨… · MP4`)
   })
 
   it('does not cut an emoji in two', () => {

@@ -81,19 +81,26 @@ const ENDINGS = new Map([
 
 /**
  * A text as it can stand in one line: without control characters, and without the ones nobody
- * sees that change the direction of what follows or hide in a name. '' when nothing is left.
+ * sees that change the direction of what follows or hide in a name. The two joiners stay, since
+ * some scripts and emoji need them, but not at an end. '' when nothing is left to see.
  */
 function plain(text: string): string {
   // A line break or a tab is white space too, and becomes a space.
-  return text
-    .replace(/\p{Cf}|(?!\s)\p{Cc}/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+  return (
+    text
+      .replace(/(?![\u200c\u200d])\p{Cf}|(?!\s)\p{Cc}/gu, '')
+      .replace(/\s+/g, ' ')
+      // Looks at each row of these once: a page's title may hold any number of them.
+      .replace(/^[ \u200c\u200d]+|(?<![ \u200c\u200d])[ \u200c\u200d]+$/g, '')
+  )
 }
 
-/** The first characters of a text. An emoji counts as one: it is never cut in two. */
+/** The first characters of a text: no emoji is cut in half, and no joiner is left at the end. */
 function start(text: string, count: number): string {
-  return [...text].slice(0, count).join('')
+  return [...text]
+    .slice(0, count)
+    .join('')
+    .replace(/[\u200c\u200d]+$/, '')
 }
 
 /** The name a file has in its address. '' when it has none. */
@@ -245,7 +252,7 @@ function qualityEntry(
 /** The list of a tab that has qualities, files or both. */
 function offerOf(ask: TabAsk, best: Best | null, files: Entry[], quality: VideoQuality): TabOffer {
   const ownTitle = best?.question.isPage ? best.found.title : ''
-  const title = start(plain(ownTitle) || plain(ask.title) || 'Video', MAX_TITLE)
+  const title = start(plain(ownTitle) || ask.title || 'Video', MAX_TITLE)
   const choices = best?.found.choices ?? []
   const qualities = best ? choices.map((choice) => qualityEntry(ask, title, best, choice)) : []
   // A site yt-dlp knows by name gives the right video. Else the clicked player's file is surer.
@@ -290,7 +297,9 @@ export function createTabSearch(deps: {
   }
 
   return {
-    async find(ask) {
+    async find(given) {
+      // Cleaned here once: the title that is shown and the names of the files are made from it.
+      const ask = { ...given, title: plain(given.title) }
       const questions = questionsFor(ask)
       if (questions.length > 0) {
         try {
