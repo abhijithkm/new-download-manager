@@ -7,6 +7,7 @@ import type {
   EngineStatus,
   Settings,
   UpdateStatus,
+  VideoEngineStatus,
   VideoOffer
 } from '../../src/shared/types'
 import type { Mock } from 'vitest'
@@ -33,6 +34,7 @@ interface Rendered {
   pushSettings(next: Partial<Settings>): void
   pushUpdate(next: Partial<UpdateStatus>): void
   pushCountdown(secondsLeft: number | null): void
+  pushVideo(next: VideoEngineStatus): void
 }
 
 function renderApp(
@@ -41,6 +43,7 @@ function renderApp(
     engineStatus?: EngineStatus
     settings?: Partial<Settings>
     update?: Partial<UpdateStatus>
+    video?: Api['videoEngineStatus']
   } = {}
 ): Rendered {
   let rowsChanged: ((rows: DownloadRow[]) => void) | null = null
@@ -48,6 +51,8 @@ function renderApp(
   let settingsChanged: ((settings: Settings) => void) | null = null
   let updateChanged: ((status: UpdateStatus) => void) | null = null
   let countdownChanged: ((secondsLeft: number | null) => void) | null = null
+  // The app and the Settings screen both listen.
+  const videoListeners = new Set<(status: VideoEngineStatus) => void>()
   let saved: Settings = { ...SAVED, ...over.settings }
   const api = {
     listDownloads: vi.fn<Api['listDownloads']>(async () => rows),
@@ -72,10 +77,13 @@ function renderApp(
     repairBrowserLink: vi.fn<Api['repairBrowserLink']>(() => new Promise(() => {})),
     showExtensionFolder: vi.fn<Api['showExtensionFolder']>(async () => {}),
     onBrowserLinkStatus: vi.fn<Api['onBrowserLinkStatus']>(() => () => {}),
-    // The answer never comes: the Video group stays as it is first drawn.
-    videoEngineStatus: vi.fn<Api['videoEngineStatus']>(() => new Promise(() => {})),
+    // Unless a test gives one, the answer never comes: the Video group stays as it is first drawn.
+    videoEngineStatus: vi.fn<Api['videoEngineStatus']>(over.video ?? (() => new Promise(() => {}))),
     updateVideoEngine: vi.fn<Api['updateVideoEngine']>(() => new Promise(() => {})),
-    onVideoEngineStatus: vi.fn<Api['onVideoEngineStatus']>(() => () => {}),
+    onVideoEngineStatus: vi.fn<Api['onVideoEngineStatus']>((cb) => {
+      videoListeners.add(cb)
+      return () => videoListeners.delete(cb)
+    }),
     onSettingsChanged: vi.fn<Api['onSettingsChanged']>((cb) => {
       settingsChanged = cb
       return () => {
@@ -126,7 +134,8 @@ function renderApp(
       act(() => settingsChanged?.(saved))
     },
     pushUpdate: (next) => act(() => updateChanged?.({ ...UPDATE, ...over.update, ...next })),
-    pushCountdown: (secondsLeft) => act(() => countdownChanged?.(secondsLeft))
+    pushCountdown: (secondsLeft) => act(() => countdownChanged?.(secondsLeft)),
+    pushVideo: (next) => act(() => videoListeners.forEach((cb) => cb(next)))
   }
 }
 
@@ -253,6 +262,65 @@ describe('what the window shows', () => {
     expect(screen.getByText('Download engine could not start')).toBeVisible()
     pushStatus('ready')
     expect(screen.queryByText('Download engine could not start')).toBeNull()
+  })
+
+  describe('the video engine banner', () => {
+    const words = 'Video engine could not start'
+    const video = (state: VideoEngineStatus['state']): VideoEngineStatus => ({
+      state,
+      version: state === 'down' ? null : '2026.12.12',
+      checkedAt: null
+    })
+
+    it('shows while the engine is down, and goes when it is ready', async () => {
+      const { pushVideo } = renderApp([], { video: async () => video('down') })
+      const banner = await screen.findByRole('alert')
+      expect(banner).toBeVisible()
+      expect(banner.textContent).toBe(words)
+      expect(banner).toHaveClass('banner')
+      pushVideo(video('ready'))
+      expect(screen.queryByText(words)).toBeNull()
+    })
+
+    it('is not there while the engine is ready or updating, and shows when it goes down', async () => {
+      const { pushVideo } = renderApp([], { video: async () => video('ready') })
+      await screen.findByText('No downloads yet')
+      expect(screen.queryByText(words)).toBeNull()
+      pushVideo(video('updating'))
+      expect(screen.queryByText(words)).toBeNull()
+      pushVideo(video('down'))
+      expect(screen.getByText(words)).toBeVisible()
+    })
+
+    it('is not there before the first answer, nor when the question fails', async () => {
+      let refuse: (reason: Error) => void = () => {}
+      const { api } = renderApp([], {
+        video: () => new Promise((_, reject) => (refuse = reject))
+      })
+      await screen.findByText('No downloads yet')
+      expect(api.videoEngineStatus).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('alert')).toBeNull()
+      await act(async () => refuse(new Error('boom')))
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('keeps a pushed status when the first answer comes after it', async () => {
+      let answer: (status: VideoEngineStatus) => void = () => {}
+      const { pushVideo } = renderApp([], {
+        video: () => new Promise((resolve) => (answer = resolve))
+      })
+      await screen.findByText('No downloads yet')
+      pushVideo(video('down'))
+      await act(async () => answer(video('ready')))
+      expect(screen.getByText(words)).toBeVisible()
+    })
+
+    it('shows beside the other banner when both engines are down', async () => {
+      renderApp([], { engineStatus: 'down', video: async () => video('down') })
+      expect(await screen.findByText(words)).toBeVisible()
+      expect(screen.getByText('Download engine could not start')).toBeVisible()
+      expect(screen.getAllByRole('alert')).toHaveLength(2)
+    })
   })
 
   it('follows changes sent by the main process', async () => {

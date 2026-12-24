@@ -20,6 +20,7 @@ import { SummaryTiles } from './components/SummaryTiles'
 import { Toolbar } from './components/Toolbar'
 import { reasonOf } from './lib/reason'
 import { countByCategory, summarize } from './lib/summary'
+import { useLiveStatus } from './lib/useLiveStatus'
 
 const NO_ROWS: RowData[] = []
 const NO_SELECTION: ReadonlySet<number> = new Set()
@@ -28,6 +29,11 @@ function App(): React.JSX.Element {
   /** null until the first list has arrived. */
   const [rows, setRows] = useState<RowData[] | null>(null)
   const [engineStatus, setEngineStatus] = useState<EngineStatus>('ready')
+  /** null until the main process has said how the video engine stands. */
+  const [videoEngine] = useLiveStatus(
+    () => window.api.videoEngineStatus(),
+    (cb) => window.api.onVideoEngineStatus(cb)
+  )
   const [filter, setFilter] = useState<CategoryFilter>('all')
   const [selected, setSelected] = useState<ReadonlySet<number>>(NO_SELECTION)
   /** Where a Shift-click range starts. */
@@ -278,6 +284,12 @@ function App(): React.JSX.Element {
             <div className="banner" role="alert">
               <TriangleAlert size={18} aria-hidden="true" />
               <span>Download engine could not start</span>
+            </div>
+          )}
+          {videoEngine?.state === 'down' && (
+            <div className="banner" role="alert">
+              <TriangleAlert size={18} aria-hidden="true" />
+              <span>Video engine could not start</span>
             </div>
           )}
           {notice && (
