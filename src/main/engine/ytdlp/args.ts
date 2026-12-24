@@ -108,12 +108,16 @@ export function jobArgs(
     throw new Error('The video job has no usable quality')
   }
   const headers = headerPairs(spec.headers)
-  const connections = Math.min(
-    MAX_CONNECTIONS,
-    Math.max(MIN_CONNECTIONS, Math.round(spec.connections) || MIN_CONNECTIONS)
-  )
+  const limited = extra.limitBps !== null
+  // yt-dlp holds each piece it fetches to the limit, not the program: with a limit they come one by one.
+  const connections = limited
+    ? MIN_CONNECTIONS
+    : Math.min(
+        MAX_CONNECTIONS,
+        Math.max(MIN_CONNECTIONS, Math.round(spec.connections) || MIN_CONNECTIONS)
+      )
   const workFolder = workFolderFor(path.win32.join(spec.folder, spec.fileName))
-  const limit = extra.limitBps !== null ? ['--limit-rate', String(extra.limitBps)] : []
+  const limit = limited ? ['--limit-rate', String(extra.limitBps)] : []
   return [
     ...sharedStart(extra.tools),
     '--progress',

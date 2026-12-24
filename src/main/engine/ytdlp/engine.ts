@@ -204,6 +204,11 @@ async function isTaken(file: string): Promise<boolean> {
   }
 }
 
+/** How many fragments these job arguments let yt-dlp fetch at once. */
+function connectionsIn(args: string[]): number {
+  return Number(args[args.indexOf('--concurrent-fragments') + 1])
+}
+
 function tallyFor(spec: EngineJobSpec): Tally {
   return createTally(partsIn(spec.videoFormat ?? ''))
 }
@@ -563,7 +568,7 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
         filePath,
         workFolder,
         madeFile: madeFileFor(filePath),
-        connections: Number(args[args.indexOf('--concurrent-fragments') + 1]),
+        connections: connectionsIn(args),
         tally: tallyFor(spec),
         run: null,
         paused: false,
@@ -596,8 +601,10 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
       if (!job || !job.paused || disposed) return
       // Nothing starts while the engine is held; the job stays paused.
       if (held) throw new Error(NOT_READY)
-      // A start of the program like any other: it gets the speed limit that holds now.
+      // A start of the program like any other: it gets the speed limit that holds now, and with it
+      // the number of pieces that come at once.
       job.args = jobArgs(job.spec, { tools: deps.tools, limitBps })
+      job.connections = connectionsIn(job.args)
       job.paused = false
       // It counts as busy from here on, so no hold comes in between; a pause calls it off.
       const token = {}

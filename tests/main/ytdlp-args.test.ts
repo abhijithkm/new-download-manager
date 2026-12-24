@@ -137,6 +137,15 @@ describe('jobArgs', () => {
     expect(at(0)).toBe('1')
   })
 
+  // yt-dlp holds each piece it fetches to the limit, not the program.
+  it.each([
+    [null, '8'],
+    [65536, '1']
+  ])('with a speed limit of %s it fetches %s of 8 pieces at once', (limitBps, atOnce) => {
+    const args = jobArgs(spec({ connections: 8 }), { tools, limitBps })
+    expect(args.filter((_, i) => args[i - 1] === '--concurrent-fragments')).toEqual([atOnce])
+  })
+
   it('always ends with -- and the address, also for one that looks like an option', () => {
     const args = jobArgs(spec({ url: '--exec=calc' }), noLimit)
     expect(args.slice(-2)).toEqual(['--', '--exec=calc'])

@@ -928,6 +928,27 @@ describe('setSpeedLimit', () => {
     expect(again.args).toEqual(jobArgs(spec(s.downloads), { tools: TOOLS, limitBps: null }))
   })
 
+  it.each([
+    ['set', null, 65536, 8, 1],
+    ['lifted', 65536, null, 1, 8]
+  ])(
+    'tells how many pieces come at once after a limit was %s',
+    async (_, first, second, before, after) => {
+      const PROGRESS = 'dm-progress|downloading|2097152|NA|31457280|1000|3|12|hls-1080'
+      const s = await setup()
+      await ready(s)
+      await s.engine.setSpeedLimit(first)
+      const { id, run } = await startJob(s, { connections: 8, videoFormat: 'hls-1080' })
+      run.out(PROGRESS)
+      expect(lastEvent(s)).toMatchObject({ type: 'progress', connections: before })
+      await s.engine.pause(id)
+      await s.engine.setSpeedLimit(second)
+      await s.engine.resume(id)
+      ;(await s.fake.next()).out(PROGRESS)
+      expect(lastEvent(s)).toMatchObject({ type: 'progress', connections: after })
+    }
+  )
+
   it('starts a job again with its first arguments', async () => {
     const s = await setup()
     await ready(s)

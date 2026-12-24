@@ -425,6 +425,33 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
   )
 
   it(
+    'holds a stream of several pieces to the speed limit',
+    async () => {
+      const { engine, seen } = shared
+      const bytes = Array.from(
+        { length: PIECES },
+        (_, i) => statSync(join(media, 'v240', `seg${i}.ts`)).size
+      ).reduce((sum, size) => sum + size, 0)
+      // The pieces take five seconds at this limit, and an eighth of that when each gets it for itself.
+      await engine.setSpeedLimit(bytes / 5)
+      try {
+        const id = await engine.start(spec(server.url + 'v240/index.m3u8', 'held.mp4', '0', 8))
+        await seen.first('progress', id)
+        const from = Date.now()
+        expect(await seen.outcome(id)).toMatchObject({ type: 'done' })
+        const seconds = (Date.now() - from) / 1000
+        expect(seconds).toBeGreaterThan(3)
+        expect(seconds).toBeLessThan(15)
+        const shown = seen.all('progress').filter((p) => p.jobId === id)
+        expect(shown.map((p) => p.connections)).toEqual(shown.map(() => 1))
+      } finally {
+        await engine.setSpeedLimit(null)
+      }
+    },
+    CASE_MS
+  )
+
+  it(
     'loses no piece when the program is ended with its note ahead of the file',
     async () => {
       const { engine, seen } = await ready()
