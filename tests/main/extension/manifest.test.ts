@@ -1,7 +1,21 @@
+import { readFileSync } from 'fs'
 import { manifest } from '../../../src/extension/manifest'
 import { EXTENSION_KEY } from '../../../src/shared/capture'
+import build from '../../../vite.extension.config'
 
 const m = manifest('0.2.0')
+
+// The popup compares the two: were they not the same, it would ask for a reload for ever.
+it('is built with the version of the app, and so is the popup', () => {
+  const { version } = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }
+  const files: Record<string, string> = {}
+  const [extensionFiles] = build.plugins as { generateBundle(): void }[]
+  extensionFiles.generateBundle.call({
+    emitFile: (file: { fileName: string; source: string }) => (files[file.fileName] = file.source)
+  })
+  expect(JSON.parse(files['manifest.json'])).toEqual(manifest(version))
+  expect(build.define).toEqual({ __EXTENSION_VERSION__: JSON.stringify(version) })
+})
 
 it('is a version 3 manifest that carries the version it is given', () => {
   expect(m.manifest_version).toBe(3)

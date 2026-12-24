@@ -8,6 +8,8 @@ const OUT_OF_DATE = 'That list is out of date. Press the button again.'
 const NO_LOGIN = 'This site cannot be used with a login.'
 const LIST = { ok: true, askId: 41, title: 'A film', lines: ['1080p', '720p'], preferred: 0 }
 const STARTED = { ok: true, message: 'Download started' }
+/** The version the popup was built with. The build puts it in; here it has a value of its own. */
+const BUILT = '7.1.0'
 
 type Message = Record<string, unknown>
 
@@ -22,6 +24,9 @@ interface Browser {
   tab: { id: number; url: string }
   logins: Set<string>
   holdLogin: boolean
+  /** The version of the extension the browser has loaded. */
+  version: string
+  reloads: number
   answer(value: unknown, at?: number): Promise<void>
   move(to: string, tell?: boolean): Promise<void>
   of(type: string): Message[]
@@ -42,6 +47,8 @@ function browser(url: string): Browser {
     tab: { id: 7, url },
     logins: new Set<string>(),
     holdLogin: false,
+    version: BUILT,
+    reloads: 0,
     /** Answers the oldest waiting message. */
     async answer(value: unknown, at = 0): Promise<void> {
       const [one] = waiting.splice(at, 1)
@@ -68,6 +75,10 @@ function browser(url: string): Browser {
         }
       },
       runtime: {
+        getManifest: () => ({ version: stub.version }),
+        reload: () => {
+          stub.reloads += 1
+        },
         sendMessage(message: Message): Promise<unknown> {
           sent.push(message)
           if (message.type === 'status') {
@@ -115,6 +126,7 @@ async function open(stub: Browser): Promise<void> {
   const html = readFileSync(resolve('src/extension/popup.html'), 'utf8')
   document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML
   vi.stubGlobal('chrome', stub.chrome)
+  vi.stubGlobal('__EXTENSION_VERSION__', BUILT)
   vi.resetModules()
   await import('../../../src/extension/popup')
   await settle()
@@ -141,6 +153,33 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
+
+it('says nothing of a reload while the browser has the version the popup was built with', async () => {
+  await open(browser('https://a.test/film'))
+  expect(el('updated').hidden).toBe(true)
+})
+
+// Neither which one is newer counts, nor how the versions are written.
+it.each(['7.0.9', '7.1', '8.0.0'])(
+  'asks for a reload above everything else while the browser has version %s',
+  async (version) => {
+    const stub = browser('https://a.test/film')
+    stub.version = version
+    await open(stub)
+    expect(el('updated').hidden).toBe(false)
+    expect(document.body.firstElementChild).toBe(el('updated'))
+    const [words, button] = el('updated').children
+    expect(words.textContent).toBe('The extension was updated. Reload it to use the new version.')
+    expect(button.textContent).toBe('Reload the extension')
+    // The rest is as it always is.
+    expect(el('status').textContent).toBe('Connected to Download Manager')
+    expect(el('site').hidden).toBe(false)
+    expect(el('video').hidden).toBe(false)
+    expect(stub.reloads).toBe(0)
+    await click(button as HTMLButtonElement)
+    expect(stub.reloads).toBe(1)
+  }
+)
 
 it('asks nothing about video before the button is clicked', async () => {
   const stub = browser('https://a.test/film')

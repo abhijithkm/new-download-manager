@@ -5,14 +5,15 @@ import { manifest } from './src/extension/manifest'
 
 const root = resolve('src/extension')
 
+const { version } = JSON.parse(readFileSync(resolve('package.json'), 'utf8')) as {
+  version: string
+}
+
 /** Writes manifest.json with the version in package.json, and puts the app's icon next to it. */
 function extensionFiles(): Plugin {
   return {
     name: 'extension-files',
     generateBundle() {
-      const { version } = JSON.parse(readFileSync(resolve('package.json'), 'utf8')) as {
-        version: string
-      }
       this.emitFile({
         type: 'asset',
         fileName: 'manifest.json',
@@ -34,6 +35,8 @@ export default defineConfig({
   base: './',
   publicDir: false,
   plugins: [extensionFiles()],
+  // The same version as in the manifest: the popup compares the two.
+  define: { __EXTENSION_VERSION__: JSON.stringify(version) },
   build: {
     outDir: resolve('out/extension'),
     emptyOutDir: true,

@@ -292,4 +292,9 @@ chrome.tabs.onUpdated.addListener((changed, change) => {
   if (changed === tabId && change.url !== undefined) void show()
 })
 
+// The app writes a new version into the extension's folder. The popup is read from there each
+// time it opens, while the browser goes on with the worker and the manifest it has loaded.
+part('updated').hidden = chrome.runtime.getManifest().version === __EXTENSION_VERSION__
+part('reload').addEventListener('click', () => chrome.runtime.reload())
+
 void show()

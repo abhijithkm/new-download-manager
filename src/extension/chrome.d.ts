@@ -28,6 +28,10 @@ declare namespace chrome {
 
     /** This extension's own ID. */
     const id: string
+    /** The manifest the browser has loaded, which is not always the one in the folder. */
+    function getManifest(): { version: string }
+    /** Loads the extension anew from its folder. The popup closes with it. */
+    function reload(): void
     /** Set only while a callback runs that an error belongs to. */
     const lastError: { message?: string } | undefined
 
@@ -191,3 +195,6 @@ interface NavigatorUAData {
 interface Navigator {
   readonly userAgentData?: NavigatorUAData
 }
+
+/** The version a file was built with. vite.extension.config.ts puts it in, as in the manifest. */
+declare const __EXTENSION_VERSION__: string

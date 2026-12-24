@@ -43,6 +43,18 @@ p {
   margin: 0;
 }
 
+/* Only there after an update, above all the rest. */
+.updated {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--control-border);
+}
+
+.updated button {
+  margin-top: 8px;
+  padding: 6px 12px;
+}
+
 .status {
   display: flex;
   align-items: flex-start;
@@ -104,6 +116,7 @@ body[data-status='not-linked'] .dot {
 }
 
 .check input:focus-visible,
+.updated button:focus-visible,
 .video button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -113,6 +126,7 @@ body[data-status='not-linked'] .dot {
   color: var(--text-muted);
 }
 
+.updated button,
 .video button {
   display: block;
   width: 100%;
@@ -129,6 +143,7 @@ body[data-status='not-linked'] .dot {
   cursor: default;
 }
 
+.updated button:hover,
 .video button:hover:not([aria-disabled='true']) {
   border-color: var(--primary);
 }
