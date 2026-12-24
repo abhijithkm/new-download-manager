@@ -164,7 +164,8 @@ function jobFile(row: DownloadRow): JobFile {
   return { folder: row.folder, fileName: row.fileName }
 }
 
-function nameFromAddress(url: URL): string {
+/** The last part of an address's path, decoded when it can be. */
+export function nameFromAddress(url: URL): string {
   const segment = url.pathname.split('/').pop() ?? ''
   try {
     return decodeURIComponent(segment)

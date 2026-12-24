@@ -408,6 +408,19 @@ describe.skipIf(!PRESENT)('the video engine with the real yt-dlp, FFmpeg and Den
   )
 
   it(
+    'reads an ordinary page with a <video> element as a page of no known site',
+    async () => {
+      const body = '<!DOCTYPE html>\n<html><body><video src="/clip.mp4"></video></body></html>\n'
+      const own = await serverAnswering((path) =>
+        path === '/watch' ? { status: 200, headers: { 'Content-Type': 'text/html' }, body } : null
+      )
+      const { engine } = await ready()
+      expect(await choicesAt(engine, own.url + 'watch')).toMatchObject({ generic: true })
+    },
+    CASE_MS
+  )
+
+  it(
     'downloads the 240 choice over 4 connections into one MP4 and clears its work folder',
     async () => {
       const { engine, seen } = shared

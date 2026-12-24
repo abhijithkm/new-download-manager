@@ -2,7 +2,13 @@
 import { endingOf, type SiteCookie, type SniffedMedia, type VideoRow } from '../../shared/capture'
 import { choiceLine, formatBytes, SEPARATOR } from '../../shared/format'
 import type { VideoChoice, VideoQuality } from '../../shared/types'
-import { pageAddress, refererFor, type CapturedDownload, type NewVideo } from '../downloads/manager'
+import {
+  nameFromAddress,
+  pageAddress,
+  refererFor,
+  type CapturedDownload,
+  type NewVideo
+} from '../downloads/manager'
 import type { Asked } from '../engine/ytdlp/engine'
 import { videoFileName } from '../files/names'
 import { foundIn, preferredIndex, type Found } from './choices'
@@ -73,20 +79,16 @@ const ENDINGS = new Map([
   ['audio/flac', 'flac']
 ])
 
-/** The last part of an address's path, readable if it can be decoded. */
-function nameIn(address: string): string {
-  const part = new URL(address).pathname.split('/').pop() ?? ''
-  try {
-    return decodeURIComponent(part)
-  } catch {
-    return part
-  }
-}
-
-/** The ending of a name in small letters when it looks like one of a media file, else null. */
-function shortEnding(name: string): string | null {
-  const ending = endingOf(name)
-  return SHORT_ENDING.test(ending) ? ending : null
+/**
+ * A text as it can stand in one line: without control characters, and without the ones nobody
+ * sees that change the direction of what follows or hide in a name. '' when nothing is left.
+ */
+function plain(text: string): string {
+  // A line break or a tab is white space too, and becomes a space.
+  return text
+    .replace(/\p{Cf}|(?!\s)\p{Cc}/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 /** The first characters of a text. An emoji counts as one: it is never cut in two. */
@@ -94,8 +96,21 @@ function start(text: string, count: number): string {
   return [...text].slice(0, count).join('')
 }
 
+/** The name a file has in its address. '' when it has none. */
+function nameOf(media: SniffedMedia): string {
+  return plain(nameFromAddress(new URL(media.url)))
+}
+
+/** The ending of a file's kind in small letters: by its type, else by its address, else null. */
+function endingFor(media: SniffedMedia): string | null {
+  const known = ENDINGS.get(media.mime ?? '')
+  if (known !== undefined) return known
+  const ending = endingOf(nameOf(media))
+  return SHORT_ENDING.test(ending) ? ending : null
+}
+
 function kindOf(media: SniffedMedia): string {
-  const ending = shortEnding(nameIn(media.url))
+  const ending = endingFor(media)
   if (ending !== null) return ending.toUpperCase()
   const type = media.mime?.split('/')[1] ?? ''
   return type !== '' && type.length <= MAX_KIND ? type.toUpperCase() : 'FILE'
@@ -103,18 +118,17 @@ function kindOf(media: SniffedMedia): string {
 
 /** "clip.mp4 · MP4 · 3.2 MB" */
 export function fileLine(media: SniffedMedia, here: boolean): string {
-  const name = nameIn(media.url)
+  const name = nameOf(media)
   const shown = [...name].length > MAX_NAME ? `${start(name, MAX_NAME - 1)}…` : name
   const parts = [here ? HERE : shown, kindOf(media)]
   if (media.totalBytes !== null) parts.push(formatBytes(media.totalBytes))
-  // An address that ends in a slash has no name to show.
+  // A file without a name, as at an address that ends in a slash, starts with its kind.
   return parts.filter((part) => part !== '').join(SEPARATOR)
 }
 
 /** The name a file gets when its server names none with an ending. */
 export function fallbackFileName(title: string, media: SniffedMedia): string {
-  const ending = ENDINGS.get(media.mime ?? '') ?? shortEnding(nameIn(media.url)) ?? 'mp4'
-  return videoFileName(title).slice(0, -'mp4'.length) + ending
+  return videoFileName(title).slice(0, -'mp4'.length) + (endingFor(media) ?? 'mp4')
 }
 
 /** One question to the video engine. */
@@ -122,14 +136,14 @@ interface Question {
   url: string
   /** false: about a stream the browser saw. */
   isPage: boolean
-  /** Sent with a stream, as the browser did. For a page the engine knows best what a site expects. */
+  /** Sent with a stream. For a page the engine knows best what a site expects. */
   headers?: Record<string, string>
 }
 
 /** What a question came to. */
 interface Heard {
   found: Found | null
-  /** Why there was no answer, when there was none. */
+  /** Why there is no answer, when the engine says more than that it found no video. */
   reason: string | null
   isProtected: boolean
 }
@@ -138,10 +152,16 @@ function withoutHash(address: string): string {
   return address.split('#')[0]
 }
 
+/**
+ * The engine sends these headers with every request of a run, also to other sites. So they name
+ * the site a stream was asked from and never the page, whose address can hold a secret.
+ */
 function streamQuestion(stream: SniffedMedia, userAgent: string): Question {
   const headers: Record<string, string> = {}
-  const referer = refererFor(pageAddress(stream.from), new URL(stream.url))
-  if (referer !== null) headers.Referer = referer
+  const page = pageAddress(stream.from)
+  if (page !== null && refererFor(page, new URL(stream.url)) !== null) {
+    headers.Referer = `${page.origin}/`
+  }
   if (userAgent !== '') headers['User-Agent'] = userAgent
   const question = { url: stream.url, isPage: false }
   return Object.keys(headers).length > 0 ? { ...question, headers } : question
@@ -224,8 +244,8 @@ function qualityEntry(
 
 /** The list of a tab that has qualities, files or both. */
 function offerOf(ask: TabAsk, best: Best | null, files: Entry[], quality: VideoQuality): TabOffer {
-  const tabTitle = start(ask.title.trim(), MAX_TITLE)
-  const title = (best?.question.isPage ? best.found.title : tabTitle) || 'Video'
+  const ownTitle = best?.question.isPage ? best.found.title : ''
+  const title = start(plain(ownTitle) || plain(ask.title) || 'Video', MAX_TITLE)
   const choices = best?.found.choices ?? []
   const qualities = best ? choices.map((choice) => qualityEntry(ask, title, best, choice)) : []
   // A site yt-dlp knows by name gives the right video. Else the clicked player's file is surer.
@@ -262,10 +282,11 @@ export function createTabSearch(deps: {
     try {
       asked = await deps.ask(url, { ...(headers && { headers }), cookies })
     } catch {
-      return { found: null, reason: NO_VIDEO, isProtected: false }
+      return { found: null, reason: null, isProtected: false }
     }
     if (asked.ok) return { found: foundIn(asked.answer), reason: null, isProtected: false }
-    return { found: null, reason: asked.reason, isProtected: asked.protected === true }
+    const reason = asked.reason === NO_VIDEO ? null : asked.reason
+    return { found: null, reason, isProtected: asked.protected === true }
   }
 
   return {
@@ -281,7 +302,8 @@ export function createTabSearch(deps: {
       const answers = questions.map((question) => hear(question, ask.cookies))
 
       let best: Best | null = null
-      let firstReason: string | null = null
+      let firstPageReason: string | null = null
+      let otherReason: string | null = null
       let isProtected = false
       let isLive = false
       // In the order of the questions, whichever is answered first. Those after the best are left.
@@ -293,8 +315,8 @@ export function createTabSearch(deps: {
         }
         if (question.isPage && question.url === ask.pages[0]) {
           if (heard.isProtected) return { ok: false, message: PROTECTED, protected: true }
-          firstReason = heard.reason
-        }
+          firstPageReason = heard.reason
+        } else otherReason ??= heard.reason
         isProtected ||= heard.isProtected
         isLive ||= heard.found !== null
       }
@@ -302,7 +324,7 @@ export function createTabSearch(deps: {
       const files = fileEntries(ask)
       if (best === null && files.length === 0) {
         if (isProtected) return { ok: false, message: PROTECTED, protected: true }
-        const message = firstReason ?? (isLive ? LIVE : NO_VIDEO)
+        const message = firstPageReason ?? (isLive ? LIVE : (otherReason ?? NO_VIDEO))
         return { ok: false, message, protected: false }
       }
       return offerOf(ask, best, files, deps.quality())

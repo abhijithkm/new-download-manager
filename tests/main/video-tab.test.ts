@@ -66,9 +66,12 @@ function video(heights: number[], over: Record<string, unknown> = {}): Asked {
   return { ok: true, answer: { id: 'x', formats, ...over } }
 }
 
-const EMPTY: Asked = { ok: true, answer: { id: 'x', title: 'Nothing here', formats: [] } }
 const GUARDED: Asked = { ok: false, reason: PROTECTED, protected: true, definite: true }
+/** What the engine answers for a page without a video: yt-dlp fails for one. */
 const NOT_FOUND: Asked = { ok: false, reason: NO_VIDEO }
+const LOGIN: Asked = { ok: false, reason: 'This video needs a login', definite: true }
+const UNREACHED: Asked = { ok: false, reason: 'Could not reach the site' }
+const ON_AIR = video([720], { live_status: 'is_live' })
 const YOUTUBE = video([1080, 720], {
   extractor_key: 'Youtube',
   title: 'Site video',
@@ -110,7 +113,7 @@ interface Rig {
 /** ask answers by address. An address without an answer of its own holds no video. */
 function rig(answers: Answers = {}, quality: VideoQuality = '1080p'): Rig {
   const ask = vi.fn<AskFn>(async (url) => {
-    const answer = answers[url] ?? EMPTY
+    const answer = answers[url] ?? NOT_FOUND
     return typeof answer === 'function' ? answer() : answer
   })
   const up = vi.fn<() => Promise<void>>(async () => {})
@@ -183,6 +186,40 @@ describe('the rows', () => {
     ])
     expect(offer.preferred).toBe(0)
     expect(offer.picks.map((pick) => pick.kind)).toEqual(['file', 'video', 'video'])
+  })
+
+  it('puts it first on an ordinary page with two clips, before the clip of the engine', async () => {
+    const advert: SniffedMedia = {
+      ...FILE,
+      url: 'https://site.test/advert.mp4',
+      totalBytes: 9 * MB
+    }
+    const real: SniffedMedia = { ...FILE, url: 'https://site.test/real.mp4' }
+    // yt-dlp's answer for <video src="advert.mp4"> and <video src="real.mp4">, cut short.
+    const entries = [advert, real].map(({ url }, i) => ({
+      id: `watch-${i + 1}`,
+      title: `Some page (${i + 1})`,
+      extractor_key: 'HTML5MediaEmbed',
+      extractor: 'html5',
+      webpage_url: PAGE,
+      formats: [{ format_id: '0', url, ext: 'mp4' }]
+    }))
+    const answer = {
+      _type: 'playlist',
+      extractor_key: 'Generic',
+      extractor: 'generic',
+      title: 'Some page',
+      entries
+    }
+    const r = rig({ [PAGE]: { ok: true, answer } })
+    const offer = offered(await r.find({ media: [advert, real], here: 1 }))
+    expect(offer.rows).toEqual([
+      { line: HERE_LINE, media: 1 },
+      { line: 'Original · MP4', media: null },
+      { line: 'advert.mp4 · MP4 · 9.0 MB', media: 0 }
+    ])
+    expect(offer.preferred).toBe(0)
+    expect(offer.picks[0]).toMatchObject({ kind: 'file', file: { url: real.url } })
   })
 
   it('puts it after the qualities when the site is known', async () => {
@@ -294,6 +331,30 @@ describe('the title', () => {
       file: { expect: { fileName: 'AC-DC Live.mp4' } }
     })
   })
+
+  it.each([
+    [
+      'a line break and a change of direction',
+      'Site\n\t video\u202e \u2028two\u200b\u0085',
+      'Site video two'
+    ],
+    ['more than 120 characters', 'x'.repeat(200), 'x'.repeat(120)],
+    ['nothing that shows', '\u202e \n', 'My tab']
+  ])(
+    'of a page’s own video is cleaned and cut like that of the tab: %s',
+    async (_, title, want) => {
+      const site = video([1080], { extractor_key: 'Youtube', title })
+      const offer = offered(await rig({ [PAGE]: site }).find({ title: 'My tab' }))
+      expect(offer.title).toBe(want)
+      expect(offer.picks[0]).toMatchObject({ kind: 'video', video: { title: want } })
+    }
+  )
+
+  it('of a tab has no invisible characters either', async () => {
+    expect(offered(await rig().find({ title: ' My\u200e \u202epage\u2069 ' })).title).toBe(
+      'My page'
+    )
+  })
 })
 
 describe('the asking', () => {
@@ -357,17 +418,23 @@ describe('the asking', () => {
     expect(linesOf(offer)).toEqual([FILE_LINE])
   })
 
-  it('names only the page itself to a stream of the same site, and nothing without a page', async () => {
+  it('names the site alone with a stream, also with one of the same site', async () => {
+    // yt-dlp sends the header with every request of that run, also to other sites.
     const same: SniffedMedia = { ...STREAM, url: 'https://site.test/hls/a.m3u8' }
+    const r = rig({ [same.url]: video([720]) })
+    const offer = offered(await r.find({ media: [same] }))
+    expect(r.ask).toHaveBeenCalledWith(same.url, { headers: STREAM_HEADERS, cookies: [] })
+    expect(offer.picks[0]).toMatchObject({ kind: 'video', video: { headers: STREAM_HEADERS } })
+  })
+
+  it('names no site when none is known, or when the way leads from https to http', async () => {
+    const plain: SniffedMedia = { ...STREAM, url: 'http://cdn.test/hls/a.m3u8' }
     const r = rig()
-    await r.find({ media: [same, { ...STREAM_2, from: null }] })
-    expect(r.ask).toHaveBeenCalledWith(same.url, {
-      headers: { Referer: PAGE, 'User-Agent': 'UA 1' },
-      cookies: []
-    })
-    expect(r.ask.mock.calls[2]).toStrictEqual([
-      STREAM_2.url,
-      { headers: { 'User-Agent': 'UA 1' }, cookies: [] }
+    await r.find({ media: [plain, { ...STREAM_2, from: null }] })
+    const unnamed = { headers: { 'User-Agent': 'UA 1' }, cookies: [] }
+    expect(r.ask.mock.calls.slice(1)).toStrictEqual([
+      [plain.url, unnamed],
+      [STREAM_2.url, unnamed]
     ])
   })
 
@@ -443,13 +510,10 @@ describe('nothing to offer', () => {
   })
 
   it.each<[string, Asked, string]>([
-    [
-      'the page failed',
-      { ok: false, reason: 'This video needs a login', definite: true },
-      'This video needs a login'
-    ],
-    ['the page has no video', EMPTY, NO_VIDEO],
-    ['the page is live', video([1080], { is_live: true }), LIVE]
+    ['the page needs a login', LOGIN, 'This video needs a login'],
+    ['the page has no video', NOT_FOUND, NO_VIDEO],
+    ['the answer names no format', { ok: true, answer: { id: 'x', formats: [] } }, NO_VIDEO],
+    ['the page is live', ON_AIR, LIVE]
   ])('says why when %s', async (_, answer, message) => {
     expect(await rig({ [PAGE]: answer }).find({ media: [] })).toEqual({
       ok: false,
@@ -458,28 +522,37 @@ describe('nothing to offer', () => {
     })
   })
 
-  it('gives the reason of the first page, not of the second or of a stream', async () => {
-    const r = rig({
-      [FRAME]: { ok: false, reason: 'Could not reach the site' },
-      [PAGE]: { ok: false, reason: 'This video needs a login' },
-      [STREAM.url]: { ok: false, reason: 'Video not found' }
-    })
-    const media = [STREAM]
-    expect(await r.find({ pages: [FRAME, PAGE], media })).toMatchObject({
-      message: 'Could not reach the site'
-    })
-    expect(await rig({ [STREAM.url]: NOT_FOUND }).find({ media })).toMatchObject({
-      message: NO_VIDEO
-    })
-  })
-
-  it('says a stream is live when the page has no video', async () => {
-    const r = rig({ [STREAM.url]: video([720], { live_status: 'is_live' }) })
-    expect(await r.find({ media: [STREAM] })).toEqual({
-      ok: false,
-      message: LIVE,
-      protected: false
-    })
+  it.each<[string, Answers, string]>([
+    [
+      'the first page’s own reason before any other',
+      { [FRAME]: UNREACHED, [PAGE]: LOGIN, [STREAM.url]: ON_AIR },
+      'Could not reach the site'
+    ],
+    ['that a stream is live when no page has a video', { [STREAM.url]: ON_AIR }, LIVE],
+    [
+      'that a stream is live before the reason of another one',
+      { [STREAM.url]: LOGIN, [STREAM_2.url]: ON_AIR },
+      LIVE
+    ],
+    [
+      'why a stream failed when no page has a video',
+      { [STREAM.url]: LOGIN },
+      'This video needs a login'
+    ],
+    [
+      'the reason of the second page before that of a stream',
+      { [PAGE]: UNREACHED, [STREAM.url]: LOGIN },
+      'Could not reach the site'
+    ],
+    [
+      'the reason of the second stream when the first has none',
+      { [STREAM_2.url]: LOGIN },
+      'This video needs a login'
+    ],
+    ['that there is no video when nobody says more', {}, NO_VIDEO]
+  ])('tells %s', async (_, answers, message) => {
+    const asked = { pages: [FRAME, PAGE], media: [STREAM, STREAM_2] }
+    expect(await rig(answers).find(asked)).toEqual({ ok: false, message, protected: false })
   })
 })
 
@@ -536,6 +609,8 @@ describe('a question that goes wrong', () => {
   it('does not stand in the way of the next one', async () => {
     const r = rig({ [PAGE]: fails, [STREAM.url]: video([720]) })
     expect(linesOf(await r.find())).toEqual(['720p · MP4', FILE_LINE])
+    const live = rig({ [PAGE]: fails, [STREAM.url]: ON_AIR })
+    expect(await live.find({ media: [STREAM] })).toMatchObject({ message: LIVE })
   })
 
   it('goes unnoticed when nobody waits for it any more', async () => {
@@ -606,8 +681,32 @@ describe('fileLine', () => {
       "This player's file · WEBM · 1.0 MB"
     ],
     [
-      'a type with a long name',
+      'a known type before the ending of the address',
+      clip({ url: 'https://cdn.test/get.php?id=3' }),
+      false,
+      'get.php · MP4 · 5.0 MB'
+    ],
+    [
+      'a known type by the ending of its files',
       clip({ url: PLAYBACK, mime: 'video/quicktime', totalBytes: null }),
+      false,
+      'videoplayback · MOV'
+    ],
+    [
+      'the ending of the address before a type that is not known',
+      clip({ url: 'https://cdn.test/a.webm', mime: 'video/3gpp', totalBytes: null }),
+      false,
+      'a.webm · WEBM'
+    ],
+    [
+      'a type that is not known and has a short name',
+      clip({ url: PLAYBACK, mime: 'video/3gpp', totalBytes: null }),
+      false,
+      'videoplayback · 3GPP'
+    ],
+    [
+      'a type that is not known and has a long name',
+      clip({ url: PLAYBACK, mime: 'video/x-msvideo', totalBytes: null }),
       false,
       'videoplayback · FILE'
     ],
@@ -637,6 +736,20 @@ describe('fileLine', () => {
     ]
   ])('%s', (_, media, here, line) => {
     expect(fileLine(media, here)).toBe(line)
+  })
+
+  it.each([
+    ['line breaks and a tab', 'a%0Ab%09c%E2%80%A8d.mp4', 'a b c d.mp4 · MP4'],
+    ['NUL and another control character', 'a%00b%C2%85.mp4', 'ab.mp4 · MP4'],
+    ['NUL between two spaces', 'a%20%00%20b.mp4', 'a b.mp4 · MP4'],
+    ['a change of direction', '%E2%80%AE4pm.exe%E2%81%A9', '4pm.exe · EXE'],
+    ['characters without a width', '%EF%BB%BFa%E2%80%8Bb%C2%AD.mp4', 'ab.mp4 · MP4'],
+    ['spaces around it', '%20a.mp4%0A', 'a.mp4 · MP4'],
+    ['spaces only', '%20%20', 'FILE'],
+    ['nothing that shows', '%E2%80%8B%0A%E2%80%AE', 'FILE']
+  ])('cleans up a name with %s', (_, name, line) => {
+    const url = `https://cdn.test/v/${name}`
+    expect(fileLine(clip({ url, mime: null, totalBytes: null }), false)).toBe(line)
   })
 
   it('does not cut an emoji in two', () => {

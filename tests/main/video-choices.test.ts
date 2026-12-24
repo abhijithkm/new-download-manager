@@ -126,21 +126,47 @@ describe('foundIn', () => {
     expect(foundIn({ formats, extractor_key: 'Generic' })?.generic).toBe(true)
     expect(foundIn({ formats, extractor_key: 'Youtube' })?.generic).toBe(false)
     expect(foundIn({ formats, extractor: 'generic' })?.generic).toBe(true)
-    expect(foundIn({ formats, extractor_key: 'Youtube', extractor: 'generic' })?.generic).toBe(
-      false
-    )
+    expect(foundIn({ formats, extractor: 'youtube' })?.generic).toBe(false)
     expect(foundIn({ formats })?.generic).toBe(false)
     expect(foundIn({ formats, extractor_key: 7, extractor: ['generic'] })?.generic).toBe(false)
   })
 
-  it('asks the first entry of a playlist for its reader, then the playlist', () => {
+  it('counts the reader of a <video> element in a page as the general one', () => {
+    const formats = [pic('a', 720)]
+    // What yt-dlp 2026.12.12 says about a page with one <video src>.
+    expect(
+      foundIn({ formats, extractor_key: 'HTML5MediaEmbed', extractor: 'html5' })?.generic
+    ).toBe(true)
+    expect(foundIn({ formats, extractor_key: 'HTML5MediaEmbed' })?.generic).toBe(true)
+    expect(foundIn({ formats, extractor_key: 'html5mediaembed' })?.generic).toBe(true)
+    expect(foundIn({ formats, extractor: 'html5' })?.generic).toBe(true)
+    expect(foundIn({ formats, extractor: 'HTML5' })?.generic).toBe(true)
+  })
+
+  it('looks at the reader of a playlist and at the one of its first entry', () => {
     const list = (entry: Raw, over: Raw = {}): boolean | undefined =>
-      foundIn({ _type: 'playlist', entries: [answer([pic('a', 720)], entry)], ...over })?.generic
-    expect(list({ extractor_key: 'Generic' })).toBe(true)
+      foundIn({
+        _type: 'playlist',
+        entries: [
+          answer([pic('a', 720)], entry),
+          answer([pic('b', 720)], { extractor_key: 'Generic' })
+        ],
+        ...over
+      })?.generic
+    // What yt-dlp 2026.12.12 says about a page with two <video src>.
+    expect(
+      list(
+        { extractor_key: 'HTML5MediaEmbed', extractor: 'html5' },
+        { extractor_key: 'Generic', extractor: 'generic' }
+      )
+    ).toBe(true)
+    // A known site's video inside an ordinary page.
+    expect(list({ extractor_key: 'Youtube' }, { extractor_key: 'Generic' })).toBe(true)
+    expect(list({ extractor_key: 'Youtube' }, { extractor: 'generic' })).toBe(true)
     expect(list({ extractor_key: 'Generic' }, { extractor_key: 'Youtube' })).toBe(true)
-    expect(list({ extractor: 'youtube' }, { extractor_key: 'Generic' })).toBe(false)
     expect(list({}, { extractor_key: 'Generic' })).toBe(true)
-    expect(list({}, { extractor: 'generic' })).toBe(true)
+    // The entries after the first one do not count.
+    expect(list({ extractor_key: 'Youtube' }, { extractor_key: 'YoutubeTab' })).toBe(false)
     expect(list({})).toBe(false)
   })
 

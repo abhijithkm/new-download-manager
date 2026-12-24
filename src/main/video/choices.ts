@@ -6,7 +6,10 @@ export interface Found {
   /** The video's own page, when yt-dlp names one. */
   pageUrl: string | null
   live: boolean
-  /** true when yt-dlp's general page reader answered, and not a reader made for the site. */
+  /**
+   * true when yt-dlp has no reader made for the site: it looked through the page for any video.
+   * What it found there can still be a known site's video.
+   */
   generic: boolean
   choices: VideoChoice[]
 }
@@ -144,9 +147,11 @@ function webPage(value: unknown): string | null {
   }
 }
 
-/** The name of the reader that yt-dlp used, or null when it names none. */
-function readerOf(answer: Raw): string | null {
-  return text(answer.extractor_key) ?? text(answer.extractor)
+/** Whether yt-dlp's general reader gave this answer. For a page's <video> element it names another. */
+function readGenerally(answer: Raw): boolean {
+  const key = text(answer.extractor_key)?.toLowerCase()
+  const name = text(answer.extractor)?.toLowerCase()
+  return key === 'generic' || key === 'html5mediaembed' || name === 'generic' || name === 'html5'
 }
 
 /** What yt-dlp's answer to --dump-single-json offers, or null when it holds no video. Never throws, whatever it is given. */
@@ -166,7 +171,7 @@ export function foundIn(answer: unknown): Found | null {
       video.is_live === true ||
       video.live_status === 'is_live' ||
       video.live_status === 'is_upcoming',
-    generic: (readerOf(video) ?? readerOf(answer))?.toLowerCase() === 'generic',
+    generic: readGenerally(answer) || readGenerally(video),
     choices
   }
 }
