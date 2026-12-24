@@ -89,6 +89,17 @@ const GENERIC = video([1080, 720], {
   webpage_url: PAGE
 })
 
+/** What the engine says about a page with a list of videos: its first one, and how many. */
+function listed(count: number | null, reader = 'Youtube', over = {}): Asked {
+  const first = video([1080, 720], { extractor_key: reader, title: 'Newest', webpage_url: FRAME })
+  const entry = first.ok ? { ...(first.answer as object), ...over } : null
+  const extractor_key = reader === 'Generic' ? reader : `${reader}Tab`
+  return {
+    ok: true,
+    answer: { _type: 'playlist', extractor_key, playlist_count: count, entries: [entry] }
+  }
+}
+
 function never(): Promise<Asked> {
   return new Promise(() => {})
 }
@@ -581,17 +592,6 @@ describe('a clicked player that plays a stream', () => {
 describe('a page with several videos', () => {
   const NONE = { ok: false, message: SEVERAL, protected: false }
 
-  /** What the engine says about a page with a list of videos: its first one, and how many. */
-  function listed(count: number | null, reader = 'Youtube', over = {}): Asked {
-    const first = video([1080, 720], { extractor_key: reader, title: 'Newest', webpage_url: FRAME })
-    const entry = first.ok ? { ...(first.answer as object), ...over } : null
-    const extractor_key = reader === 'Generic' ? reader : `${reader}Tab`
-    return {
-      ok: true,
-      answer: { _type: 'playlist', extractor_key, playlist_count: count, entries: [entry] }
-    }
-  }
-
   describe('that a known site lists', () => {
     it.each<[string, Asked]>([
       ['two', listed(2)],
@@ -801,9 +801,59 @@ describe('nothing to offer', () => {
       expect(linesOf(await rig(answers).find({ player: 'one', media }))).toEqual([SOUND_LINE])
     })
 
-    it('leaves the clicked player the file it plays, whatever the page came to', async () => {
-      const offer = await rig({ [PAGE]: LOGIN }).find({ here: 1, media: [SOUND, FILE] })
+    it.each<[string, Answers]>([
+      ['the page needs a login', { [PAGE]: LOGIN }],
+      ['a stream of the page is live', { [STREAM.url]: ON_AIR }],
+      ['a stream of the page is protected', { [STREAM.url]: GUARDED }]
+    ])('leaves the clicked player the file it plays, also when %s', async (_name, answers) => {
+      const offer = await rig(answers).find({ here: 1, media: [SOUND, FILE, STREAM] })
       expect(linesOf(offer)).toEqual([HERE_LINE, SOUND_LINE])
+    })
+
+    describe('when the clicked player plays a stream', () => {
+      /** The clicked player plays the second stream. */
+      const played = { media: [STREAM, STREAM_2, SOUND], here: 1 }
+
+      it.each<[string, Asked, string]>([
+        ['is live', ON_AIR, LIVE],
+        ['is live, in the words of the engine', { ok: false, reason: LIVE, definite: true }, LIVE],
+        ['is protected', GUARDED, PROTECTED],
+        ['needs a login', LOGIN, 'This video needs a login']
+      ])('says that it %s, whatever else there is to say', async (_name, own, message) => {
+        const none = { ok: false, message, protected: message === PROTECTED }
+        const others: Answers[] = [
+          {},
+          { [PAGE]: UNREACHED },
+          { [PAGE]: LOGIN },
+          { [PAGE]: ON_AIR },
+          { [PAGE]: listed(2) },
+          { [STREAM.url]: ON_AIR },
+          { [STREAM.url]: LOGIN }
+        ]
+        for (const other of others) {
+          const { find } = rig({ ...other, [STREAM_2.url]: own })
+          expect(await find(played)).toEqual(none)
+          expect(await find({ ...played, media: [STREAM, STREAM_2] })).toEqual(none)
+        }
+      })
+
+      it.each<[string, Answers]>([
+        ['holds no video', {}],
+        ['cannot be reached', { [STREAM_2.url]: UNREACHED }],
+        ['cannot be reached, and another one is live', { [STREAM.url]: ON_AIR }],
+        ['holds no video, and the page needs a login', { [PAGE]: LOGIN }]
+      ])('leaves the file when it %s', async (_name, answers) => {
+        expect(linesOf(await rig(answers).find(played))).toEqual([SOUND_LINE])
+      })
+
+      it('still gives the qualities that were found elsewhere', async () => {
+        const answers = { [PAGE]: YOUTUBE, [STREAM_2.url]: ON_AIR }
+        expect(linesOf(await rig(answers).find(played))).toEqual([
+          '1080p · MP4',
+          '720p · MP4',
+          SOUND_LINE
+        ])
+      })
     })
   })
 })

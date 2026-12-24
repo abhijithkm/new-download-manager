@@ -174,6 +174,13 @@ interface Heard {
   isProtected: boolean
 }
 
+/** Why there is no video to download in what was heard, when that is certain. */
+function certainReason({ found, reason, isProtected }: Heard): string | null {
+  if (isProtected) return PROTECTED
+  if (found !== null) return LIVE
+  return reason !== null && CERTAIN.includes(reason) ? reason : null
+}
+
 function withoutHash(address: string): string {
   return address.split('#')[0]
 }
@@ -374,6 +381,8 @@ export function createTabSearch(deps: {
     let best: Best | null = null
     let firstPageReason: string | null = null
     let otherReason: string | null = null
+    // Why the stream the clicked player plays gives nothing, when that is certain.
+    let ownReason: string | null = null
     let isProtected = false
     let isLive = false
     // Whether something is left out because it can be another video's than the clicked player's.
@@ -398,6 +407,7 @@ export function createTabSearch(deps: {
         if (heard.isProtected) return { ok: false, message: PROTECTED, protected: true }
         firstPageReason = heard.reason
       } else otherReason ??= heard.reason
+      if (i === played) ownReason = certainReason(heard)
       isProtected ||= heard.isProtected
       isLive ||= heard.found !== null
     }
@@ -407,10 +417,13 @@ export function createTabSearch(deps: {
       let message = firstPageReason ?? (isLive ? LIVE : (otherReason ?? NO_VIDEO))
       if (isProtected) message = PROTECTED
       if (leftOut) message = SEVERAL
-      // A clicked player that plays no address of its own: the files are other sounds and clips
-      // of the page, and a reason that is certain says more than they do.
-      const beatsFiles = ask.player !== null && ask.here === null && CERTAIN.includes(message)
-      if (files.length === 0 || beatsFiles) {
+      // Nothing says more about the clicked player than its own stream.
+      if (ownReason !== null) message = ownReason
+      // A clicked player that plays no file: the files are other sounds and clips of the page, and
+      // a reason that is certain says more than they do. When it plays a stream, only the reason
+      // of that stream is.
+      const isForClicked = ask.here === null ? CERTAIN.includes(message) : ownReason !== null
+      if (files.length === 0 || (ask.player !== null && isForClicked)) {
         return { ok: false, message, protected: message === PROTECTED }
       }
     }
