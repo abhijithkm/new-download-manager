@@ -106,7 +106,10 @@ const SHOWN_LENGTH = 200
 const READ_LENGTH = 4096
 /** A cookie's value of this length gives a login away by itself, unless it is a plain word. */
 const TELLING_LENGTH = 8
-const PLAIN_WORD = /^[a-z]{1,39}$/
+/** Longer than any word a sentence is likely to have. The session of a site can be small letters. */
+const PLAIN_WORD = /^[a-z]{1,19}$/
+/** The same for a few of them: "Not+found" is a part of a sentence once its plus sign is a space. */
+const PLAIN_WORDS = /^(?=.{1,30}$)[A-Za-z][a-z]{0,18}(?: [A-Za-z][a-z]{0,18})*$/
 /** Of a longer value its start is looked for. No plain word is that long. */
 const START_LENGTH = 40
 /** How often encodings are undone. An address is encoded once more for each address it stands in. */
@@ -224,40 +227,73 @@ function bareStart(value: string, size = 400): string {
   return start.length < START_LENGTH ? bareStart(value, size * 2) : start.slice(0, START_LENGTH)
 }
 
-/**
- * Whether the text stands there with no letter, digit or underscore right before or after it. An
- * empty text, the name of a cookie without one, always does.
- */
-function holdsWord(words: string, text: string): boolean {
-  if (text === '') return true
-  for (let at = words.indexOf(text); at !== -1; at = words.indexOf(text, at + 1)) {
-    const end = at + text.length
-    // Some letters take two places.
-    const before = [...words.slice(Math.max(0, at - 2), at)].at(-1) ?? ''
-    const after = [...words.slice(end, end + 2)].at(0) ?? ''
-    if (!/[\p{L}\p{N}_]/u.test(`${before} ${after}`)) return true
+/** In a part of an address a plus sign stands for a space, and either is written for the other. */
+function withSpaces(text: string): string {
+  return text.replaceAll('+', ' ')
+}
+
+/** yt-dlp's words in one form, to look for texts in. */
+interface Form {
+  /** Whether the text stands there, wherever that is. */
+  has: (text: string) => boolean
+  /**
+   * Whether it stands there with no letter, digit or underscore right before or after it. An empty
+   * text, the name of a cookie without one, always does.
+   */
+  hasWord: (text: string) => boolean
+}
+
+/** The places are worked out once: a short text can stand there thousands of times. */
+function formOf(words: string): Form {
+  /** The places of letters, digits and underscores. Some letters take two. */
+  const inWord = new Array<boolean>(words.length + 1).fill(false)
+  for (const { 0: run, index } of words.matchAll(/[\p{L}\p{N}_]+/gu)) {
+    inWord.fill(true, index, index + run.length)
   }
-  return false
+  /** Where a word of its own can begin. */
+  const begins = [...inWord.keys()].filter((at) => at === 0 || !inWord[at - 1])
+  const has = (text: string): boolean => words.includes(text)
+  return {
+    has,
+    hasWord: (text) =>
+      text === '' ||
+      (has(text) && begins.some((at) => !inWord[at + text.length] && words.startsWith(text, at)))
+  }
 }
 
 /**
  * Whether yt-dlp's words hold a cookie of the login, however the two are encoded. A short value
  * ("1", "en") or a plain word ("available") stands in many a sentence: it counts only as a word of
  * its own, and when the cookie's name is one there too. Any other counts wherever it stands.
+ *
+ * Everything is looked for as it is, and once more with a space for each plus sign. What a value
+ * comes to that way is judged by itself: "%2Bvideo" is no more than the word "video" then.
  */
 function quotesLogin(words: string, login: SiteCookie[]): boolean {
-  const forms = formsOf(words.slice(0, READ_LENGTH))
+  const written = formsOf(words.slice(0, READ_LENGTH))
+  const forms = [...new Set(written)].map(formOf)
+  const spaced = [...new Set(written.map(withSpaces))].map(formOf)
   return login.some(({ name, value }) => {
     if (value === '') return false
+    const isTelling = value.length >= TELLING_LENGTH && !PLAIN_WORD.test(value)
     const starts = [...new Set([value.toWellFormed().slice(0, START_LENGTH), bareStart(value)])]
-    if (value.length >= TELLING_LENGTH && !PLAIN_WORD.test(value)) {
-      return forms.some((form) => starts.some((start) => form.includes(start)))
-    }
-    return forms.some(
-      (form) =>
-        starts.some((start) => holdsWord(form, start)) &&
-        (holdsWord(form, name) || holdsWord(form, bare(name)))
+    const names = [...new Set([name, bare(name)])]
+    const isThere = starts.some((start) =>
+      forms.some((form) =>
+        isTelling ? form.has(start) : form.hasWord(start) && names.some(form.hasWord)
+      )
     )
+    if (isThere) return true
+    const spacedNames = names.map(withSpaces)
+    return starts.some((start) => {
+      // A space at the very end of the words is cut off there too.
+      const text = withSpaces(start).trim()
+      if (text === '') return false
+      const tells = text.length >= TELLING_LENGTH && !PLAIN_WORDS.test(text)
+      return spaced.some((form) =>
+        tells ? form.has(text) : form.hasWord(text) && spacedNames.some(form.hasWord)
+      )
+    })
   })
 }
 

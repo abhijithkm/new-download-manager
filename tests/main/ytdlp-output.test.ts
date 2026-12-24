@@ -345,7 +345,14 @@ describe('reasonFor', () => {
       ['a long value with signs of a pattern', 'ab(c[d.*', 'Odd value "ab(c[d.*"'],
       ['a word of eight letters beside its name', 'accounts', `${ACCOUNTS}, key: no`],
       ['a long word with a capital letter', 'Accounts', 'Odd words Accounts'],
-      ['a long number', '12345678', 'Odd words 12345678.']
+      ['a long number', '12345678', 'Odd words 12345678.'],
+      // No word of a sentence is that long: the session of a site can be.
+      [
+        '24 small letters',
+        'abcdefghijklmnopqrstuvwx',
+        'Odd thing at abcdefghijklmnopqrstuvwx here'
+      ],
+      ['20 small letters', 'abcdefghijklmnopqrst', 'Odd thing at abcdefghijklmnopqrst here']
     ])('nor %s', (_, value, words) => {
       expect(reasonFor(`ERROR: [x] 1: ${words}`, [cookie('key', value)])).toEqual({
         reason: 'Video download failed'
@@ -418,7 +425,26 @@ describe('reasonFor', () => {
         ['with half a character', 'abcd1234\ud800', 'Odd ?sid=abcd1234%EF%BF%BD'],
         ['with half a character of JSON', 'abcd1234\ud800', 'Odd "abcd1234\\ud800"'],
         ['with half a character and half a code', '\ud800%2Fabcd1%', 'Odd /\ud800%2Fabcd1%41'],
-        ['short, after a longer word that holds it', 'ab12', 'Odd sid xab12 ab12']
+        ['short, after a longer word that holds it', 'ab12', 'Odd sid xab12 ab12'],
+        // Printed by yt-dlp 2026.12.12 for a cookie a site had put into an address.
+        [
+          'with a space for its plus sign',
+          'abc/def+gh1==',
+          'Failed to parse: http://127.0.0.1:99999/s?sid=abc/def%20gh1%3D%3D'
+        ],
+        ['with a plus sign for its space', 'abc/def gh1==', 'Odd ?sid=abc/def+gh1=='],
+        ['with a code for a space of its own', 'abc/def%20gh1', 'Odd ?sid=abc/def+gh1'],
+        ['with a code for a plus sign of its own', 'abc/def%2Bgh1', 'Odd value "abc/def gh1"'],
+        ['with a plus sign for a plus sign it has a code for', 'abc%2Fd%2Bgh1', 'Odd abc/d+gh1'],
+        ['with a space, encoded twice', SIGNS, `Odd ?n=${encoded('?sid=abc/def gh1==', 2)}`],
+        ['whose last plus sign is gone', 'abcd1234+', 'Odd ?sid=abcd1234 '],
+        ['short, with a space for its plus sign', 'a+1', 'Odd ?sid=a%201&b'],
+        ['of plain words, with a space between them', 'dark+mode', 'Odd ?sid=dark%20mode'],
+        [
+          'of many plain words',
+          'one+two+three+four+five+six+seven',
+          'Odd one two three four five six seven'
+        ]
       ])('never shows one %s', (_, value, words) => {
         expect(reasonFor(`ERROR: [x] 1: ${words}`, [cookie('sid', value)])).toEqual({
           reason: 'Video download failed'
@@ -429,6 +455,14 @@ describe('reasonFor', () => {
         const login = [cookie('user%5Bid%5D', 'ab')]
         for (const words of ['Odd ?user%5Bid%5D=ab', "Odd {'user[id]': 'ab'}"]) {
           expect(reasonFor(`ERROR: [x] 1: ${words}`, login).reason).toBe('Video download failed')
+        }
+      })
+
+      it('knows a name with a plus sign too', () => {
+        for (const words of ['Odd ?user%20id=ab', 'Odd ?user+id=ab', 'Odd "user id": ab']) {
+          expect(reasonFor(`ERROR: [x] 1: ${words}`, [cookie('user+id', 'ab')]).reason).toBe(
+            'Video download failed'
+          )
         }
       })
 
@@ -460,6 +494,22 @@ describe('reasonFor', () => {
         // It is a few milliseconds: the best of ten, and some room, for a computer that is busy.
         expect(Math.min(...times)).toBeLessThan(30)
       })
+
+      // Each of these took seconds: the short value, or its name, stands there thousands of times.
+      it.each<[string, string, (i: number) => string]>([
+        ['a text of the short value alone', '1'.repeat(3900), (i) => `key${i}`],
+        ["a text of the cookies' name", `1 ${'a'.repeat(3900)}`, () => 'a'],
+        ['the value in many longer words', '1a '.repeat(1300), (i) => `key${i}`]
+      ])('nor for many cookies of one short value and %s', (_, text, nameOf) => {
+        const login = Array.from({ length: 300 }, (_, i) => cookie(nameOf(i), '1'))
+        const words = `${text}${encoded('=', 5)}`
+        const times = Array.from({ length: 5 }, () => {
+          const start = performance.now()
+          expect(reasonFor(`ERROR: [x] 1: ${words}`, login).reason).toBe(words.slice(0, 200))
+          return performance.now() - start
+        })
+        expect(Math.min(...times)).toBeLessThan(60)
+      })
     })
 
     it('nor the value of a cookie without a name', () => {
@@ -485,6 +535,13 @@ describe('reasonFor', () => {
       ['a value read as a pattern', 'key', 'abcd.234', 'Odd words abcd1234'],
       ['a value with a code that is no text', 'key', 'abcd1234%', 'Odd words abcd1234'],
       ['half a character', 'key', 'abcd1234\ud800', 'Odd words abcd1234'],
+      ['a word of 19 letters', 'key', 'uncharacteristicall', 'Odd uncharacteristicall words'],
+      ['two words of a sentence', 'consent', 'available+to', ACCOUNTS],
+      ['the first words of a sentence', 'title', 'This+video', ACCOUNTS],
+      ['a word after a plus sign', 'consent', '%2Bavailable', ACCOUNTS],
+      ['a short word after many plus signs', 'consent', '+++++++is', ACCOUNTS],
+      ['a plus sign', 'key', '+', 'Odd key - (x) - (y)'],
+      ['plus signs alone', 'key', '++++++++', 'Odd key   -         (x)'],
       ['empty', 'key', '', 'Odd words key="" key=%22%22']
     ])('still gives the words when a cookie is %s', (_, name, value, words) => {
       expect(reasonFor(`ERROR: [x] 1: ${words}`, [cookie(name, value)]).reason).toBe(words)
