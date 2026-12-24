@@ -10,8 +10,8 @@ import {
 } from '../shared/capture'
 import { cookieHeader } from './capture'
 import type { Link } from './link'
-import { mediaKey } from './media'
-import type { TabMedia, TabState } from './tab-media'
+import { mediaKey, namesStream } from './media'
+import type { MediaNote, TabMedia, TabState } from './tab-media'
 
 export interface TabInfo {
   id: number
@@ -190,41 +190,55 @@ function pagesOf(tabUrl: string, from: AskedFrom, state: TabState): string[] {
   return address === null || address === tabUrl ? [tabUrl] : [address, tabUrl]
 }
 
-/** What the tab was answered, the streams first, and the place of the file the clicked player plays. */
+/** An address as it is asked for: without what follows the "#". */
+function asAsked(url: string): string {
+  return mediaKey({ kind: 'file', url })
+}
+
+/**
+ * What the tab was answered, the streams first, and the place of what the clicked player plays.
+ * The app asks about the first streams only, so they come in this order: the player's own, then
+ * those of its frame, then the others; and in each group those of the tab's present address first.
+ */
 function mediaOf(
   tabUrl: string,
   from: AskedFrom,
   state: TabState
 ): { media: SniffedMedia[]; here: number | null } {
-  const noted = (['stream', 'file'] as const)
-    .flatMap((kind) => state.notes.filter((note) => note.kind === kind))
-    .flatMap(({ kind, url, mime, totalBytes, frameId, initiator }): SniffedMedia[] => {
+  const clicked = from === 'popup' ? null : from
+  const src = asAsked(webAddress(clicked?.src) ?? '')
+  const plays = (url: string): boolean => asAsked(url) === src
+  const rank = ({ url, frameId, old }: MediaNote): number =>
+    (plays(url) ? 0 : frameId === clicked?.frameId ? 2 : 4) + (old ? 1 : 0)
+
+  const streams = state.notes.filter((note) => note.kind === 'stream')
+  const files = state.notes.filter((note) => note.kind === 'file')
+  const media = [...streams.sort((a, b) => rank(a) - rank(b)), ...files].flatMap(
+    ({ kind, url, mime, totalBytes, frameId, initiator }): SniffedMedia[] => {
       const address = webAddress(url)
       if (address === null) return []
       const asker =
         frameId === 0 ? tabUrl : (webAddress(state.players[frameId]) ?? webAddress(initiator))
       return [{ kind, url: address, mime, totalBytes, from: asker }]
-    })
-    .slice(0, MAX_MEDIA)
+    }
+  )
 
-  const src = from === 'popup' ? null : webAddress(from.src)
-  if (from === 'popup' || src === null) return { media: noted, here: null }
-  const placeOf = (kind: SniffedMedia['kind']): number =>
-    noted.findIndex((one) => one.kind === kind && mediaKey(one) === mediaKey({ kind, url: src }))
-  const file = placeOf('file')
-  if (file >= 0) return { media: noted, here: file }
-  // A stream is no file to download as it is: the app makes its qualities of it. An address that
-  // differs from a stream's only after the "?" counts as that stream, with another token. The
-  // cost: a file at such an address that was never noted gets no row, although it is playing.
-  if (placeOf('stream') >= 0) return { media: noted, here: null }
-  const own: SniffedMedia = {
-    kind: 'file',
-    url: src,
-    mime: null,
-    totalBytes: null,
-    from: webAddress(from.frameUrl) ?? tabUrl
+  if (src !== '' && !media.slice(0, MAX_MEDIA).some(({ url }) => plays(url))) {
+    // Never noted, or the one too many. An address that differs from a noted stream's only after
+    // the "?" names a stream too, but it can be another video's: the player's own goes out.
+    const own = { kind: 'stream', url: src } as const
+    const isStream = streams.some((note) => mediaKey(note) === mediaKey(own)) || namesStream(src)
+    media.unshift({
+      kind: isStream ? 'stream' : 'file',
+      url: src,
+      mime: null,
+      totalBytes: null,
+      from: webAddress(clicked?.frameUrl) ?? tabUrl
+    })
   }
-  return { media: [own, ...noted].slice(0, MAX_MEDIA), here: 0 }
+  const sent = media.slice(0, MAX_MEDIA)
+  const here = sent.findIndex(({ url }) => plays(url))
+  return { media: sent, here: here < 0 ? null : here }
 }
 
 function refused(message: string, isProtected = false, hint: string | null = null): VideoList {

@@ -1,4 +1,4 @@
-import { MEDIA_REQUEST_TYPES, mediaIn, mediaKey } from '../../../src/extension/media'
+import { MEDIA_REQUEST_TYPES, mediaIn, mediaKey, namesStream } from '../../../src/extension/media'
 
 interface Answer {
   url?: string
@@ -215,6 +215,20 @@ describe('nothing for the list', () => {
     const longest = `https://a.test/${'v'.repeat(8192 - 'https://a.test/'.length)}`
     expect(of({ url: longest })?.url).toBe(longest)
     expect(of({ url: `${longest}v` })).toBeNull()
+  })
+})
+
+describe('an address that names a stream', () => {
+  it.each<[string, boolean]>([
+    ['https://a.test/hls/master.m3u8', true],
+    ['https://a.test/dash/MANIFEST.MPD?token=1#t=5', true],
+    ['https://a.test/v.mp4', false],
+    ['https://a.test/v.mp4?of=master.m3u8', false],
+    ['https://a.test/play', false],
+    ['blob:https://a.test/x.m3u8', false],
+    ['x.m3u8', false]
+  ])('is told by how its path ends: %s', (address, expected) => {
+    expect(namesStream(address)).toBe(expected)
   })
 })
 

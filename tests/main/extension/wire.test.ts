@@ -59,7 +59,8 @@ const STREAM_NOTE = {
   mime: 'application/x-mpegurl',
   totalBytes: null,
   frameId: 0,
-  initiator: 'https://www.video.test'
+  initiator: 'https://www.video.test',
+  old: false
 }
 const OUT_OF_DATE = {
   ok: false,

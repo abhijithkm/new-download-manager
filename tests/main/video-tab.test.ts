@@ -501,6 +501,79 @@ describe('the asking', () => {
   })
 })
 
+describe('a clicked player that plays a stream', () => {
+  const EMBED = video([480], { extractor_key: 'Vimeo', title: 'Embedded', webpage_url: FRAME })
+  const OWN = video([540, 360], { title: 'master' })
+  const OTHER = video([240])
+  const streams = [STREAM, STREAM_2, STREAM_3, FILE]
+
+  it('is asked about first, wherever it stands, and one more stream with it', async () => {
+    const { find, ask } = rig()
+    await find({ media: streams, here: 2 })
+    expect(ask.mock.calls.map(([url]) => url)).toEqual([PAGE, STREAM_3.url, STREAM.url])
+  })
+
+  it('gives the qualities before what was only found in the page, under the title of the tab', async () => {
+    const answers = { [PAGE]: GENERIC, [STREAM.url]: OTHER, [STREAM_2.url]: OWN }
+    const offer = offered(await rig(answers, '480p').find({ media: streams, here: 1 }))
+    expect(offer.rows).toEqual([
+      { line: '540p · MP4', media: null },
+      { line: '360p · MP4', media: null },
+      { line: FILE_LINE, media: 3 }
+    ])
+    expect(offer.preferred).toBe(1)
+    expect(offer.title).toBe('My page')
+    expect(offer.picks[0]).toMatchObject({
+      kind: 'video',
+      video: { url: STREAM_2.url, title: 'My page', headers: STREAM_HEADERS }
+    })
+  })
+
+  it.each<[string, Partial<TabAsk>]>([
+    ['the page', {}],
+    ['the second page, too', { pages: [FRAME, PAGE] }]
+  ])('leaves them to a site that is known: %s', async (_name, over) => {
+    const inFrame = video([240], { extractor_key: 'Generic', title: 'Frame', webpage_url: FRAME })
+    const answers = { [FRAME]: inFrame, [PAGE]: YOUTUBE, [STREAM.url]: OWN }
+    const offer = offered(await rig(answers).find({ ...over, here: 0 }))
+    expect(offer.title).toBe('Site video')
+    expect(addressesOf(offer)).toEqual([PAGE, PAGE, FILE.url])
+  })
+
+  it('leaves them to the site of the frame, whatever its page is', async () => {
+    const answers = { [FRAME]: EMBED, [PAGE]: YOUTUBE, [STREAM.url]: OWN }
+    const offer = offered(await rig(answers).find({ pages: [FRAME, PAGE], here: 0 }))
+    expect(offer.title).toBe('Embedded')
+  })
+
+  it.each<[string, Asked]>([
+    ['nothing', NOT_FOUND],
+    ['only a live stream', ON_AIR],
+    ['only sound', { ok: true, answer: { formats: [{ format_id: 'a', vcodec: 'none' }] } }]
+  ])('is no matter when it holds %s: then the first answer counts', async (_name, own) => {
+    const from = async (page: Asked): Promise<string[]> =>
+      addressesOf(
+        await rig({ [PAGE]: page, [STREAM.url]: OTHER, [STREAM_2.url]: own }).find({
+          media: streams,
+          here: 1
+        })
+      )
+    expect(await from(GENERIC)).toEqual([PAGE, PAGE, FILE.url])
+    expect(await from(NOT_FOUND)).toEqual([STREAM.url, FILE.url])
+  })
+
+  it('does not wait for the other stream once there is something', async () => {
+    const answers = { [PAGE]: GENERIC, [STREAM.url]: never, [STREAM_2.url]: NOT_FOUND }
+    const offer = await rig(answers).find({ media: streams, here: 1 })
+    expect(offered(offer).title).toBe('Site video')
+  })
+
+  it('is no file: nothing of the list itself is offered', async () => {
+    const offer = await rig({}).find({ media: [STREAM], here: 0 })
+    expect(offer).toEqual({ ok: false, message: NO_VIDEO, protected: false })
+  })
+})
+
 describe('the login', () => {
   it('goes with every question and on every quality', async () => {
     const r = rig({ [STREAM.url]: video([720, 360]) })

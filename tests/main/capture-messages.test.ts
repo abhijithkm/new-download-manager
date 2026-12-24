@@ -326,6 +326,7 @@ describe("a question about a tab's video", () => {
     ['the longest type', { media: [{ ...FILE, mime: 'x'.repeat(200) }], here: 0 }],
     ['a file without a type', { media: [{ ...FILE, mime: null }], here: 0 }],
     ['an empty file', { media: [{ ...FILE, totalBytes: 0 }], here: 0 }],
+    ['a player that plays a stream', { here: 0 }],
     ['no player', { here: null }],
     ['the first ask id', { askId: 0 }],
     ['no browser name', { userAgent: '' }],
@@ -369,8 +370,9 @@ describe("a question about a tab's video", () => {
       'a media entry that does not say from where',
       { media: [{ ...STREAM, from: undefined }, FILE] }
     ],
-    ['a player that plays a stream', { here: 0 }],
     ['a player that plays nothing in the list', { here: 5 }],
+    ['a player right after the last entry', { here: 2 }],
+    ['a player of a list without any', { media: [], here: 0 }],
     ['a player before the first entry', { here: -1 }],
     ['a player that is a word every list knows', { here: 'constructor' }],
     ['no word about the player', { here: undefined }],

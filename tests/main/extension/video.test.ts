@@ -13,6 +13,7 @@ import {
   MAX_FRAME_BYTES,
   type CaptureRules,
   type ExtensionMessage,
+  type SniffedMedia,
   type VideoRow
 } from '../../../src/shared/capture'
 
@@ -29,7 +30,8 @@ const STREAM: MediaNote = {
   mime: 'application/x-mpegurl',
   totalBytes: null,
   frameId: 0,
-  initiator: 'https://www.video.test'
+  initiator: 'https://www.video.test',
+  old: false
 }
 const FILE: MediaNote = {
   kind: 'file',
@@ -37,7 +39,8 @@ const FILE: MediaNote = {
   mime: 'video/mp4',
   totalBytes: 5242880,
   frameId: 3,
-  initiator: 'https://frames.test'
+  initiator: 'https://frames.test',
+  old: false
 }
 /** The button in the page itself, over a player that plays no web address. */
 const TOP: AskedFrom = { frameId: 0, frameUrl: TAB_URL, src: null }
@@ -375,7 +378,7 @@ describe('the question about a tab', () => {
   })
 })
 
-describe("the file of the button's own player", () => {
+describe("what the button's own player plays", () => {
   function playing(src: string | null, frameId = 0, frameUrl: string | null = TAB_URL): AskedFrom {
     return { frameId, frameUrl, src }
   }
@@ -383,9 +386,8 @@ describe("the file of the button's own player", () => {
   it.each<[string, string | null, number | null]>([
     ['a file the tab was answered', FILE.url, 1],
     ['the same with a time after the #', `${FILE.url}#t=5`, 1],
-    ['a stream the tab was answered', STREAM.url, null],
-    ['the same stream with another token', 'https://cdn.test/hls/master.m3u8?token=2', null],
-    ['the same stream without a token', 'https://cdn.test/hls/master.m3u8', null],
+    ['a stream the tab was answered', STREAM.url, 0],
+    ['the same stream with a time after the #', `${STREAM.url}#t=5`, 0],
     ['nothing with a web address', null, null],
     ['something that is no web address', 'blob:https://www.video.test/1', null]
   ])('is found when it plays %s', async (_name, src, here) => {
@@ -403,6 +405,82 @@ describe("the file of the button's own player", () => {
       { ...FILE, url: 'https://cdn.test/play?id=3' }
     ]
     expect((await asked(r, playing('https://cdn.test/play?id=3'))).message.here).toBe(1)
+  })
+
+  it.each<[string, string, SniffedMedia['kind']]>([
+    ['a list of the one kind', 'https://cdn.test/9/index.m3u8?t=1', 'stream'],
+    ['a list of the other kind, in capitals', 'https://cdn.test/9/MANIFEST.MPD', 'stream'],
+    // Such an address can also name another video: the player's own is sure to name its own.
+    [
+      'a stream that differs from a noted one after the "?"',
+      'https://cdn.test/hls/master.m3u8?token=2',
+      'stream'
+    ],
+    ['the same at an address without an ending', 'https://cdn.test/play?id=2', 'stream'],
+    ['a file whose address only names a list', 'https://cdn.test/own.mp4?of=a.m3u8', 'file']
+  ])('goes out first, as what it is, when it was never noted: %s', async (_name, src, kind) => {
+    const r = rig()
+    const play = { ...STREAM, url: 'https://cdn.test/play?id=1' }
+    r.state.notes = [STREAM, play, FILE]
+    // What follows the "#" is no part of what is asked for.
+    const { message } = await asked(r, playing(`${src}#t=5`, 3, EMBED))
+    expect(message.here).toBe(0)
+    expect(message.media[0]).toEqual({ kind, url: src, mime: null, totalBytes: null, from: EMBED })
+    expect(message.media.slice(1).map((one) => one.url)).toEqual([STREAM.url, play.url, FILE.url])
+  })
+
+  it.each<[string, AskedFrom, string[], number | null]>([
+    [
+      'of a player that plays the last',
+      playing('https://cdn.test/f7old.m3u8', 7, EMBED),
+      ['f7old', 'f7new', 'f3new', 'f3old'],
+      0
+    ],
+    [
+      'of a player in the frame that came second',
+      playing(null, 7, EMBED),
+      ['f7new', 'f7old', 'f3new', 'f3old'],
+      null
+    ],
+    [
+      'of a player in the frame that came first',
+      playing(null, 3, EMBED),
+      ['f3new', 'f3old', 'f7new', 'f7old'],
+      null
+    ],
+    [
+      'of a player in a frame without any',
+      playing(null),
+      ['f3new', 'f7new', 'f3old', 'f7old'],
+      null
+    ],
+    ['of the popup', 'popup', ['f3new', 'f7new', 'f3old', 'f7old'], null]
+  ])('puts the streams in the order %s', async (_name, from, names, here) => {
+    const r = rig()
+    const note = (name: string, frameId: number, old: boolean): MediaNote => ({
+      ...STREAM,
+      url: `https://cdn.test/${name}.m3u8`,
+      frameId,
+      old
+    })
+    const files = [
+      { ...FILE, old: true },
+      { ...FILE, url: 'https://cdn.test/v/new.mp4', frameId: 7 }
+    ]
+    r.state.notes = [
+      note('f3old', 3, true),
+      files[0],
+      note('f3new', 3, false),
+      note('f7old', 7, true),
+      files[1],
+      note('f7new', 7, false)
+    ]
+    const { message } = await asked(r, from)
+    expect(message.media.map((one) => one.url)).toEqual([
+      ...names.map((name) => `https://cdn.test/${name}.m3u8`),
+      ...files.map((file) => file.url)
+    ])
+    expect(message.here).toBe(here)
   })
 
   it.each<[string, AskedFrom, string]>([

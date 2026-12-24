@@ -141,7 +141,7 @@ function videoMessage(m: Fields): VideoMessage | null {
   if (askId === null || tab === null || title === null || userAgent === null) return null
   if (pages === null || pages.length === 0 || new Set(pages).size < pages.length) return null
   if (media === null) return null
-  if (m.here !== null && (here === null || media[here]?.kind !== 'file')) return null
+  if (m.here !== null && (here === null || here >= media.length)) return null
   let login: SiteCookie[] | null = null
   if (m.login !== null) {
     if (!Array.isArray(m.login) || m.login.length > MAX_SITE_COOKIES) return null

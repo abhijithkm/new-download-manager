@@ -80,6 +80,11 @@ function sizeOf(response: ResponseLike): number | null {
   return wholeNumber(header(response, 'content-range')?.split('/')[1])
 }
 
+/** Whether an address ends as that of a list of stream pieces does. */
+export function namesStream(address: string): boolean {
+  return STREAM_PATH.test(pathOf(address) ?? '')
+}
+
 /** What a response is for the tab's list of media, or null when it is nothing for it. */
 export function mediaIn(response: ResponseLike): MediaFound | null {
   const { url, type, statusCode } = response

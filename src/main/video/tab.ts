@@ -21,7 +21,7 @@ export interface TabAsk {
   /** What to ask the video engine about, the most likely first. */
   pages: string[]
   media: SniffedMedia[]
-  /** The place in media of the file the clicked player plays. */
+  /** The place in media of the file or the stream the clicked player plays. */
   here: number | null
   userAgent: string
   /** Empty when the browser sent no login. */
@@ -143,6 +143,8 @@ interface Question {
   url: string
   /** false: about a stream the browser saw. */
   isPage: boolean
+  /** About the stream the clicked player plays. */
+  isHere: boolean
   /** Sent with a stream. For a page the engine knows best what a site expects. */
   headers?: Record<string, string>
 }
@@ -163,7 +165,7 @@ function withoutHash(address: string): string {
  * The engine sends these headers with every request of a run, also to other sites. So they name
  * the site a stream was asked from and never the page, whose address can hold a secret.
  */
-function streamQuestion(stream: SniffedMedia, userAgent: string): Question {
+function streamQuestion(stream: SniffedMedia, userAgent: string): Omit<Question, 'isHere'> {
   const headers: Record<string, string> = {}
   const page = pageAddress(stream.from)
   if (page !== null && refererFor(page, new URL(stream.url)) !== null) {
@@ -174,14 +176,22 @@ function streamQuestion(stream: SniffedMedia, userAgent: string): Question {
   return Object.keys(headers).length > 0 ? { ...question, headers } : question
 }
 
-/** The pages, then the first streams. A page that is a file has that file as its row already. */
+/**
+ * The pages, then the first streams, before them the one the clicked player plays. A page that is
+ * a file has that file as its row already.
+ */
 function questionsFor(ask: TabAsk): Question[] {
   const files = ask.media.filter((m) => m.kind === 'file').map((m) => withoutHash(m.url))
   const pages = ask.pages.filter((url) => !files.includes(withoutHash(url)))
-  const streams = ask.media.filter((m) => m.kind === 'stream').slice(0, MAX_STREAMS)
+  const streams = ask.media.flatMap((media, place) =>
+    media.kind === 'stream' ? [{ media, isHere: place === ask.here }] : []
+  )
+  streams.sort((a, b) => Number(b.isHere) - Number(a.isHere))
   return [
-    ...pages.map((url) => ({ url, isPage: true })),
-    ...streams.map((stream) => streamQuestion(stream, ask.userAgent))
+    ...pages.map((url) => ({ url, isPage: true, isHere: false })),
+    ...streams
+      .slice(0, MAX_STREAMS)
+      .map(({ media, isHere }) => ({ ...streamQuestion(media, ask.userAgent), isHere }))
   ]
 }
 
@@ -315,12 +325,17 @@ export function createTabSearch(deps: {
       let otherReason: string | null = null
       let isProtected = false
       let isLive = false
+      const played = questions.findIndex((question) => question.isHere)
       // In the order of the questions, whichever is answered first. Those after the best are left.
       for (const [i, question] of questions.entries()) {
+        // Found already. Only the clicked player's own stream, or a site known by name, is surer.
+        if (best !== null && i > played) break
         const heard = await answers[i]
         if (heard.found !== null && !heard.found.live) {
-          best = { question, found: heard.found }
-          break
+          const isSure = i === played || (question.isPage && !heard.found.generic)
+          if (best === null || isSure) best = { question, found: heard.found }
+          if (isSure) break
+          continue
         }
         if (question.isPage && question.url === ask.pages[0]) {
           if (heard.isProtected) return { ok: false, message: PROTECTED, protected: true }

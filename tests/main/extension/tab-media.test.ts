@@ -83,7 +83,8 @@ describe('what a tab has been answered', () => {
         mime: 'application/x-mpegurl',
         totalBytes: null,
         frameId: 0,
-        initiator: PAGE
+        initiator: PAGE,
+        old: false
       },
       {
         kind: 'file',
@@ -91,7 +92,8 @@ describe('what a tab has been answered', () => {
         mime: 'video/mp4',
         totalBytes: null,
         frameId: 3,
-        initiator: 'https://embed.test'
+        initiator: 'https://embed.test',
+        old: false
       }
     ])
     expect([...store.kept.keys()]).toEqual(['tab:5'])
@@ -232,6 +234,79 @@ describe('an address that changes without a load', () => {
       address: 'https://a.test/watch',
       notes: [{ kind: 'file' }]
     })
+  })
+
+  /** The names of the noted streams, those from before the last change in brackets. */
+  async function streams(): Promise<string> {
+    const { notes } = await tabs.read(5)
+    const nameOf = (url: string): string => /(\w+)\.m3u8/.exec(url)?.[1] ?? url
+    return notes
+      .filter((note) => note.kind === 'stream')
+      .map((note) => (note.old ? `(${nameOf(note.url)})` : nameOf(note.url)))
+      .join(' ')
+  }
+  const named = (name: string): ResponseLike => stream(`https://cdn.test/${name}.m3u8`)
+
+  it.each(['https://a.test/watch?v=2', 'https://a.test/watch?v=1#x'])(
+    'tells what was noted before it from what is noted after it: %s',
+    async (address) => {
+      await tabs.loaded(5, FROM)
+      await see(named('a'), named('b'))
+      expect(await streams()).toBe('a b')
+
+      await tabs.moved(5, address)
+      await see(named('c'))
+
+      expect(await streams()).toBe('(a) (b) c')
+    }
+  )
+
+  it('makes a stream that is seen again a new one, after those already seen since', async () => {
+    await tabs.loaded(5, FROM)
+    await see(named('a'), named('b'))
+    await tabs.moved(5, 'https://a.test/watch?v=2')
+    await see(named('c'), named('a'))
+    expect(await streams()).toBe('(b) c a')
+
+    await see(named('c'))
+
+    // Since the change it is no news any more.
+    expect(await streams()).toBe('(b) c a')
+  })
+
+  it('leaves a file that is seen again in its place', async () => {
+    const files = ['https://a.test/1.mp4', 'https://a.test/2.mp4']
+    await tabs.loaded(5, FROM)
+    await see(...files.map((url) => file(url)))
+    await tabs.moved(5, 'https://a.test/watch?v=2')
+    await see(file(files[0]))
+
+    expect((await tabs.read(5)).notes).toMatchObject([
+      { url: files[0], old: false },
+      { url: files[1], old: true }
+    ])
+  })
+
+  it('gives a new stream the place of the oldest from before, while there is one', async () => {
+    await tabs.loaded(5, FROM)
+    for (let i = 1; i <= MAX_STREAMS; i++) await see(named(`a${i}`))
+    await tabs.moved(5, 'https://a.test/watch?v=2')
+    await see(named('a1'), named('b1'))
+    expect(await streams()).toBe('(a3) (a4) (a5) (a6) (a7) (a8) a1 b1')
+
+    for (let i = 2; i <= MAX_STREAMS; i++) await see(named(`b${i}`))
+
+    expect(await streams()).toBe('a1 b1 b2 b3 b4 b5 b6 b7')
+  })
+
+  it('is still known to a worker that was ended and started again', async () => {
+    await tabs.loaded(5, FROM)
+    await see(named('a'))
+    await tabs.moved(5, 'https://a.test/watch?v=2')
+    tabs = createTabMedia(store)
+    await see(named('b'))
+
+    expect(await streams()).toBe('(a) b')
   })
 
   it('writes nothing when nothing changed', async () => {

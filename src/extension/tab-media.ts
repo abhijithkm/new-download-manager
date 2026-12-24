@@ -5,6 +5,11 @@ export interface MediaNote extends MediaFound {
   frameId: number
   /** The origin that asked for it, when that is a web origin. */
   initiator: string | null
+  /**
+   * From before the last change of the tab's address: where only the part after the "?" changes
+   * from one video to the next, it is likely another video's.
+   */
+  old: boolean
 }
 
 /** What is known about one tab. */
@@ -94,23 +99,30 @@ function sameNote(a: MediaNote, b: MediaNote): boolean {
     a.mime === b.mime &&
     a.totalBytes === b.totalBytes &&
     a.frameId === b.frameId &&
-    a.initiator === b.initiator
+    a.initiator === b.initiator &&
+    a.old === b.old
   )
 }
 
-/** Notes one stream or file. false: the state is as it was. */
-function addNote(state: TabState, note: MediaNote): boolean {
+/** Notes one stream or file as a new one. false: the state is as it was. */
+function addNote(state: TabState, seen: Omit<MediaNote, 'old'>): boolean {
+  const note: MediaNote = { ...seen, old: false }
   const key = mediaKey(note)
   const at = state.notes.findIndex((other) => mediaKey(other) === key)
-  if (at >= 0) {
-    if (sameNote(state.notes[at], note)) return false
+  const known = at < 0 ? null : state.notes[at]
+  // A stream from before that is seen again takes its turn among the new ones, see below.
+  if (known !== null && !(known.old && note.kind === 'stream')) {
+    if (sameNote(known, note)) return false
     state.notes[at] = note
     return true
   }
+  if (known !== null) state.notes.splice(at, 1)
   const ofKind = state.notes.filter((other) => other.kind === note.kind)
-  if (note.kind === 'stream' && ofKind.length >= MAX_STREAMS) return false
-  if (note.kind === 'file' && ofKind.length >= MAX_FILES) {
-    state.notes.splice(state.notes.indexOf(ofKind[0]), 1)
+  if (ofKind.length >= (note.kind === 'stream' ? MAX_STREAMS : MAX_FILES)) {
+    // The first streams stay: a stream's main list is asked for first. Of the files the newest do.
+    const goes = note.kind === 'stream' ? ofKind.find((other) => other.old) : ofKind[0]
+    if (goes === undefined) return false
+    state.notes.splice(state.notes.indexOf(goes), 1)
   }
   state.notes.push(note)
   return true
@@ -195,6 +207,7 @@ export function createTabMedia(store: TabStore): TabMedia {
         }
         if (state.address === address) return false
         state.address = address
+        for (const note of state.notes) note.old = true
         return true
       })
     },

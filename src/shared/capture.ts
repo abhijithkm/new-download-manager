@@ -203,7 +203,7 @@ export type ExtensionMessage =
       /** What to ask the video engine about, the most likely first. */
       pages: string[]
       media: SniffedMedia[]
-      /** The place in media of the file the clicked player plays. */
+      /** The place in media of the file or the stream the clicked player plays. */
       here: number | null
       userAgent: string
       /** null: the login switch is off for these sites. */
