@@ -1,8 +1,26 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, parse } from 'node:path'
 import { JSDOM } from 'jsdom'
 import { formatBytes, MB } from '../../src/shared/format'
-import { fillRelease, formatDate, formatSize, releaseFacts } from '../../scripts/build-website.mjs'
+import {
+  emptyOutput,
+  fillRelease,
+  formatDate,
+  formatSize,
+  refusal,
+  releaseFacts
+} from '../../scripts/build-website.mjs'
 
 const root = join(__dirname, '..', '..')
 const FIXTURE = join(root, 'tests', 'fixtures', 'latest-release.json')
@@ -58,7 +76,7 @@ const PAGE = `<!doctype html>
 </html>
 `
 
-function parse(html: string): Document {
+function dom(html: string): Document {
   return new JSDOM(html).window.document
 }
 
@@ -253,12 +271,12 @@ describe('formatDate', () => {
 
 describe('fillRelease', () => {
   it('gives every download link the address of the installer', () => {
-    const links = parse(fillRelease(PAGE, FACTS)).querySelectorAll('a[data-release="installer"]')
+    const links = dom(fillRelease(PAGE, FACTS)).querySelectorAll('a[data-release="installer"]')
     expect([...links].map((link) => link.getAttribute('href'))).toEqual([FACTS.url, FACTS.url])
   })
 
   it('writes each fact into its place and shows it', () => {
-    const filled = parse(fillRelease(PAGE, FACTS))
+    const filled = dom(fillRelease(PAGE, FACTS))
     const place = (name: string): Element => filled.querySelector(`[data-release="${name}"]`)!
     expect(place('version').textContent).toBe('0.4.0')
     expect(place('size').textContent).toBe('228 MB')
@@ -269,19 +287,19 @@ describe('fillRelease', () => {
   })
 
   it('gives the day to programs too, as the date of a time element', () => {
-    const time = parse(fillRelease(PAGE, FACTS)).querySelector('time')!
+    const time = dom(fillRelease(PAGE, FACTS)).querySelector('time')!
     expect(time.getAttribute('datetime')).toBe('2026-12-24')
   })
 
   it('shows the text that only makes sense with the facts', () => {
-    const filled = parse(fillRelease(PAGE, FACTS))
+    const filled = dom(fillRelease(PAGE, FACTS))
     expect(filled.querySelectorAll('[data-release-shown]')).toHaveLength(3)
     expect(filled.querySelectorAll('[data-release-shown][hidden]')).toHaveLength(0)
   })
 
   it('leaves the rest of the page as it was', () => {
     const html = fillRelease(PAGE, FACTS)
-    const filled = parse(html)
+    const filled = dom(html)
     expect(html.startsWith('<!doctype html>\n<html lang="en">\n  <head>')).toBe(true)
     expect(html.endsWith('  </body>\n</html>\n')).toBe(true)
     expect(filled.body.textContent!.replace(/\s+/g, ' ').trim()).toBe(
@@ -296,7 +314,7 @@ describe('fillRelease', () => {
   })
 
   it('without a checksum keeps its place hidden, and the text around it', () => {
-    const filled = parse(fillRelease(PAGE, { ...FACTS, sha256: null }))
+    const filled = dom(fillRelease(PAGE, { ...FACTS, sha256: null }))
     const checksum = filled.querySelector('[data-release="sha256"]')!
     expect(checksum.hasAttribute('hidden')).toBe(true)
     expect(checksum.textContent).toBe('')
@@ -308,7 +326,7 @@ describe('fillRelease', () => {
 
   it('fills a place that stands in the page twice', () => {
     const twice = page('<h1>Faster downloads</h1>', '<h1><span data-release="version"></span></h1>')
-    const places = parse(fillRelease(twice, FACTS)).querySelectorAll('[data-release="version"]')
+    const places = dom(fillRelease(twice, FACTS)).querySelectorAll('[data-release="version"]')
     expect([...places].map((place) => place.textContent)).toEqual(['0.4.0', '0.4.0'])
   })
 
@@ -324,7 +342,7 @@ describe('fillRelease', () => {
       <P DATA-RELEASE-SHOWN HIDDEN="">Now <SPAN data-release=file hidden=hidden>
       </SPAN></P>`
     )
-    const filled = parse(fillRelease(other, FACTS))
+    const filled = dom(fillRelease(other, FACTS))
     const link = filled.querySelectorAll('a')[1]
     expect(link.getAttribute('href')).toBe(FACTS.url)
     expect(link.getAttribute('title')).toBe("It's the installer")
@@ -437,7 +455,144 @@ describe('fillRelease', () => {
   })
 
   it('fills what releaseFacts reads from the answer', () => {
-    const filled = parse(fillRelease(PAGE, releaseFacts(answer())))
+    const filled = dom(fillRelease(PAGE, releaseFacts(answer())))
     expect(filled.querySelector('[data-release="size"]')!.textContent).toBe('228 MB')
+  })
+})
+
+describe('the output folder', () => {
+  /** The folders of the repository that no build may empty. */
+  const KEPT = ['website', 'src', 'out', 'scripts', 'tests', 'node_modules', '.git']
+  let base: string
+  /** A stand-in for the repository: every test here deletes in the temporary folder only. */
+  let repo: string
+
+  /** A folder as an earlier build left it: the marker, a page and a sub-folder. */
+  function earlier(folder: string): string {
+    emptyOutput(folder, repo)
+    writeFileSync(join(folder, 'index.html'), 'old')
+    mkdirSync(join(folder, 'assets'))
+    writeFileSync(join(folder, 'assets', 'old.png'), 'old')
+    return folder
+  }
+
+  /** The names of the files in the stand-in that must be there after every refusal. */
+  function kept(): string[] {
+    return [...KEPT, 'dist'].filter(
+      (name) => readFileSync(join(repo, name, 'inner', 'kept.txt'), 'utf8') === 'kept'
+    )
+  }
+
+  beforeEach(() => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), 'dm-website-')))
+    repo = join(base, 'repo')
+    for (const name of [...KEPT, 'dist']) {
+      mkdirSync(join(repo, name, 'inner'), { recursive: true })
+      writeFileSync(join(repo, name, 'inner', 'kept.txt'), 'kept')
+    }
+  })
+
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true })
+  })
+
+  it('may be a folder that is not there yet', () => {
+    expect(refusal(join(repo, 'dist', 'website'), repo)).toBeNull()
+    expect(refusal(join(repo, '_site'), repo)).toBeNull()
+    expect(refusal(join(base, 'elsewhere', 'deep'), repo)).toBeNull()
+  })
+
+  it('may be an empty folder', () => {
+    mkdirSync(join(repo, '_site'))
+    expect(refusal(join(repo, '_site'), repo)).toBeNull()
+  })
+
+  it('may be a folder that an earlier build left', () => {
+    expect(refusal(earlier(join(repo, 'dist', 'website')), repo)).toBeNull()
+  })
+
+  it('is never the repository, a folder that holds it, or the root of a drive', () => {
+    expect(refusal(repo, repo)).toMatch(/is the repository itself/)
+    expect(refusal(join(repo, 'dist', '..'), repo)).toMatch(/is the repository itself/)
+    expect(refusal(base, repo)).toMatch(/the repository is inside it/)
+    expect(refusal(dirname(base), repo)).toMatch(/the repository is inside it/)
+    expect(refusal(parse(repo).root, repo)).toMatch(/is the root of a drive/)
+  })
+
+  it.each(KEPT)('is never the folder %s of the repository, nor a folder inside it', (name) => {
+    expect(refusal(join(repo, name), repo)).toContain(`folder ${name}`)
+    expect(refusal(join(repo, name, 'inner'), repo)).toContain(`folder ${name}`)
+    expect(refusal(join(repo, name, 'not', 'there'), repo)).toContain(`folder ${name}`)
+  })
+
+  it('is never a folder with something in it that no build left', () => {
+    expect(refusal(join(repo, 'dist'), repo)).toMatch(/not empty and no build of the website/)
+    expect(refusal(join(repo, 'dist', 'inner'), repo)).toMatch(/not empty and no build of/)
+  })
+
+  it('is not known again by a file that only has the name of the marker', () => {
+    const folder = earlier(join(repo, 'dist', 'website'))
+    const marker = readdirSync(folder).find((name) => name.startsWith('.'))!
+    writeFileSync(join(folder, marker), 'something else')
+    expect(refusal(folder, repo)).toMatch(/not empty and no build of the website/)
+  })
+
+  it('is never a file', () => {
+    expect(refusal(join(repo, 'dist', 'inner', 'kept.txt'), repo)).toMatch(/is a file/)
+  })
+
+  it('is never a link to a folder that is kept', () => {
+    const link = join(base, 'link')
+    symlinkSync(join(repo, 'src'), link, 'junction')
+    expect(refusal(link, repo)).toContain('folder src')
+    expect(refusal(join(link, 'inner'), repo)).toContain('folder src')
+    expect(refusal(join(link, 'not', 'there'), repo)).toContain('folder src')
+  })
+
+  it.runIf(process.platform === 'win32')('is known in capitals too, on Windows', () => {
+    expect(refusal(join(repo.toUpperCase(), 'SRC'), repo)).toContain('folder src')
+    expect(refusal(join(repo, 'Src', 'Not', 'There'), repo)).toContain('folder src')
+    expect(refusal(repo.toUpperCase(), repo)).toMatch(/is the repository itself/)
+  })
+
+  it('keeps the real repository as well', () => {
+    expect(refusal(root)).toMatch(/is the repository itself/)
+    expect(refusal(dirname(root))).toMatch(/the repository is inside it/)
+    for (const name of KEPT) expect(refusal(join(root, name))).toContain(`folder ${name}`)
+  })
+
+  it('is made when it is not there, and gets the marker', () => {
+    const folder = join(repo, 'dist', 'website')
+    emptyOutput(folder, repo)
+    expect(readdirSync(folder)).toHaveLength(1)
+    expect(refusal(folder, repo)).toBeNull()
+  })
+
+  it('is emptied when an earlier build left it, and keeps the marker', () => {
+    const folder = earlier(join(repo, 'dist', 'website'))
+    const marker = readdirSync(folder).filter((name) => name.startsWith('.'))
+    emptyOutput(folder, repo)
+    expect(readdirSync(folder)).toEqual(marker)
+    expect(refusal(folder, repo)).toBeNull()
+  })
+
+  it('loses a link that stands in it, but not what the link leads to', () => {
+    const folder = earlier(join(repo, 'dist', 'website'))
+    symlinkSync(join(repo, 'src'), join(folder, 'link'), 'junction')
+    emptyOutput(folder, repo)
+    expect(existsSync(join(folder, 'link'))).toBe(false)
+    expect(kept()).toHaveLength(KEPT.length + 1)
+  })
+
+  it.each<[string, () => string, RegExp]>([
+    ['the repository', () => repo, /is left alone: it is the repository itself/],
+    ['the folder that holds the repository', () => base, /is left alone: the repository is in/],
+    ['a folder of the repository that is kept', () => join(repo, 'src'), /is left alone: .*src/],
+    ['a folder inside one that is kept', () => join(repo, 'website', 'inner'), /is left alone/],
+    ['a folder that no build left', () => join(repo, 'dist'), /is left alone: it is not empty/],
+    ['a file', () => join(repo, 'dist', 'inner', 'kept.txt'), /is left alone: it is a file/]
+  ])('refuses %s and deletes nothing', (_name, folder, message) => {
+    expect(() => emptyOutput(folder(), repo)).toThrow(message)
+    expect(kept()).toHaveLength(KEPT.length + 1)
   })
 })

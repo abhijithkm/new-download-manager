@@ -8,6 +8,27 @@
 //
 // Plain JavaScript: a function's return type cannot be written down here.
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+/** The repository: the folder above scripts/. */
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+/** Folders of the repository that are never the output folder, and nothing inside them is. */
+const KEPT = ['website', 'src', 'out', 'scripts', 'tests', 'node_modules', '.git']
+/** The file a build leaves in its output folder. By it the next build knows the folder again. */
+const MARKER = '.built-by-build-website'
+const MARKER_TEXT =
+  'Made by scripts/build-website.mjs. The next build deletes everything in this folder.\n'
 
 const REPOSITORY = 'abhijithkm/new-download-manager'
 /** Every file of a release is below this address. */
@@ -303,4 +324,74 @@ export function fillRelease(html, facts) {
     done = edit.to
   }
   return filled + html.slice(done)
+}
+
+/** A folder with every link on the way to it followed, as far as the way exists. */
+function real(folder) {
+  let there = resolve(folder)
+  let rest = ''
+  while (!existsSync(there)) {
+    const above = dirname(there)
+    if (above === there) return resolve(folder)
+    rest = join(basename(there), rest)
+    there = above
+  }
+  return join(realpathSync.native(there), rest)
+}
+
+/** True when the second folder is the first one or lies inside it. */
+function holds(outer, inner) {
+  const way = relative(outer, inner)
+  return way === '' || (way !== '..' && !way.startsWith(`..${sep}`) && !isAbsolute(way))
+}
+
+/** True for a folder that a build of the website left: it holds the marker with its text. */
+function isOwn(folder) {
+  try {
+    return readFileSync(join(folder, MARKER), 'utf8') === MARKER_TEXT
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Why a folder must not be the output folder, or null when it may be.
+ *
+ * The build empties its output folder, and that is the only place where this script deletes
+ * anything. So this is the lock on it: the folder is one that is not there yet, an empty one,
+ * or one that an earlier build left. It is never the repository, a folder that holds the
+ * repository, the root of a drive, one of the repository's kept folders or a folder inside
+ * one, nor a folder with something in it that no build left. This function only reads.
+ */
+export function refusal(folder, root = ROOT) {
+  const target = real(folder)
+  const repository = real(root)
+  if (target === parse(target).root) return 'it is the root of a drive'
+  if (holds(repository, target) && holds(target, repository)) return 'it is the repository itself'
+  if (holds(target, repository)) return 'the repository is inside it'
+  for (const name of KEPT) {
+    if (holds(join(repository, name), target)) {
+      return `it is the repository's folder ${name}, or inside it`
+    }
+  }
+  if (!existsSync(target)) return null
+  if (!statSync(target).isDirectory()) return 'it is a file'
+  if (readdirSync(target).length === 0 || isOwn(target)) return null
+  return 'it is not empty and no build of the website left it'
+}
+
+/**
+ * Makes a folder the empty output folder, with the marker in it. Before anything is deleted
+ * the folder is checked, and a folder that is refused is an error: nothing in it is touched.
+ * The marker goes last and comes first: a build that is stopped halfway leaves a folder that
+ * the next build still knows as its own.
+ */
+export function emptyOutput(folder, root = ROOT) {
+  const why = refusal(folder, root)
+  if (why !== null) throw new Error(`The folder ${resolve(folder)} is left alone: ${why}.`)
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, MARKER), MARKER_TEXT)
+  for (const name of readdirSync(folder)) {
+    if (name !== MARKER) rmSync(join(folder, name), { recursive: true, force: true })
+  }
 }
