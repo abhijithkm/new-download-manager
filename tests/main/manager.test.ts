@@ -2004,8 +2004,98 @@ describe('one engine per kind', () => {
     const rig = await withRows([sample(VIDEO), sample()])
     await rig.m.remove([rig.m.list()[0].id], true)
     expect(video.calls).toContain(`discard:${videoFile}`)
-    expect(rig.files.remove).toHaveBeenCalledWith(videoFile)
+    expect(rig.files.remove).not.toHaveBeenCalled()
     expect(file.calls.filter((c) => c.startsWith('discard:'))).toEqual([])
+  })
+
+  describe('the file under the name of a row', () => {
+    /** A manager with this one row, and a file on the disk under the row's name. */
+    async function withFile(record: NewDownload): Promise<Rig & { id: number; full: string }> {
+      const rig = await withRows([record])
+      const full = `${record.folder}\\${record.fileName}`
+      rig.onDisk.add(full)
+      rig.files.remove.mockImplementation(async (p) => void rig.onDisk.delete(p))
+      return { ...rig, id: rig.m.list()[0].id, full }
+    }
+
+    /** The video engine's job-1 ends, and its file stands under its name. */
+    function finishVideo(rig: Rig): void {
+      rig.onDisk.add(videoFile)
+      video.emit({ type: 'done', jobId: 'job-1', filePath: videoFile, totalBytes: 1000 })
+    }
+
+    it.each(['failed', 'paused'] as const)(
+      'stays when a %s video is removed with its files',
+      async (status) => {
+        const rig = await withFile(sample({ ...VIDEO, status, doneBytes: 400 }))
+        await rig.m.remove([rig.id], true)
+        expect(rig.onDisk.has(videoFile)).toBe(true)
+        expect(video.calls).toEqual([`discard:${videoFile}`])
+        expect(rig.m.list()).toEqual([])
+      }
+    )
+
+    it.each(['failed', 'paused'] as const)(
+      'stays when a %s video is restarted, and the video takes another name',
+      async (status) => {
+        const rig = await withFile(sample({ ...VIDEO, status, doneBytes: 400 }))
+        await rig.m.restart([rig.id])
+        expect(rig.onDisk.has(videoFile)).toBe(true)
+        expect(video.calls).toEqual([`discard:${videoFile}`, 'start:job-1'])
+        expect(video.started[0]).toMatchObject({ fileName: 'v (1).mp4', continuePartial: false })
+      }
+    )
+
+    it.each([
+      ['a finished video', sample({ ...VIDEO, status: 'done', doneBytes: 1000 })],
+      ['a failed file download', sample({ status: 'failed', doneBytes: 400 })],
+      ['a paused file download', sample({ status: 'paused', doneBytes: 400 })]
+    ])('goes with %s, removed or restarted', async (_, record) => {
+      const removed = await withFile(record)
+      await removed.m.remove([removed.id], true)
+      expect(removed.onDisk.has(removed.full)).toBe(false)
+
+      const restarted = await withFile(record)
+      await restarted.m.restart([restarted.id])
+      expect(restarted.onDisk.has(restarted.full)).toBe(false)
+      expect(restarted.m.list()[0]).toMatchObject({ status: 'running', fileName: record.fileName })
+    })
+
+    it('goes with a finished video that is restarted and removed at once', async () => {
+      const rig = await withFile(sample({ ...VIDEO, status: 'done', doneBytes: 1000 }))
+      const restarting = rig.m.restart([rig.id])
+      await rig.m.remove([rig.id], true)
+      await restarting
+      expect(rig.onDisk.has(videoFile)).toBe(false)
+    })
+
+    it('goes with a finished video at the next restart when it could not be deleted', async () => {
+      const rig = await withFile(sample({ ...VIDEO, status: 'done', doneBytes: 1000 }))
+      rig.files.remove.mockRejectedValueOnce(new Error('EBUSY'))
+      await rig.m.restart([rig.id])
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: 'EBUSY' })
+      await rig.m.restart([rig.id])
+      expect(rig.onDisk.has(videoFile)).toBe(false)
+    })
+
+    it('goes with a video that finishes while its restart waits its turn', async () => {
+      const rig = await withRows([sample(VIDEO)])
+      rig.files.remove.mockImplementation(async (p) => void rig.onDisk.delete(p))
+      const restarting = rig.m.restart([rig.m.list()[0].id])
+      finishVideo(rig)
+      await restarting
+      expect(rig.onDisk.has(videoFile)).toBe(false)
+      expect(video.started[1]).toMatchObject({ fileName: 'v.mp4', continuePartial: false })
+    })
+
+    it('goes with a video that finishes while its removal waits its turn', async () => {
+      const rig = await withRows([sample(VIDEO)])
+      rig.files.remove.mockImplementation(async (p) => void rig.onDisk.delete(p))
+      const removing = rig.m.remove([rig.m.list()[0].id], true)
+      finishVideo(rig)
+      await removing
+      expect(rig.onDisk.has(videoFile)).toBe(false)
+    })
   })
 
   it('removing an unfinished row without its files still discards what its engine kept', async () => {

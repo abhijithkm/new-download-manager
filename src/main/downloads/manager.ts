@@ -255,6 +255,11 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
    */
   const fromZero = new Set<number>()
   /**
+   * Where the finished file of a row stands, until it is deleted. The status does not tell: a
+   * finished row that is restarted is not "done" any more when its file is deleted.
+   */
+  const finishedFiles = new Map<number, string>()
+  /**
    * Downloads from a browser whose address answered with their file a moment ago. The
    * start that follows at once asks nothing more; every later start asks again.
    */
@@ -268,7 +273,11 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   let changed = false
   let progressTimer: ReturnType<typeof setTimeout> | null = null
 
-  for (const record of store.listDownloads()) rows.set(record.id, { ...record, ...STOPPED })
+  for (const record of store.listDownloads()) {
+    const row = { ...record, ...STOPPED }
+    rows.set(row.id, row)
+    if (row.status === 'done') finishedFiles.set(row.id, fullPath(row))
+  }
 
   // ---- state ---------------------------------------------------------------
 
@@ -363,9 +372,21 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     }
   }
 
+  /**
+   * Deletes the row's own file. The file engine writes an unfinished download under its final
+   * name. The video engine moves a video there only once it is whole: what stands there before
+   * that is a file of the owner's, and stays.
+   */
+  async function deleteOwnFile(row: DownloadRow): Promise<void> {
+    const file = fullPath(row)
+    if (row.engine === 'ytdlp' && finishedFiles.get(row.id) !== file) return
+    await files.remove(file)
+    finishedFiles.delete(row.id)
+  }
+
   async function discardPartial(row: DownloadRow): Promise<void> {
     await cancelJob(row)
-    await files.remove(fullPath(row))
+    await deleteOwnFile(row)
     await discardLeftovers(row)
     saveQuietly(row, { engineJobId: null })
   }
@@ -569,10 +590,13 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     enqueue(row.id, () => mark(file, from))
   }
 
-  /** Two engines may give their jobs the same id: a job is known by its id and its engine. */
+  /**
+   * Two engines may give their jobs the same id: a job is known by its id and its engine.
+   * The row may be on its way out (see "removing").
+   */
   function rowForJob(kind: EngineKind, jobId: string): DownloadRow | undefined {
     for (const row of rows.values()) {
-      if (row.engine === kind && row.engineJobId === jobId && !removing.has(row.id)) return row
+      if (row.engine === kind && row.engineJobId === jobId) return row
     }
     return undefined
   }
@@ -583,7 +607,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     switch (e.type) {
       case 'progress': {
         const row = rowForJob(kind, e.jobId)
-        if (!row || row.status !== 'running') return
+        if (!row || removing.has(row.id) || row.status !== 'running') return
         if (bringsAnotherFile(row, e.totalBytes)) {
           expire(row)
           break
@@ -605,6 +629,9 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       case 'done': {
         const row = rowForJob(kind, e.jobId)
         if (!row) return
+        // Also of a row that is being removed: its file may have to go with it.
+        finishedFiles.set(row.id, fullPath(row))
+        if (removing.has(row.id)) return
         // A small file is whole before the engine has told its size: the count at the end tells.
         if (bringsAnotherFile(row, e.doneBytes)) {
           expire(row)
@@ -631,7 +658,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       }
       case 'failed': {
         const row = rowForJob(kind, e.jobId)
-        if (!row) return
+        if (!row || removing.has(row.id)) return
         fromZero.delete(row.id)
         // A download from a browser is one certain file: an address that keeps it back has expired.
         const error = e.refused === true && row.captured ? LINK_EXPIRED : e.reason
@@ -817,7 +844,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       enqueue(id, async () => {
         try {
           await cancelJob(row)
-          if (deleteFiles) await files.remove(fullPath(row))
+          if (deleteFiles) await deleteOwnFile(row)
           // What the engine keeps to carry on goes with an unfinished row, also when its file stays.
           if (deleteFiles || row.status !== 'done') await discardLeftovers(row)
         } catch {
@@ -829,6 +856,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           removing.delete(id)
           progressSavedAt.delete(id)
           fromZero.delete(id)
+          finishedFiles.delete(id)
         }
       })
     }
@@ -1095,6 +1123,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         if (row.status === 'done' && !removing.has(row.id)) {
           rows.delete(row.id)
           work.delete(row.id)
+          finishedFiles.delete(row.id)
           changed = true
         }
       }
