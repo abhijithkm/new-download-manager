@@ -6,6 +6,7 @@ import type { EngineEvent } from '../../src/main/engine/engine'
 import type { Collected } from '../../src/main/engine/ytdlp/process'
 import { createVideoTool, workingExe, type VideoToolDeps } from '../../src/main/video/tool'
 import type { EngineStatus, VideoEngineStatus } from '../../src/shared/types'
+import { pause } from '../helpers/wait'
 
 const OLD = 'ytdlp-2026.12.12'
 const NEW = 'ytdlp-2026.12.20'
@@ -570,6 +571,106 @@ describe('update', () => {
   })
 })
 
+/** A tool whose first start has ended with the engine down: there was no copy, and no bundled file. */
+async function downSetup(): Promise<Setup> {
+  const s = await setup()
+  await s.tool.start()
+  expect(s.tool.status().state).toBe('down')
+  s.statuses.length = 0
+  s.fake.init.mockClear()
+  return s
+}
+
+describe('bringUp', () => {
+  it('starts an engine that is down again, and tells the listeners', async () => {
+    const s = await downSetup()
+    await writeFile(s.working, OLD)
+    await s.tool.bringUp()
+    expect(s.fake.init).toHaveBeenCalledTimes(1)
+    expect(s.statuses).toEqual([{ state: 'ready', version: '2026.12.12', checkedAt: null }])
+  })
+
+  it('puts the bundled file in place when the copy does not run', async () => {
+    const s = await downSetup()
+    await writeBundled(s, OLD, new Date('2026-12-12T00:00:00Z'))
+    await noteBundled(s)
+    await writeFile(s.working, BROKEN)
+    await s.tool.bringUp()
+    expect(working(s)).toBe(OLD)
+    expect(s.fake.init).toHaveBeenCalledTimes(2)
+    expect(s.statuses).toEqual([{ state: 'ready', version: '2026.12.12', checkedAt: null }])
+  })
+
+  it('does nothing when the engine is ready', async () => {
+    const s = await readySetup()
+    s.fake.init.mockClear()
+    await s.tool.bringUp()
+    expect(s.fake.init).not.toHaveBeenCalled()
+    expect(s.statuses).toEqual([])
+  })
+
+  it('runs one start for two calls at once, also when the engine stays down', async () => {
+    const s = await downSetup()
+    await Promise.all([s.tool.bringUp(), s.tool.bringUp()])
+    expect(s.fake.init).toHaveBeenCalledTimes(1)
+    expect(s.tool.status().state).toBe('down')
+    // The next call tries once more.
+    await s.tool.bringUp()
+    expect(s.fake.init).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits for the first start and does not run a second one', async () => {
+    const s = await setup()
+    await writeFile(s.working, OLD)
+    const release = holdInit(s)
+    let up = false
+    const bringing = s.tool.bringUp().then(() => {
+      up = true
+    })
+    await pause(20)
+    expect(s.fake.init).not.toHaveBeenCalled()
+    void s.tool.start()
+    await vi.waitFor(() => expect(s.fake.init).toHaveBeenCalled())
+    expect(up).toBe(false)
+    release()
+    await bringing
+    expect(s.tool.status().state).toBe('ready')
+    expect(s.fake.init).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['is enough when it brings the engine up', OLD, 'ready', 1],
+    ['is followed by another when it does not', BROKEN, 'down', 2]
+  ])('waits for a start that runs already, which %s', async (_, bytes, state, inits) => {
+    const s = await downSetup()
+    await writeFile(s.working, bytes)
+    void s.tool.start()
+    await s.tool.bringUp()
+    expect(s.tool.status().state).toBe(state)
+    expect(s.fake.init).toHaveBeenCalledTimes(inits)
+  })
+
+  it('starts nothing while an update runs', async () => {
+    const s = await readySetup()
+    s.fake.init.mockClear()
+    s.fake.selfUpdate.mockImplementation(async () => {
+      await writeFile(s.working, BROKEN)
+      await rm(path.join(s.dataFolder, 'yt-dlp.previous.exe'))
+      return collected()
+    })
+    // The update lets go of an engine that is down, and still has its note to write.
+    let bringing: Promise<void> | null = null
+    s.fake.engine.on((event) => {
+      if (event.type === 'status' && event.status === 'down') bringing ??= s.tool.bringUp()
+    })
+    await expect(s.tool.update()).rejects.toThrow('the new version does not run')
+    expect(bringing).not.toBeNull()
+    await bringing
+    // The two are the update's own.
+    expect(s.fake.init).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('checkIfDue', () => {
   it.each([
     ['checked 6 days ago', 6 * DAY, null, false],
@@ -603,11 +704,20 @@ describe('checkIfDue', () => {
     expect(s.fake.selfUpdate).not.toHaveBeenCalled()
   })
 
-  it('does nothing while the engine is down', async () => {
-    const s = await setup()
-    await s.tool.start()
+  it('brings an engine that is down up, then goes on with the check', async () => {
+    const s = await downSetup()
+    await writeFile(s.working, OLD)
     await s.tool.checkIfDue()
+    expect(s.tool.status().state).toBe('ready')
+    expect(s.fake.selfUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('tries no update when the engine stays down, and does not reject', async () => {
+    const s = await downSetup()
+    await expect(s.tool.checkIfDue()).resolves.toBeUndefined()
+    expect(s.fake.init).toHaveBeenCalledTimes(1)
     expect(s.fake.hold).not.toHaveBeenCalled()
+    expect(s.fake.selfUpdate).not.toHaveBeenCalled()
   })
 
   it('does not reject when the update does', async () => {

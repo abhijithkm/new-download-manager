@@ -277,7 +277,8 @@ async function startApp(): Promise<void> {
   })
   const videoService = createVideoService({
     // The app may have been started with a page address: its question waits for the engine.
-    up: () => videoTool.started(),
+    // One that is down is started again first.
+    up: () => videoTool.bringUp(),
     ask: (url) => ytdlp.ask(url),
     quality: () => settings.get().videoQuality,
     now: () => new Date()
@@ -461,7 +462,7 @@ async function startApp(): Promise<void> {
   void manager.start().catch(() => {})
   // The video engine comes up beside the rest: putting its copy in place may take a few
   // seconds, and video rows and questions about an address wait for it while it does.
-  // This is its only start.
+  // When this start fails, the looks below and the next question try again.
   void videoTool.start()
   videoChecks.first = setTimeout(() => void videoTool.checkIfDue(), FIRST_VIDEO_CHECK_MS).unref()
   videoChecks.every = setInterval(() => void videoTool.checkIfDue(), VIDEO_CHECK_EVERY_MS).unref()

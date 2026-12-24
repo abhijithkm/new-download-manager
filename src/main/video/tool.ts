@@ -27,10 +27,18 @@ export interface VideoTool {
   start(): Promise<void>
   /** Settles when the first start() has ended, however it ended. Until then "down" only means "still starting". Never rejects. */
   started(): Promise<void>
+  /**
+   * Waits for a start that is still to end, the first one too, and runs start() again when the
+   * engine is down after it. Does nothing for an engine that is up or is being updated. Never rejects.
+   */
+  bringUp(): Promise<void>
   status(): VideoEngineStatus
   /** Rejects with the reason to show. */
   update(): Promise<VideoUpdateResult>
-  /** Runs update() when the weekly check is due, the engine is ready and nothing runs. Never rejects. */
+  /**
+   * Brings up an engine that is down, then runs update() when the weekly check is due, the engine
+   * is ready and nothing runs. Never rejects.
+   */
   checkIfDue(): Promise<void>
   onStatus(cb: (status: VideoEngineStatus) => void): () => void
 }
@@ -269,10 +277,18 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
     return starting
   }
 
+  async function bringUp(): Promise<void> {
+    await firstStart
+    await starting
+    if (updating === null && deps.engine.status() === 'down') await start()
+  }
+
   return {
     start,
 
     started: () => firstStart,
+
+    bringUp,
 
     status,
 
@@ -280,6 +296,7 @@ export function createVideoTool(deps: VideoToolDeps): VideoTool {
 
     async checkIfDue(): Promise<void> {
       try {
+        await bringUp()
         if (updating !== null) return
         if (deps.engine.status() !== 'ready' || deps.engine.busy()) return
         const { checkedAt, triedAt } = loadCheck()
