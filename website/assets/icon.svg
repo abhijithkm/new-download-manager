@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!--
+    The app icon: two chevrons running down to a line, for a fast download.
+    scripts/make-icon.mjs turns this file into build/icon.png (installer, exe)
+    and resources/icon.png (window, tray, notifications). The same mark is drawn
+    in the window's header (src/renderer/src/components/Header.tsx).
+  -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5a97fb" />
+      <stop offset="1" stop-color="#1f53cc" />
+    </linearGradient>
+  </defs>
+  <rect x="48" y="48" width="928" height="928" rx="224" fill="url(#tile)" />
+  <g fill="none" stroke="#ffffff" stroke-width="96" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M336 260l176 176 176-176" opacity="0.6" />
+    <path d="M336 444l176 176 176-176" />
+    <path d="M320 764h384" />
+  </g>
+</svg>

@@ -1,0 +1,92 @@
+/* A plain stand-in for the styles of the designed page, in the app's colours. */
+:root {
+  color-scheme: light;
+}
+
+/* What the build has not filled in stays out of sight, whatever another rule says. */
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: #eef2fb;
+  color: #1b2333;
+  font:
+    1rem/1.6 'Segoe UI Variable',
+    'Segoe UI',
+    system-ui,
+    sans-serif;
+}
+
+header,
+main,
+footer {
+  box-sizing: border-box;
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+  font-weight: 600;
+}
+
+h1 {
+  font-size: 2rem;
+  line-height: 1.2;
+}
+
+section {
+  margin: 1.5rem 0;
+  padding: 0.25rem 1.25rem 0.75rem;
+  background: #ffffff;
+  border: 1px solid #e3e8f2;
+  border-radius: 14px;
+}
+
+/* The icon's dark blue: the button's blue is too pale for text on the page's background. */
+a {
+  color: #1f53cc;
+}
+
+a:focus-visible {
+  outline: 3px solid #1f53cc;
+  outline-offset: 2px;
+}
+
+.button {
+  display: inline-block;
+  padding: 0.75rem 1.25rem;
+  border-radius: 10px;
+  background: #2f6fed;
+  color: #ffffff;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.button:hover {
+  background: #2660d6;
+}
+
+.small,
+footer {
+  color: #5f6b7e;
+  font-size: 0.9rem;
+}
+
+code {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  overflow-wrap: anywhere;
+}

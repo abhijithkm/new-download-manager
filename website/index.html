@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Download Manager: faster downloads for Windows</title>
+    <meta
+      name="description"
+      content="A free download manager for Windows 10 and 11. It splits each file into several connections, keeps a queue, and puts a Download video button on the video players in your browser."
+    />
+    <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <!--
+      A plain stand-in for the designed page, which replaces this file. It has the approved
+      outline, the words to start from, and every marker that the build fills in:
+
+        <a data-release="installer" href=".../releases/latest">   a download link
+        <span data-release="version" hidden></span>               the place for a fact
+        <p data-release-shown hidden>                             text that needs the facts
+
+      scripts/build-website.mjs fills them in. tests/main/website-page.test.ts judges the page.
+    -->
+    <header>
+      <p class="brand">
+        <img src="assets/icon.svg" alt="" width="32" height="32" />
+        Download Manager
+      </p>
+      <a href="https://github.com/abhijithkm/new-download-manager">GitHub</a>
+    </header>
+
+    <main>
+      <h1>Faster downloads for Windows. Video too.</h1>
+      <p>
+        A free download manager for Windows 10 and 11. It splits each file into several connections,
+        keeps a queue, and puts a Download video button on the video players in your browser.
+      </p>
+      <p>
+        <a
+          class="button"
+          data-release="installer"
+          href="https://github.com/abhijithkm/new-download-manager/releases/latest"
+          >Download for Windows</a
+        >
+      </p>
+      <p>
+        <span data-release-shown hidden
+          >Version <span data-release="version" hidden></span> ·
+          <span data-release="size" hidden></span> · </span
+        >Windows 10 and 11, 64-bit
+      </p>
+      <p class="small">Free for personal use. No account, no ads.</p>
+
+      <section aria-labelledby="what">
+        <h2 id="what">What it does</h2>
+        <h3>Faster downloads</h3>
+        <p>
+          Each download is split into up to 16 connections, 8 at first. Up to 10 downloads run at
+          the same time; the rest wait in a queue. A download continues after a pause or a restart.
+        </p>
+        <h3>Video from web pages</h3>
+        <p>
+          A Download video button appears on video players. Choose a quality; the video arrives as
+          one MP4 file. Protected (DRM) and live video cannot be downloaded.
+        </p>
+        <h3>Browser capture</h3>
+        <p>
+          The downloads you start in Chrome, Edge or Brave go to the app. You choose which file
+          types stay with the browser.
+        </p>
+        <h3>Speed limit and schedule</h3>
+        <p>
+          Set a speed limit. Mark downloads "Download later" and give them hours to run. The app can
+          shut the computer down when all is done.
+        </p>
+        <h3>Folders by type</h3>
+        <p>Finished files are sorted into Video, Music, Documents, Programs and Archives.</p>
+      </section>
+
+      <section aria-labelledby="install">
+        <h2 id="install">Install in 3 steps</h2>
+        <ol>
+          <li>
+            <a
+              data-release="installer"
+              href="https://github.com/abhijithkm/new-download-manager/releases/latest"
+              >Download the installer</a
+            >.
+          </li>
+          <li>
+            Run it. Windows shows "Windows protected your PC" because the installer is not signed:
+            choose <strong>More info</strong>, then <strong>Run anyway</strong>.
+          </li>
+          <li>
+            The app opens. It is installed for you only and has a shortcut on the desktop and in the
+            Start menu.
+          </li>
+        </ol>
+        <p>
+          For the careful reader: each release lists the SHA-256 of its installer. In PowerShell,
+          <code>Get-FileHash</code> prints the SHA-256 of the file you downloaded, to compare the
+          two.
+        </p>
+        <div data-release-shown hidden>
+          <p>
+            The SHA-256 of <span data-release="file" hidden></span>, released on
+            <time data-release="date" hidden></time>:
+          </p>
+          <p><code data-release="sha256" hidden></code></p>
+          <p>This command prints the SHA-256 of the file you downloaded:</p>
+          <p>
+            <code>Get-FileHash .\<span data-release="file" hidden></span></code>
+          </p>
+        </div>
+      </section>
+
+      <section aria-labelledby="connect">
+        <h2 id="connect">Connect Chrome, Edge or Brave</h2>
+        <p>
+          The extension is in no browser store. You load it by hand, in each browser you use.
+          Install the app and start it once. Then:
+        </p>
+        <ol>
+          <li>
+            In the app, open <strong>Settings</strong>, go to <strong>Browser link</strong> and
+            click <strong>Show extension folder</strong>. The folder is
+            <code>%APPDATA%\download-manager\extension</code>.
+          </li>
+          <li>
+            In the browser, open the Extensions page: <code>chrome://extensions</code>,
+            <code>edge://extensions</code> or <code>brave://extensions</code>.
+          </li>
+          <li>Switch on <strong>Developer mode</strong>.</li>
+          <li>Click <strong>Load unpacked</strong> and pick that folder.</li>
+          <li>
+            Back in the app, <strong>Browser link</strong> says <strong>Connected</strong> for that
+            browser. If it says <strong>Not connected</strong>, restart the browser. If it says
+            <strong>Not linked</strong>, click <strong>Repair browser link</strong>.
+          </li>
+          <li>
+            Reload the pages that were already open. The <strong>Download video</strong> button
+            comes only to pages loaded after the extension.
+          </li>
+        </ol>
+        <p>
+          After an update of the app, the extension's popup shows
+          <strong>Reload the extension</strong>: click it, and then reload the pages that were open.
+          The extension does not run in private windows.
+        </p>
+      </section>
+
+      <section aria-labelledby="questions">
+        <h2 id="questions">Questions</h2>
+        <h3>Is it free?</h3>
+        <p>Yes. It is free for personal use. There is no account and there are no ads.</p>
+        <h3>Why does Windows warn me?</h3>
+        <p>
+          The installer is not signed, so Windows SmartScreen shows "Windows protected your PC".
+          Choose More info, then Run anyway. Each release lists the SHA-256 of its installer, to
+          compare with the file you downloaded.
+        </p>
+        <h3>Which videos can it download?</h3>
+        <p>
+          Videos that play in a web page: you choose a quality, and the video arrives as one MP4
+          file. Protected (DRM) video and live video are refused. A video behind a login needs the
+          switch "Use my login on this site" in the extension's popup, which is off at first.
+        </p>
+        <h3>Does it update itself?</h3>
+        <p>
+          Yes. It looks for a newer version 10 seconds after it starts and every 6 hours, downloads
+          it in the background and installs it when you quit the app. You can switch off "Update
+          automatically" in Settings.
+        </p>
+        <h3>What does the extension send to the app?</h3>
+        <p>
+          For a download: the address of the file, the page it came from, and the cookies the
+          browser has for that address. About a video the app is told nothing until you click
+          Download video or Find video on this page. What the extension tells the app stays on your
+          computer. The
+          <a href="https://github.com/abhijithkm/new-download-manager#safety">README</a> lists all
+          of it.
+        </p>
+        <h3>How do I remove it?</h3>
+        <p>
+          Remove the extension on each browser's Extensions page, and uninstall the app. Three small
+          registry entries stay behind, one per browser; none does anything once the app is gone.
+          The
+          <a href="https://github.com/abhijithkm/new-download-manager#remove-it">README</a> has the
+          commands that remove them.
+        </p>
+        <h3>Does it run on Mac, Linux or a phone?</h3>
+        <p>No. It runs on Windows 10 and 11, 64-bit, only.</p>
+        <h3>Can it download torrents?</h3>
+        <p>Not yet.</p>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        Download Manager includes aria2 (GPL 2 or later), yt-dlp, FFmpeg in the "essentials" build
+        by gyan.dev (GPL 3) and Deno (MIT).
+        <a
+          href="https://github.com/abhijithkm/new-download-manager/blob/main/THIRD-PARTY-NOTICES.md"
+          >Licences of the included programs</a
+        >.
+      </p>
+      <p>Only download what you have the right to.</p>
+      <p>Free for personal use.</p>
+    </footer>
+  </body>
+</html>
