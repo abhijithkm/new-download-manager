@@ -22,6 +22,14 @@ export default defineConfig({
           include: ['tests/renderer/**/*.test.tsx'],
           setupFiles: ['tests/renderer/setup.ts']
         }
+      },
+      {
+        test: {
+          name: 'page',
+          environment: 'jsdom',
+          globals: true,
+          include: ['tests/page/**/*.test.ts']
+        }
       }
     ]
   }

@@ -45,7 +45,8 @@ export default defineConfig({
     rolldownOptions: {
       input: {
         'service-worker': resolve(root, 'service-worker.ts'),
-        // No imports, so it comes out as the plain script a page needs.
+        // What it imports is used by nothing else, so all of it is built into this one file:
+        // the plain script a page needs. tests/main/extension/page-imports.test.ts watches that.
         content: resolve(root, 'content.ts'),
         popup: resolve(root, 'popup.html')
       },

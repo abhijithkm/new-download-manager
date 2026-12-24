@@ -1,6 +1,9 @@
-// Runs inside every page and frame, as a plain script: it has no imports, and nothing
-// is declared here that the page could meet.
-//
+// Runs inside every page and frame, as a plain script: what it imports is built into it,
+// and nothing is declared here that the page could meet. It imports only from ./page, and
+// nothing else in the extension does: a file that two scripts share would become a file
+// of its own, which a plain script cannot import.
+import { startVideoButton } from './page/video-button'
+
 // A click with Alt held means "the browser keeps the download that follows". The page
 // cannot stop this listener: it is on the window and hears the click on its way down.
 addEventListener(
@@ -15,3 +18,10 @@ addEventListener(
   },
   true
 )
+
+// The "Download video" button over a player. Whatever goes wrong with it stays here.
+try {
+  startVideoButton(window, { send: (message) => chrome.runtime.sendMessage(message) })
+} catch {
+  // The page is left as it is.
+}
