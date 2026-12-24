@@ -641,6 +641,113 @@ describe('choosing a video quality', () => {
     expect(screen.queryByRole('radiogroup')).toBeNull()
     expect(screen.queryByText('Checking the address…')).toBeNull()
   })
+
+  it('keeps Back and Download in reach while it adds, and a press on them does nothing', async () => {
+    const api = await askForQualities()
+    api.addVideo.mockReturnValue(new Promise(() => {}))
+    const download = screen.getByRole('button', { name: 'Download' })
+    const back = screen.getByRole('button', { name: 'Back' })
+    await user.click(download)
+    for (const button of [download, back]) {
+      expect(button).not.toHaveAttribute('disabled')
+      expect(button).toHaveAttribute('aria-disabled', 'true')
+    }
+    expect(download).toHaveFocus()
+    await user.click(download)
+    await user.click(back)
+    expect(api.addVideo).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('radiogroup', { name: 'Quality' })).toBeVisible()
+  })
+
+  it('puts the keyboard on the chosen quality after a refused Download', async () => {
+    const api = await askForQualities()
+    api.addVideo.mockResolvedValue({ ok: false, message: 'Could not add the download' })
+    await user.click(screen.getByRole('radio', { name: /360p/ }))
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not add the download')
+    expect(screen.getByRole('radio', { name: /360p/ })).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Download' })).toHaveAttribute(
+      'aria-disabled',
+      'false'
+    )
+  })
+})
+
+describe('the keyboard in a dialog', () => {
+  /** Opens the Add dialog and clicks Add; the answer to the address is held back. */
+  async function addAndWait(): Promise<{
+    api: FakeApi
+    answer(result: Awaited<ReturnType<Api['addUrl']>>): void
+  }> {
+    const { api } = renderApp([])
+    let answer: (result: Awaited<ReturnType<Api['addUrl']>>) => void = () => {}
+    api.addUrl.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    await user.type(screen.getByRole('textbox'), 'https://v/watch?v=1')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    return { api, answer: (result) => answer(result) }
+  }
+
+  /** Takes the keyboard away from the dialog, to the page itself. */
+  function leaveDialog(): void {
+    act(() => (document.activeElement as HTMLElement).blur())
+    expect(document.body).toHaveFocus()
+  }
+
+  it('stays inside while the address is checked, and Escape closes', async () => {
+    await addAndWait()
+    const add = screen.getByRole('button', { name: 'Add' })
+    // Chromium takes the keyboard away from a button that gets "disabled"; jsdom does not.
+    expect(add).not.toHaveAttribute('disabled')
+    expect(add).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('goes to the address field after a refused Add', async () => {
+    const { answer } = await addAndWait()
+    answer({ ok: false, message: 'No video found on this page' })
+    expect(await screen.findByText('No video found on this page')).toBeVisible()
+    expect(screen.getByRole('textbox')).toHaveFocus()
+  })
+
+  it('asks once when Add is pressed twice', async () => {
+    const { api } = await addAndWait()
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(api.addUrl).toHaveBeenCalledTimes(1)
+  })
+
+  it('Escape closes the dialog when the keyboard is on the page', async () => {
+    renderApp([])
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    leaveDialog()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('Tab comes back to the first stop when the keyboard is on the page', async () => {
+    renderApp([])
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    leaveDialog()
+    await user.tab()
+    expect(screen.getByRole('textbox')).toHaveFocus()
+  })
+
+  it('only the dialog opened last answers, one Escape for each', async () => {
+    const { api, pushCountdown } = renderApp([])
+    api.cancelShutdown.mockImplementation(async () => pushCountdown(null))
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    pushCountdown(30)
+    leaveDialog()
+    await user.keyboard('{Escape}')
+    expect(api.cancelShutdown).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('dialog', { name: 'Add a download' })).toBeVisible()
+    leaveDialog()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(api.cancelShutdown).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('deleting', () => {

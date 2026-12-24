@@ -163,12 +163,13 @@ select {
   cursor: pointer;
 }
 
-.button:hover:not(:disabled) {
+.button:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--hover-bg);
   border-color: var(--control-border);
 }
 
-.button:disabled {
+.button:disabled,
+.button[aria-disabled='true'] {
   background: var(--neutral-bg);
   color: var(--text-muted);
   cursor: default;

@@ -1,4 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
+
+/** The dialogs on screen, the one opened last at the end. The shut-down countdown can open over another. */
+const openDialogs: HTMLElement[] = []
 
 interface Props {
   title: string
@@ -20,6 +23,40 @@ export function Modal({ title, onCancel, children }: Props): React.JSX.Element {
     }
   }, [opener])
 
+  /** What Tab reaches in the dialog, in order. */
+  function stopsInside(): HTMLElement[] {
+    // A group of radio buttons is one stop: the checked one is the only one Tab reaches.
+    return [
+      ...(ref.current?.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled):not([type="radio"]), input[type="radio"]:checked:not(:disabled)'
+      ) ?? [])
+    ]
+  }
+
+  /** Escape and Tab pressed while the keyboard is on the page and not in a dialog. */
+  const onKeyOutside = useEffectEvent((e: KeyboardEvent): void => {
+    if (e.key !== 'Escape' && e.key !== 'Tab') return
+    if (openDialogs.at(-1) !== ref.current) return
+    if (e.target instanceof Element && e.target.closest('[role="dialog"]')) return
+    // The page behind, and a dialog under this one, do not get the key as well.
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    if (e.key === 'Escape') onCancel()
+    else stopsInside()[0]?.focus()
+  })
+
+  useEffect(() => {
+    const dialog = ref.current
+    if (!dialog) return
+    const listener = (e: KeyboardEvent): void => onKeyOutside(e)
+    openDialogs.push(dialog)
+    document.addEventListener('keydown', listener, true)
+    return () => {
+      openDialogs.splice(openDialogs.indexOf(dialog), 1)
+      document.removeEventListener('keydown', listener, true)
+    }
+  }, [])
+
   function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>): void {
     if (e.key === 'Escape') {
       e.stopPropagation()
@@ -27,11 +64,8 @@ export function Modal({ title, onCancel, children }: Props): React.JSX.Element {
       return
     }
     if (e.key !== 'Tab') return
-    // A group of radio buttons is one stop: the checked one is the only one Tab reaches.
-    const stops = ref.current?.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), input:not(:disabled):not([type="radio"]), input[type="radio"]:checked:not(:disabled)'
-    )
-    if (!stops || stops.length === 0) return
+    const stops = stopsInside()
+    if (stops.length === 0) return
     const first = stops[0]
     const last = stops[stops.length - 1]
     if (e.shiftKey && document.activeElement === first) {

@@ -23,12 +23,18 @@ export function AddUrlDialog({ schedule, onAdd, onAddVideo, onClose }: Props): R
   // Set when the address offered a video: the dialog is then on its second step.
   const [offer, setOffer] = useState<VideoOffer | null>(null)
   const [chosen, setChosen] = useState(0)
+  const field = useRef<HTMLInputElement>(null)
   const chosenRadio = useRef<HTMLInputElement>(null)
 
   // The second step opens with the keyboard on the quality chosen first.
   useEffect(() => {
     if (offer) chosenRadio.current?.focus()
   }, [offer])
+
+  // After a refusal the keyboard is where the owner can change something: the address, or the quality.
+  useEffect(() => {
+    if (message !== null) (offer ? chosenRadio : field).current?.focus()
+  }, [message, offer])
 
   async function submit(e: React.FormEvent): Promise<void> {
     e.preventDefault()
@@ -77,6 +83,7 @@ export function AddUrlDialog({ schedule, onAdd, onAddVideo, onClose }: Props): R
   }
 
   function back(): void {
+    if (busy) return
     setOffer(null)
     setMessage(null)
   }
@@ -128,10 +135,11 @@ export function AddUrlDialog({ schedule, onAdd, onAddVideo, onClose }: Props): R
           )}
           {laterTick}
           <div className="dialog-actions">
-            <button type="button" className="button" onClick={back} disabled={busy}>
+            {/* Not "disabled" while busy: a disabled button drops the keyboard out of the dialog. */}
+            <button type="button" className="button" onClick={back} aria-disabled={busy}>
               Back
             </button>
-            <button type="submit" className="button strong" disabled={busy}>
+            <button type="submit" className="button strong" aria-disabled={busy}>
               Download
             </button>
           </div>
@@ -147,6 +155,7 @@ export function AddUrlDialog({ schedule, onAdd, onAddVideo, onClose }: Props): R
           Web address
         </label>
         <input
+          ref={field}
           id={fieldId}
           className="field"
           type="text"
@@ -175,7 +184,8 @@ export function AddUrlDialog({ schedule, onAdd, onAddVideo, onClose }: Props): R
           <button type="button" className="button" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="button strong" disabled={busy}>
+          {/* Not "disabled" while busy: a disabled button drops the keyboard out of the dialog. */}
+          <button type="submit" className="button strong" aria-disabled={busy}>
             Add
           </button>
         </div>
