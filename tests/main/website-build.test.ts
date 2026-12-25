@@ -11,7 +11,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, parse } from 'node:path'
+import { basename, dirname, join, parse } from 'node:path'
 import { JSDOM } from 'jsdom'
 import { formatBytes, MB } from '../../src/shared/format'
 import {
@@ -24,6 +24,30 @@ import {
   refusal,
   releaseFacts
 } from '../../scripts/build-website.mjs'
+
+/** What is done to files, in its order, and whether the disk is full. The files are real. */
+const disk = vi.hoisted(() => ({ done: [] as string[], full: false }))
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  const note = (what: string, path: unknown): number =>
+    disk.done.push(`${what} ${basename(String(path))}`)
+  return {
+    ...actual,
+    writeFileSync: (path: string, text: string) => {
+      note('write', path)
+      actual.writeFileSync(path, disk.full ? text.slice(0, 20) : text)
+      if (disk.full) throw new Error('ENOSPC: no space left on device')
+    },
+    copyFileSync: (from: string, to: string) => {
+      note('copy', to)
+      actual.copyFileSync(from, to)
+    },
+    rmSync: (path: string, options: object) => {
+      note('delete', path)
+      actual.rmSync(path, options)
+    }
+  }
+})
 
 const root = join(__dirname, '..', '..')
 const FIXTURE = join(root, 'tests', 'fixtures', 'latest-release.json')
@@ -791,6 +815,37 @@ describe('build', () => {
     rmSync(join(repo, 'website', 'styles.css'))
     await build({ root: repo, out: site, release: FIXTURE })
     expect(files(site)).toEqual(['assets', 'assets/icon.svg', 'index.html'])
+  })
+
+  // A build can be stopped at any moment. What it leaves must be known again as its own, and
+  // must not be taken for a good page.
+  it('marks a new folder first, and writes the page last', async () => {
+    disk.done = []
+    await build({ root: repo, out: site, release: FIXTURE })
+    expect(disk.done[0]).toBe('write .built-by-build-website')
+    expect(disk.done.at(-1)).toBe('write index.html')
+    expect(disk.done.filter((one) => one.startsWith('copy'))).toHaveLength(2)
+  })
+
+  it('takes the page of the build before away first, and leaves the marker alone', async () => {
+    await build({ root: repo, out: site, release: FIXTURE })
+    disk.done = []
+    await build({ root: repo, out: site, release: FIXTURE })
+    expect(disk.done[0]).toBe('delete index.html')
+    expect(disk.done.at(-1)).toBe('write index.html')
+    expect(disk.done.join()).not.toContain('.built-by-build-website')
+  })
+
+  it('leaves no page that is cut off when the disk is full, and knows the folder again', async () => {
+    await build({ root: repo, out: site, release: FIXTURE })
+    disk.full = true
+    try {
+      await expect(build({ root: repo, out: site, release: FIXTURE })).rejects.toThrow(/ENOSPC/)
+    } finally {
+      disk.full = false
+    }
+    expect(files(site)).toEqual([])
+    expect(refusal(site, repo)).toBeNull()
   })
 
   it('asks GitHub when no release file is given, with the token it has', async () => {

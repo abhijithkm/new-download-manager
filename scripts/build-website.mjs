@@ -408,12 +408,15 @@ function mustBeOwn(folder, root) {
  * Makes a folder the empty output folder, with the marker in it. Before anything is deleted
  * the folder is checked, and a folder that is refused is an error: nothing in it is touched.
  * The marker is written first and is the one thing that is not deleted, so a build that is
- * stopped halfway leaves a folder that the next build still knows as its own.
+ * stopped halfway leaves a folder that the next build still knows as its own. The page goes
+ * before all the rest: what is left without it is not taken for a good build.
  */
 export function emptyOutput(folder, root = ROOT) {
   mustBeOwn(folder, root)
   mkdirSync(folder, { recursive: true })
-  writeFileSync(join(folder, MARKER), MARKER_TEXT)
+  // A marker that is right is not written again: on a full disk it would be lost.
+  if (!isOwn(folder)) writeFileSync(join(folder, MARKER), MARKER_TEXT)
+  rmSync(join(folder, 'index.html'), { recursive: true, force: true })
   for (const name of readdirSync(folder)) {
     if (name !== MARKER) rmSync(join(folder, name), { recursive: true, force: true })
   }
