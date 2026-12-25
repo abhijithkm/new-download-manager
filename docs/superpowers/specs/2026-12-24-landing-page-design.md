@@ -77,12 +77,15 @@ idea.
 3. **The quick-start guide.** The page reads like a printed quick-start guide, with numbered
    figures. It puts the two set-ups, the installer and the extension, in front.
 
-Five judges compare the three, each through one lens:
+The owner looked at a draft of each and chose the second. It shows in a few seconds what sets this
+app apart from the browser's own downloads: the button on the video, the list of qualities, and
+the download in the app's list. The demo is drawn in the page itself and says that nothing is
+downloaded. Without JavaScript it is a still picture of the open list.
+
+The finished page was then read through four lenses:
 
 - a newcomer, who does not know the app and reads the page for the first time: is it clear what
   this is and what to do next?
-- a design director: does the page have an idea of its own, and is it carried through, or is it
-  the usual product page?
 - facts: does every sentence hold against the README, and is anything claimed that is not there?
 - accessibility: contrast, headings, alt texts, keyboard, small screens, reduced motion, the page
   without JavaScript.
@@ -116,8 +119,9 @@ not go out by accident.
 
 The workflow Website (`.github/workflows/website.yml`) runs the build and publishes the result to
 GitHub Pages: on a push to `main` that changes the page, the build script or the workflow, when a
-release is published, and when it is started by hand. So a new release reaches the page without
-anybody editing it.
+release is published, and when it is started by hand. GitHub lets only `main` publish the page, and
+the run of a release is on its tag, so that run does one thing: it starts the workflow once more on
+`main`. So a new release reaches the page without anybody editing it.
 
 ## What is left out
 
