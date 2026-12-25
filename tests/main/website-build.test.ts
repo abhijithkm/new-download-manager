@@ -670,6 +670,40 @@ describe('newestRelease', () => {
     expect(asked[0].headers.Authorization).toBe(`Bearer ${TOKEN}`)
   })
 
+  it('takes a token with a line end behind it, as a file or a command gives one', async () => {
+    const { asked, ask } = github(200, '{}')
+    await newestRelease(`${TOKEN}\r\n`, ask)
+    expect(asked[0].headers.Authorization).toBe(`Bearer ${TOKEN}`)
+  })
+
+  // fetch quotes a header that it refuses in its error, and with it the token.
+  it.each([
+    ['two lines', `${TOKEN}\n${TOKEN}`],
+    ['a space in it', `${TOKEN} ${TOKEN}`],
+    ['a sign that no token has', `${TOKEN}\u2026`]
+  ])('refuses a token with %s, and does not quote it', async (_name, token) => {
+    const ask = vi.fn(async (_address: string, { headers }: { headers: HeadersInit }) => {
+      return new Response('{}', { headers: new Headers(headers) })
+    })
+    const failed = newestRelease(token, ask)
+    await expect(failed).rejects.toThrow(/GITHUB_TOKEN is not a token/)
+    await expect(failed).rejects.not.toThrow(TOKEN)
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('waits half a minute for GitHub and no longer', async () => {
+    const { signal } = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(signal)
+    const ask = vi.fn(async () => new Response('{}'))
+    try {
+      await newestRelease(undefined, ask)
+      expect(timeout).toHaveBeenCalledWith(30000)
+      expect(ask).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ signal }))
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
   it.each([
     [404, /GitHub answered 404 when asked for the newest release/],
     [403, /GitHub answered 403 when asked for the newest release/],

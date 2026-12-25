@@ -446,7 +446,12 @@ function releaseFrom(file) {
  */
 export async function newestRelease(token, ask = fetch) {
   const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'website-build' }
-  if (token) headers.Authorization = `Bearer ${token}`
+  const key = token?.trim()
+  // fetch quotes a header that it refuses in its error, so what is no token stops here.
+  if (key && /[^!-~]/.test(key)) {
+    throw new Error('GITHUB_TOKEN is not a token: a space, a line end or an odd sign is in it.')
+  }
+  if (key) headers.Authorization = `Bearer ${key}`
   let answer
   try {
     answer = await ask(NEWEST, { headers, signal: AbortSignal.timeout(30000) })
