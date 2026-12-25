@@ -528,8 +528,15 @@ describe('the output folder', () => {
     expect(refusal(join(repo, name, 'not', 'there'), repo)).toContain(`folder ${name}`)
   })
 
+  it('is never dist itself, where the finished installers are, also when it is empty', () => {
+    expect(refusal(join(repo, 'dist'), repo)).toMatch(/finished installers/)
+    rmSync(join(repo, 'dist'), { recursive: true })
+    expect(refusal(join(repo, 'dist'), repo)).toMatch(/finished installers/)
+    mkdirSync(join(repo, 'dist'))
+    expect(refusal(join(repo, 'dist'), repo)).toMatch(/finished installers/)
+  })
+
   it('is never a folder with something in it that no build left', () => {
-    expect(refusal(join(repo, 'dist'), repo)).toMatch(/not empty and no build of the website/)
     expect(refusal(join(repo, 'dist', 'inner'), repo)).toMatch(/not empty and no build of/)
   })
 
@@ -552,10 +559,25 @@ describe('the output folder', () => {
     expect(refusal(join(link, 'not', 'there'), repo)).toContain('folder src')
   })
 
+  it('is never inside a kept folder that is itself a link', () => {
+    mkdirSync(join(base, 'packages'))
+    rmSync(join(repo, 'node_modules'), { recursive: true })
+    symlinkSync(join(base, 'packages'), join(repo, 'node_modules'), 'junction')
+    expect(refusal(join(repo, 'node_modules', 'new'), repo)).toContain('folder node_modules')
+    expect(refusal(join(base, 'packages', 'new'), repo)).toContain('folder node_modules')
+  })
+
   it.runIf(process.platform === 'win32')('is known in capitals too, on Windows', () => {
     expect(refusal(join(repo.toUpperCase(), 'SRC'), repo)).toContain('folder src')
     expect(refusal(join(repo, 'Src', 'Not', 'There'), repo)).toContain('folder src')
     expect(refusal(repo.toUpperCase(), repo)).toMatch(/is the repository itself/)
+  })
+
+  // This computer's own drive, by its name in the network: the same folder, not known again.
+  it.runIf(process.platform === 'win32')('is never on a network path, on Windows', () => {
+    const inside = join(repo, 'website', 'new')
+    const network = `\\\\localhost\\${inside.replace(':', '$')}`
+    expect(refusal(network, repo)).toMatch(/network path/)
   })
 
   it('keeps the real repository as well', () => {
@@ -592,7 +614,8 @@ describe('the output folder', () => {
     ['the folder that holds the repository', () => base, /is left alone: the repository is in/],
     ['a folder of the repository that is kept', () => join(repo, 'src'), /is left alone: .*src/],
     ['a folder inside one that is kept', () => join(repo, 'website', 'inner'), /is left alone/],
-    ['a folder that no build left', () => join(repo, 'dist'), /is left alone: it is not empty/],
+    ['the folder of the installers', () => join(repo, 'dist'), /is left alone: .*installers/],
+    ['a folder no build left', () => join(repo, 'dist', 'inner'), /is left alone: it is not empty/],
     ['a file', () => join(repo, 'dist', 'inner', 'kept.txt'), /is left alone: it is a file/]
   ])('refuses %s and deletes nothing', (_name, folder, message) => {
     expect(() => emptyOutput(folder(), repo)).toThrow(message)

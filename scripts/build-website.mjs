@@ -373,18 +373,24 @@ function isOwn(folder) {
  * anything. So this is the lock on it: the folder is one that is not there yet, an empty one,
  * or one that an earlier build left. It is never the repository, a folder that holds the
  * repository, the root of a drive, one of the repository's kept folders or a folder inside
- * one, nor a folder with something in it that no build left. This function only reads.
+ * one, dist itself, nor a folder with something in it that no build left. A network path is
+ * refused too: it can lead back into the repository, and nothing here would notice. This
+ * function only reads.
  */
 export function refusal(folder, root = ROOT) {
   const target = real(folder)
   const repository = real(root)
   if (target === parse(target).root) return 'it is the root of a drive'
+  if (target.startsWith('\\\\')) return 'it is on a network path'
   if (holds(repository, target) && holds(target, repository)) return 'it is the repository itself'
   if (holds(target, repository)) return 'the repository is inside it'
   for (const name of KEPT) {
-    if (holds(join(repository, name), target)) {
+    if (holds(real(join(root, name)), target)) {
       return `it is the repository's folder ${name}, or inside it`
     }
+  }
+  if (relative(real(join(root, 'dist')), target) === '') {
+    return 'the finished installers are built into it, and the next build would delete them'
   }
   if (!existsSync(target)) return null
   if (!statSync(target).isDirectory()) return 'it is a file'
