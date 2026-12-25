@@ -142,7 +142,8 @@ Install the app and start it once. Then, in each browser you use:
 2. In the browser, open the Extensions page: `chrome://extensions`, `edge://extensions` or
    `brave://extensions`.
 3. Switch on **Developer mode**.
-4. Click **Load unpacked** and pick that folder.
+4. Click **Load unpacked** and pick that folder. Windows hides the folder `AppData` it is in, so
+   copy the address from the window that step 1 opened and paste it into the box **Folder**.
 5. Back in the app, **Browser link** says **Connected** for that browser. If it says
    **Not connected**, restart the browser. If it says **Not linked**, click
    **Repair browser link**.
@@ -349,7 +350,8 @@ Good to know:
   add in the app yourself carries no mark.
 - For each download it offers to the app, also one the app then leaves to the browser, and for
   **Download later**, the extension tells the app the address of the file, the page it came from,
-  and the cookies the browser has for that address.
+  the cookies the browser has for that address, and the name and version your browser gives to
+  every site. For a download it also tells the file's name, kind and size.
   The popup's switch for capture tells it the name of the site.
 - The app keeps these cookies encrypted while the download is unfinished, drops them when it is
   done, and never shows them in its window. Their encrypted text can stay in a file beside the
@@ -375,8 +377,10 @@ Good to know:
 
 ### Remove it
 
-Remove the extension on each browser's Extensions page. Uninstalling the app leaves three small
-registry entries behind, one per browser. Each only names a file in
+Remove the extension on each browser's Extensions page. Uninstalling the app leaves its folder
+`%APPDATA%\download-manager` behind, with your settings, the list of downloads and the extension;
+delete that folder if you do not want to keep them. The files you downloaded are not in it. The
+uninstaller also leaves three small registry entries, one per browser. Each only names a file in
 `%APPDATA%\download-manager\browser-link`, and none does anything once the app is gone. These
 commands remove them:
 
@@ -748,30 +752,32 @@ app reads the releases without signing in.
 <https://abhijithkm.space/new-download-manager/> is the page where people download the installer
 and read how to set the app up. It is the GitHub Pages site of this repository.
 
-Its files are in `website`: `index.html`, `styles.css` and the pictures in `website/assets`. As
-it stands there, the page names no version, and its download button leads to the
+Its files are in `website`: `index.html`, `styles.css`, `script.js` (the small demo of the video
+button, and nothing else) and the pictures in `website/assets`. As it stands there, the page names
+no version, and its download button leads to the
 [latest release](https://github.com/abhijithkm/new-download-manager/releases/latest).
 
 The build, `scripts/build-website.mjs`, copies `website` to a folder of its own, asks GitHub for
 the newest release, and fills in what the page shows of it: the installer's own address for the
 download button, the file's name, the version, the size, the date, and the SHA-256 when the
-release states one. When it cannot read the release, or the page has no place for these, it stops
-with the reason and leaves no page behind.
+release states one. When it cannot read the release, or cannot fill the page, it stops with the
+reason, and nothing is published.
 
 The workflow `.github/workflows/website.yml`, named Website, runs the build and publishes the
 result. It runs on a push to `main` that changes `website`, the build script or the workflow
-itself, when a release is published, and when it is started by hand.
+itself, when a release is published, and when it is started by hand. Only `main` may publish, and
+the run of a release is on its tag, so that run only starts the workflow once more on `main`.
 
 To look at the page on this computer, build it from the answer of GitHub that is kept for the
 tests. That build asks GitHub nothing:
 
 ```powershell
-node scripts/build-website.mjs --release tests/fixtures/website/release-latest.json
+node scripts/build-website.mjs --release tests/fixtures/latest-release.json
 ```
 
 Then open `dist/website/index.html` in a browser. Without `--release` the build asks GitHub, and
 `--out <folder>` names another folder. It empties that folder first, and refuses one that has
-files it did not write itself.
+files it did not write itself, and `dist` with the installers.
 
 The page loads nothing from other servers: no fonts, scripts, pictures or counters. Its links to
 GitHub are links only. The tests in `tests/main/website-page.test.ts` hold it to that, and
