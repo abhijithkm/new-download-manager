@@ -4,7 +4,6 @@
 // pages that are wrong: a check that sees nothing would pass every page, and nobody would
 // notice.
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -74,15 +73,16 @@ function isCanonical(link: Element): boolean {
 
 /**
  * What is wrong with the address of a file of the page, or null. It is written from the
- * place of the file that names it, never from the root of the site, and the file is there.
+ * place of the file that names it, never from the root of the site, and the file is there
+ * under that very name: Windows does not mind other capitals, but GitHub Pages does.
  */
 function wrongFile(folder: string, holder: string, address: string): string | null {
   if (SCHEME.test(address)) return 'is not a file of the page'
   if (/^[/\\]/.test(address)) return 'starts at the root of the site'
   const path = decodeURIComponent(address.replace(/[?#].*$/, ''))
-  const file = resolve(folder, dirname(holder), path)
-  if (relative(folder, file).startsWith('..')) return "leads out of the page's folder"
-  return existsSync(file) && statSync(file).isFile() ? null : 'is not there'
+  const file = relative(folder, resolve(folder, dirname(holder), path))
+  if (file.startsWith('..')) return "leads out of the page's folder"
+  return filesOf(folder).includes(file.split(sep).join('/')) ? null : 'is not there'
 }
 
 /** The addresses a stylesheet loads: every url(...) and every @import. Comments load nothing. */
@@ -444,6 +444,12 @@ describe('the checks of the page', () => {
       loadProblems,
       '<img src="assets/none.png">',
       /src assets\/none\.png is not there/
+    ],
+    [
+      'a picture that is named in other capitals than its file',
+      loadProblems,
+      { 'index.html': page('<img src="assets/A.png">'), 'assets/a.png': PICTURE },
+      /src assets\/A\.png is not there/
     ],
     [
       'a picture outside the folder',
