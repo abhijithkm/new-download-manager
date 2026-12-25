@@ -3,216 +3,918 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Download Manager: faster downloads for Windows</title>
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#eef2fb" />
+    <title>Download Manager: faster downloads for Windows, video too</title>
     <meta
       name="description"
-      content="A free download manager for Windows 10 and 11. It splits each file into several connections, keeps a queue, and puts a Download video button on the video players in your browser."
+      content="A free download manager for Windows 10 and 11. It fetches files over several connections at once, keeps a queue, and puts a Download video button on video players."
     />
     <link rel="canonical" href="https://abhijithkm.space/new-download-manager/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Download Manager" />
+    <meta property="og:title" content="Faster downloads for Windows. Video too." />
+    <meta
+      property="og:description"
+      content="A free download manager for Windows 10 and 11. It fetches files over several connections at once, keeps a queue, and puts a Download video button on video players."
+    />
     <meta property="og:url" content="https://abhijithkm.space/new-download-manager/" />
     <meta
       property="og:image"
-      content="https://abhijithkm.space/new-download-manager/assets/icon.svg"
+      content="https://abhijithkm.space/new-download-manager/assets/social.png"
     />
-    <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Download Manager. Faster downloads for Windows. Video too. Beside the words, a drawn video player with the Download video button."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="assets/icon.png" type="image/png" sizes="96x96" />
+    <link rel="icon" href="assets/icon.svg" type="image/svg+xml" sizes="any" />
+    <link rel="apple-touch-icon" href="assets/touch-icon.png" sizes="180x180" />
     <link rel="stylesheet" href="styles.css" />
+    <script>
+      document.documentElement.className = 'js'
+    </script>
+    <script src="script.js" defer onerror="document.documentElement.className = ''"></script>
   </head>
   <body>
     <!--
-      A plain stand-in for the designed page, which replaces this file. It has the approved
-      outline, the words to start from, and every marker that the build fills in:
-
-        <a data-release="installer" href=".../releases/latest">   a download link
-        <span data-release="version" hidden></span>               the place for a fact
-        <p data-release-shown hidden>                             text that needs the facts
-
-      scripts/build-website.mjs fills them in. tests/main/website-page.test.ts judges the page.
+      The places marked data-release are filled in by scripts/build-website.mjs from the newest
+      release. As it stands here the page is right too: the button leads to the newest release,
+      and no version, size, date or checksum is shown.
     -->
-    <header>
+    <a class="skip" href="#main">Skip to the content</a>
+
+    <svg class="sprite" aria-hidden="true" focusable="false" width="0" height="0">
+      <symbol id="i-mark" viewBox="192 192 640 640">
+        <g
+          fill="none"
+          stroke="currentColor"
+          stroke-width="96"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M336 260l176 176 176-176" opacity="0.6" />
+          <path d="M336 444l176 176 176-176" />
+          <path d="M320 764h384" />
+        </g>
+      </symbol>
+      <symbol id="i-video" viewBox="0 0 24 24">
+        <g
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect x="3" y="4" width="18" height="16" rx="2.5" />
+          <path d="M8 4v16M16 4v16M3 9.5h5M3 14.5h5M16 9.5h5M16 14.5h5" />
+        </g>
+      </symbol>
+      <symbol id="i-music" viewBox="0 0 24 24">
+        <g
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M9 18V6l10-2v12" />
+          <circle cx="6.5" cy="18" r="2.5" />
+          <circle cx="16.5" cy="16" r="2.5" />
+        </g>
+      </symbol>
+      <symbol id="i-documents" viewBox="0 0 24 24">
+        <g
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M7 3h7l4 4v14H7z" />
+          <path d="M14 3v4h4M10 12.5h5M10 16.5h5" />
+        </g>
+      </symbol>
+      <symbol id="i-programs" viewBox="0 0 24 24">
+        <g
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect x="3" y="5" width="18" height="14" rx="2.5" />
+          <path d="M3 9.5h18" />
+        </g>
+      </symbol>
+      <symbol id="i-archives" viewBox="0 0 24 24">
+        <g
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect x="3" y="4" width="18" height="5" rx="1.5" />
+          <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" />
+        </g>
+      </symbol>
+      <symbol id="i-more" viewBox="0 0 24 24">
+        <g fill="currentColor">
+          <circle cx="5" cy="12" r="1.6" />
+          <circle cx="12" cy="12" r="1.6" />
+          <circle cx="19" cy="12" r="1.6" />
+        </g>
+      </symbol>
+    </svg>
+
+    <header class="top wrap">
       <p class="brand">
-        <img src="assets/icon.svg" alt="" width="32" height="32" />
+        <span class="app-icon" aria-hidden="true"
+          ><svg width="22" height="22"><use href="#i-mark" /></svg
+        ></span>
         Download Manager
       </p>
-      <a href="https://github.com/abhijithkm/new-download-manager">GitHub</a>
+      <a class="top-link" href="https://github.com/abhijithkm/new-download-manager">GitHub</a>
     </header>
 
-    <main>
-      <h1>Faster downloads for Windows. Video too.</h1>
-      <p>
-        A free download manager for Windows 10 and 11. It splits each file into several connections,
-        keeps a queue, and puts a Download video button on the video players in your browser.
-      </p>
-      <p>
-        <a
-          class="button"
-          data-release="installer"
-          href="https://github.com/abhijithkm/new-download-manager/releases/latest"
-          >Download for Windows</a
-        >
-      </p>
-      <p>
-        <span data-release-shown hidden
-          >Version <span data-release="version" hidden></span> ·
-          <span data-release="size" hidden></span> · </span
-        >Windows 10 and 11, 64-bit
-      </p>
-      <p class="small">Free for personal use. No account, no ads.</p>
-
-      <section aria-labelledby="what">
-        <h2 id="what">What it does</h2>
-        <h3>Faster downloads</h3>
-        <p>
-          Each download is split into up to 16 connections, 8 at first. Up to 10 downloads run at
-          the same time; the rest wait in a queue. A download continues after a pause or a restart.
-        </p>
-        <h3>Video from web pages</h3>
-        <p>
-          A Download video button appears on video players. Choose a quality; the video arrives as
-          one MP4 file. Protected (DRM) and live video cannot be downloaded.
-        </p>
-        <h3>Browser capture</h3>
-        <p>
-          The downloads you start in Chrome, Edge or Brave go to the app. You choose which file
-          types stay with the browser.
-        </p>
-        <h3>Speed limit and schedule</h3>
-        <p>
-          Set a speed limit. Mark downloads "Download later" and give them hours to run. The app can
-          shut the computer down when all is done.
-        </p>
-        <h3>Folders by type</h3>
-        <p>Finished files are sorted into Video, Music, Documents, Programs and Archives.</p>
-      </section>
-
-      <section aria-labelledby="install">
-        <h2 id="install">Install in 3 steps</h2>
-        <ol>
-          <li>
+    <main id="main">
+      <section class="hero wrap" aria-labelledby="title">
+        <div class="hero-text">
+          <h1 id="title">
+            <span>Faster downloads</span> <span>for Windows.</span> <span>Video too.</span>
+          </h1>
+          <p class="lede">
+            A free download manager for Windows 10 and 11. It fetches files over several connections
+            at once, keeps a queue, and puts a Download video button on the video players in your
+            browser.
+          </p>
+          <p class="phone-note">
+            <strong>For Windows PCs, not for phones.</strong> Open this page on your PC to install
+            the app.
+          </p>
+          <div class="get">
             <a
+              class="download"
               data-release="installer"
               href="https://github.com/abhijithkm/new-download-manager/releases/latest"
-              >Download the installer</a
-            >.
-          </li>
-          <li>
-            Run it. Windows shows "Windows protected your PC" because the installer is not signed:
-            choose <strong>More info</strong>, then <strong>Run anyway</strong>.
-          </li>
-          <li>
-            The app opens. It is installed for you only and has a shortcut on the desktop and in the
-            Start menu.
-          </li>
-        </ol>
-        <p>
-          For the careful reader: each release lists the SHA-256 of its installer. In PowerShell,
-          <code>Get-FileHash</code> prints the SHA-256 of the file you downloaded, to compare the
-          two.
-        </p>
-        <div data-release-shown hidden>
-          <p>
-            The SHA-256 of <span data-release="file" hidden></span>, released on
-            <time data-release="date" hidden></time>:
-          </p>
-          <p><code data-release="sha256" hidden></code></p>
-          <p>This command prints the SHA-256 of the file you downloaded:</p>
-          <p>
-            <code>Get-FileHash .\<span data-release="file" hidden></span></code>
-          </p>
+            >
+              <svg width="22" height="22" aria-hidden="true"><use href="#i-mark" /></svg>
+              Download for Windows
+            </a>
+            <p class="facts">
+              <span data-release-shown hidden
+                >Version <span data-release="version" hidden></span> ·
+                <span data-release="size" hidden></span> ·
+              </span>
+              Windows 10 and 11, <span class="one">64-bit</span>
+            </p>
+          </div>
+          <p class="fine">Free for personal use. No account, no ads.</p>
+        </div>
+
+        <figure class="demo" id="demo" data-state="open">
+          <figcaption class="demo-note" id="demo-note">
+            <span class="nojs-only"
+              >A drawing: the Download video button on a video player with its list of qualities
+              open, and the chosen video arriving in the app’s list.</span
+            >
+            <span class="js-only"
+              ><strong>Try the demo.</strong>
+              <span class="with-pointer">Point at the video, press</span
+              ><span class="with-touch">Press</span> Download video, then choose a quality. Nothing
+              is downloaded.</span
+            >
+          </figcaption>
+          <div class="demo-stage" inert>
+            <div class="browser">
+              <div class="browser-bar" aria-hidden="true">
+                <span class="browser-nav"></span>
+                <span class="browser-address">videos.example/walk-in-the-hills</span>
+                <span class="browser-ext"
+                  ><svg width="12" height="12"><use href="#i-mark" /></svg
+                ></span>
+              </div>
+              <div class="browser-page">
+                <div class="player" id="demo-player">
+                  <div class="player-picture" aria-hidden="true">
+                    <svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice">
+                      <defs>
+                        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0" stop-color="#9fcdf2" />
+                          <stop offset="0.62" stop-color="#dcebf3" />
+                          <stop offset="1" stop-color="#f3efdf" />
+                        </linearGradient>
+                        <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0" stop-color="#0b1220" stop-opacity="0" />
+                          <stop offset="1" stop-color="#0b1220" stop-opacity="0.82" />
+                        </linearGradient>
+                      </defs>
+                      <rect width="640" height="360" fill="url(#sky)" />
+                      <circle cx="486" cy="96" r="30" fill="#fff8e0" opacity="0.9" />
+                      <g fill="#ffffff" opacity="0.92">
+                        <path
+                          d="M92 118a16 16 0 0 1 30-8 20 20 0 0 1 38 6 13 13 0 0 1 2 26H98a12 12 0 0 1-6-24z"
+                        />
+                        <path
+                          d="M318 82a11 11 0 0 1 21-5 14 14 0 0 1 26 4 9 9 0 0 1 1 18h-44a8 8 0 0 1-4-17z"
+                        />
+                      </g>
+                      <path
+                        d="M0 222l58-26 44 20 70-38 62 34 54-22 76 30 84-40 70 30 60-22 62 26v146H0z"
+                        fill="#b6c8de"
+                      />
+                      <path
+                        d="M0 250c80-30 150-34 236-12s150 20 226-4 120-22 178-6v132H0z"
+                        fill="#9db9c8"
+                      />
+                      <path d="M0 276c90-26 190-30 300-10s230 16 340-14v108H0z" fill="#8fbf9c" />
+                      <path d="M0 304c120-30 260-26 380-8s190 10 260-6v70H0z" fill="#6fa884" />
+                      <path
+                        d="M250 360c20-22 70-30 120-34s96-10 104-26"
+                        fill="none"
+                        stroke="#e7dcc0"
+                        stroke-width="5"
+                        stroke-linecap="round"
+                        opacity="0.7"
+                      />
+                      <g fill="#2f6b4c">
+                        <path d="M84 300l10-34 10 34zM112 306l8-28 8 28zM142 298l9-30 9 30z" />
+                        <path d="M498 292l9-32 9 32zM526 298l8-26 8 26zM566 290l10-36 10 36z" />
+                      </g>
+                      <rect y="250" width="640" height="110" fill="url(#shade)" />
+                    </svg>
+                    <div class="player-controls">
+                      <span class="player-play"></span>
+                      <span class="player-time">1:12 / 4:38</span>
+                      <span class="player-bar"><span></span></span>
+                    </div>
+                  </div>
+
+                  <div class="dv">
+                    <button
+                      class="dv-button"
+                      id="dv-button"
+                      type="button"
+                      aria-expanded="true"
+                      aria-describedby="demo-note"
+                    >
+                      Download video
+                    </button>
+                    <div class="dv-list" id="dv-list">
+                      <p class="dv-title">Walk in the hills</p>
+                      <button class="dv-row is-preferred" type="button">1080p · MP4 · 58 MB</button>
+                      <button class="dv-row" type="button">720p · MP4 · 31 MB</button>
+                      <button class="dv-row" type="button">480p · MP4 · 17 MB</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="dm" id="demo-app">
+              <div class="dm-head">
+                <span class="app-icon small" aria-hidden="true"
+                  ><svg width="18" height="18"><use href="#i-mark" /></svg
+                ></span>
+                <p>
+                  <span class="dm-app">Download manager</span>
+                  <span class="dm-status" id="demo-active">1 active</span>
+                </p>
+              </div>
+              <ul class="dm-rows" id="demo-rows" aria-label="The app’s list of downloads">
+                <li class="dm-row">
+                  <span class="dm-tile tile-documents" aria-hidden="true"
+                    ><svg width="18" height="18"><use href="#i-documents" /></svg
+                  ></span>
+                  <div class="dm-text">
+                    <div class="dm-name">course-notes.pdf</div>
+                    <div class="dm-facts">4.8 MB · saved to Documents</div>
+                  </div>
+                  <span class="dm-pill pill-done">Done</span>
+                  <span class="dm-more" aria-hidden="true"
+                    ><svg width="18" height="18"><use href="#i-more" /></svg
+                  ></span>
+                </li>
+                <li class="dm-row" id="demo-row">
+                  <span class="dm-tile tile-video" aria-hidden="true"
+                    ><svg width="18" height="18"><use href="#i-video" /></svg
+                  ></span>
+                  <div class="dm-text">
+                    <div class="dm-name">Walk in the hills.mp4</div>
+                    <div class="dm-facts">25 MB of 58 MB · 6.4 MB/s · 6 s left · 1 connection</div>
+                    <div class="dm-progress" aria-hidden="true">
+                      <div class="dm-fill" style="width: 43%"></div>
+                    </div>
+                  </div>
+                  <span class="dm-pill pill-running">43%</span>
+                  <span class="dm-more" aria-hidden="true"
+                    ><svg width="18" height="18"><use href="#i-more" /></svg
+                  ></span>
+                </li>
+                <li class="dm-row dm-slot" id="demo-slot" hidden>
+                  <span class="dm-tile" aria-hidden="true"
+                    ><svg width="18" height="18"><use href="#i-video" /></svg
+                  ></span>
+                  <div class="dm-text">The video you choose arrives here.</div>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <p class="visually-hidden" id="demo-status" role="status"></p>
+        </figure>
+
+        <div class="before">
+          <h2>Before you install</h2>
+          <ul>
+            <li>
+              The installer is not signed, so Windows asks before it runs.
+              <a href="#warning-title">See what to click</a>.
+            </li>
+            <li>
+              The video button needs a browser extension that you add by hand.
+              <a href="#connect">See the steps</a>.
+            </li>
+            <li>
+              The app updates itself, unless you switch that off.
+              <a href="#updates-title">See how</a>.
+            </li>
+          </ul>
         </div>
       </section>
 
-      <section aria-labelledby="connect">
-        <h2 id="connect">Connect Chrome, Edge or Brave</h2>
-        <p>
-          The extension is in no browser store. You load it by hand, in each browser you use.
-          Install the app and start it once. Then:
-        </p>
-        <ol>
-          <li>
-            In the app, open <strong>Settings</strong>, go to <strong>Browser link</strong> and
-            click <strong>Show extension folder</strong>. The folder is
-            <code>%APPDATA%\download-manager\extension</code>.
-          </li>
-          <li>
-            In the browser, open the Extensions page: <code>chrome://extensions</code>,
-            <code>edge://extensions</code> or <code>brave://extensions</code>.
-          </li>
-          <li>Switch on <strong>Developer mode</strong>.</li>
-          <li>Click <strong>Load unpacked</strong> and pick that folder.</li>
-          <li>
-            Back in the app, <strong>Browser link</strong> says <strong>Connected</strong> for that
-            browser. If it says <strong>Not connected</strong>, restart the browser. If it says
-            <strong>Not linked</strong>, click <strong>Repair browser link</strong>.
-          </li>
-          <li>
-            Reload the pages that were already open. The <strong>Download video</strong> button
-            comes only to pages loaded after the extension.
-          </li>
-        </ol>
-        <p>
-          After an update of the app, the extension's popup shows
-          <strong>Reload the extension</strong>: click it, and then reload the pages that were open.
-          The extension does not run in private windows.
-        </p>
+      <section class="app-shot wrap" aria-label="The app">
+        <figure class="shot">
+          <picture class="pic pic-main">
+            <source
+              media="(max-width: 640px)"
+              srcset="assets/app-main-phone.webp"
+              width="836"
+              height="710"
+            />
+            <img
+              src="assets/app-main.webp"
+              alt="The Download Manager window with its list of downloads. Some are running with 8 connections each, one is paused and two are done."
+              width="1180"
+              height="900"
+            />
+          </picture>
+          <figcaption>
+            The main window. The downloads in the list are samples.
+            <a class="whole" href="assets/app-main.webp">See the whole window</a>
+          </figcaption>
+        </figure>
       </section>
 
-      <section aria-labelledby="questions">
-        <h2 id="questions">Questions</h2>
-        <h3>Is it free?</h3>
-        <p>Yes. It is free for personal use. There is no account and there are no ads.</p>
-        <h3>Why does Windows warn me?</h3>
-        <p>
-          The installer is not signed, so Windows SmartScreen shows "Windows protected your PC".
-          Choose More info, then Run anyway. Each release lists the SHA-256 of its installer, to
-          compare with the file you downloaded.
+      <section class="section wrap" aria-labelledby="what">
+        <h2 id="what">What it does</h2>
+
+        <div class="ledger">
+          <article class="entry">
+            <div class="entry-text">
+              <h3>Faster downloads</h3>
+              <p>
+                A file is split over up to 16 connections, 8 at first. Up to 10 downloads run at the
+                same time, 3 at first; the rest wait in a queue. A download continues after a pause
+                or a restart of the app, if the server allows it.
+              </p>
+            </div>
+            <figure class="entry-figure">
+              <span class="pic pic-row">
+                <img
+                  src="assets/app-row.webp"
+                  alt="One download in the list: field-recordings-2026.zip, 1.4 GB of 2.3 GB at 5.8 MB/s, 3 minutes left, 8 connections."
+                  width="618"
+                  height="78"
+                  loading="lazy"
+                />
+              </span>
+            </figure>
+          </article>
+
+          <article class="entry">
+            <div class="entry-text">
+              <h3>Video from web pages</h3>
+              <p>
+                A Download video button appears on video players. Choose a quality; the video
+                arrives as one MP4 file. Protected (DRM) and live video cannot be downloaded.
+              </p>
+              <p>
+                No button on a player? Click the extension’s button and choose
+                <strong>Find video on this page</strong>.
+              </p>
+            </div>
+            <figure class="entry-figure">
+              <picture class="pic">
+                <source
+                  media="(max-width: 640px)"
+                  srcset="assets/video-list-phone.webp"
+                  width="704"
+                  height="440"
+                />
+                <img
+                  src="assets/video-list.webp"
+                  alt="A video player in a web page. The Download video button is in its top right corner, and the list under it offers three qualities: 1080p, 720p and 480p, each as MP4 with its size."
+                  width="650"
+                  height="325"
+                  loading="lazy"
+                />
+              </picture>
+              <figcaption>The real button and its list, on a sample page.</figcaption>
+            </figure>
+          </article>
+
+          <article class="entry">
+            <div class="entry-text">
+              <h3>Browser capture</h3>
+              <p>
+                While the app runs, the downloads you start in Chrome, Edge or Brave go to it. Some
+                stay with the browser, and you choose which file types do.
+              </p>
+            </div>
+            <figure class="entry-figure">
+              <span class="pic pic-popup">
+                <img
+                  src="assets/popup.webp"
+                  alt="The extension’s small window. It says Connected to Download Manager. Below are a ticked box, Capture downloads from videos.example, and a button, Find video on this page."
+                  width="300"
+                  height="145"
+                  loading="lazy"
+                />
+              </span>
+              <figcaption>
+                The extension’s small window, opened from the browser’s toolbar.
+              </figcaption>
+            </figure>
+          </article>
+
+          <article class="entry">
+            <div class="entry-text">
+              <h3>Speed limit and schedule</h3>
+              <p>
+                Set a speed limit. Mark downloads “Download later” and give them hours to run. The
+                app can shut the computer down when all is done.
+              </p>
+            </div>
+            <figure class="entry-figure">
+              <picture class="pic">
+                <source
+                  media="(max-width: 640px)"
+                  srcset="assets/settings-limits-phone.webp"
+                  width="760"
+                  height="380"
+                />
+                <img
+                  src="assets/settings-limits.webp"
+                  alt="The app’s settings: a speed limit of 2048 KB/s, and a schedule for Monday to Friday, from 1 to 7 in the morning."
+                  width="900"
+                  height="604"
+                  loading="lazy"
+                />
+              </picture>
+              <figcaption>
+                In Settings you choose the speed limit, the days, and the start and stop time.
+              </figcaption>
+            </figure>
+          </article>
+
+          <article class="entry">
+            <div class="entry-text">
+              <h3>Folders by type</h3>
+              <p>
+                Finished files are sorted into Video, Music, Documents, Programs and Archives.
+                Everything else goes to Other.
+              </p>
+            </div>
+            <figure class="entry-figure">
+              <ul class="kinds" aria-label="The five kinds of file">
+                <li>
+                  <span class="dm-tile tile-video" aria-hidden="true"
+                    ><svg width="18" height="18"><use href="#i-video" /></svg
+                  ></span>
+                  Video
+                </li>
+                <li>
+                  <span class="dm-tile tile-music" aria-hidden="true"
+                    ><svg width="18" height="18"><use href="#i-music" /></svg
+                  ></span>
+                  Music
+                </li>
+                <li>
+                  <span class="dm-tile tile-documents" aria-hidden="true"
+                    ><svg width="18" height="18"><use href="#i-documents" /></svg
+                  ></span>
+                  Documents
+                </li>
+                <li>
+                  <span class="dm-tile tile-programs" aria-hidden="true"
+                    ><svg width="18" height="18"><use href="#i-programs" /></svg
+                  ></span>
+                  Programs
+                </li>
+                <li>
+                  <span class="dm-tile tile-archives" aria-hidden="true"
+                    ><svg width="18" height="18"><use href="#i-archives" /></svg
+                  ></span>
+                  Archives
+                </li>
+              </ul>
+            </figure>
+          </article>
+        </div>
+      </section>
+
+      <section class="section wrap" id="install" aria-labelledby="install-title">
+        <h2 id="install-title">Install in 3 steps</h2>
+        <p class="section-lead">
+          For Windows 10 and 11, <span class="one">64-bit</span>. It installs for you only, needs no
+          administrator and nothing else on the computer.
         </p>
-        <h3>Which videos can it download?</h3>
-        <p>
-          Videos that play in a web page: you choose a quality, and the video arrives as one MP4
-          file. Protected (DRM) video and live video are refused. A video behind a login needs the
-          switch "Use my login on this site" in the extension's popup, which is off at first.
+
+        <ol class="steps">
+          <li class="step">
+            <div class="step-text">
+              <h3>Download the installer</h3>
+              <p>
+                <span data-release-shown hidden
+                  >The file is <span class="file" data-release="file" hidden></span>,
+                  <span data-release="size" hidden></span>, released
+                  <time data-release="date" hidden></time>.
+                </span>
+                The button always gives the newest release.
+              </p>
+              <p>
+                If your browser asks whether to keep the file, choose <strong>Keep</strong>. It asks
+                because few people have downloaded it yet.
+              </p>
+              <p>
+                <a
+                  class="download quiet"
+                  data-release="installer"
+                  href="https://github.com/abhijithkm/new-download-manager/releases/latest"
+                  >Download for Windows</a
+                >
+              </p>
+            </div>
+            <aside class="side" aria-labelledby="check-title">
+              <h4 id="check-title">If you want to check the file first</h4>
+              <p>
+                Each release lists the <span class="one">SHA-256</span> of its installer. Open
+                PowerShell in the folder with the file, and this prints the
+                <span class="one">SHA-256</span> of what you downloaded. The two must be the same;
+                capital and small letters make no difference.
+              </p>
+              <pre
+                class="code"
+                data-release-shown
+                hidden
+              ><code>Get-FileHash .\<span data-release="file" hidden></span></code></pre>
+              <pre
+                class="code when-empty"
+              ><code>Get-FileHash .\download-manager-<var>version</var>-setup.exe</code></pre>
+              <p class="sha" data-release-shown hidden>
+                <span class="sha-label"><span class="one">SHA-256</span> of this release</span>
+                <code data-release="sha256" hidden></code>
+              </p>
+            </aside>
+          </li>
+
+          <li class="step">
+            <div class="step-text">
+              <h3 id="warning-title">Run it, and answer the Windows warning</h3>
+              <p>
+                The installer is not signed, so Windows SmartScreen shows “Windows protected your
+                PC”. Choose <strong>More info</strong>, then <strong>Run anyway</strong>.
+              </p>
+            </div>
+            <figure class="side scheme-figure">
+              <div class="warn-pair" aria-hidden="true">
+                <div class="warn">
+                  <p class="warn-title">Windows protected your PC</p>
+                  <span class="bar w80"></span>
+                  <span class="bar w60"></span>
+                  <p class="warn-link"><u>More info</u><span class="when">first</span></p>
+                  <p class="warn-buttons"><span class="warn-button">Don’t run</span></p>
+                </div>
+                <div class="warn">
+                  <p class="warn-title">Windows protected your PC</p>
+                  <span class="bar w80"></span>
+                  <span class="bar w60"></span>
+                  <span class="bar w40"></span>
+                  <p class="warn-buttons">
+                    <span class="when">then</span>
+                    <span class="warn-button is-it">Run anyway</span>
+                    <span class="warn-button">Don’t run</span>
+                  </p>
+                </div>
+              </div>
+              <figcaption>
+                A drawing of the warning, not a screenshot. First More info, then Run anyway.
+              </figcaption>
+            </figure>
+          </li>
+
+          <li class="step">
+            <div class="step-text">
+              <h3>The app opens</h3>
+              <p>
+                It is installed for you only. It has a shortcut on the desktop and in the Start
+                menu.
+              </p>
+              <p>
+                Closing the window keeps the app running, with an icon beside the clock, perhaps
+                behind the small arrow. To quit, right-click that icon and choose
+                <strong>Quit</strong>.
+              </p>
+              <p>
+                For the video button and browser capture,
+                <a href="#connect">connect your browser</a> next.
+              </p>
+            </div>
+            <aside class="side" aria-labelledby="updates-title">
+              <h4 id="updates-title">It keeps itself up to date</h4>
+              <p>
+                The app looks for a newer version 10 seconds after it starts and every 6 hours. It
+                downloads it in the background and installs it when you quit the app. To stop this,
+                switch off <strong>Update automatically</strong> in Settings. The video engine
+                inside the app, yt-dlp, updates itself once a week; that has no switch.
+              </p>
+            </aside>
+          </li>
+        </ol>
+      </section>
+
+      <section class="section wrap" id="connect" aria-labelledby="connect-title">
+        <h2 id="connect-title">Connect Chrome, Edge or Brave</h2>
+        <p class="section-lead">
+          The Download video button and browser capture need the app’s extension. It is in no
+          browser store, so you load it by hand. Without it the app works too: click
+          <strong>Add URL</strong> and paste the address of a file, or of a page with a video.
         </p>
-        <h3>Does it update itself?</h3>
-        <p>
-          Yes. It looks for a newer version 10 seconds after it starts and every 6 hours, downloads
-          it in the background and installs it when you quit the app. You can switch off "Update
-          automatically" in Settings.
+        <p class="section-lead">
+          Install the app and start it once. Then, in each browser you use:
         </p>
-        <h3>What does the extension send to the app?</h3>
-        <p>
-          For a download: the address of the file, the page it came from, and the cookies the
-          browser has for that address. About a video the app is told nothing until you click
-          Download video or Find video on this page. What the extension tells the app stays on your
-          computer. The
-          <a href="https://github.com/abhijithkm/new-download-manager#safety">README</a> lists all
-          of it.
-        </p>
-        <h3>How do I remove it?</h3>
-        <p>
-          Remove the extension on each browser's Extensions page, and uninstall the app. Three small
-          registry entries stay behind, one per browser; none does anything once the app is gone.
-          The
-          <a href="https://github.com/abhijithkm/new-download-manager#remove-it">README</a> has the
-          commands that remove them.
-        </p>
-        <h3>Does it run on Mac, Linux or a phone?</h3>
-        <p>No. It runs on Windows 10 and 11, 64-bit, only.</p>
-        <h3>Can it download torrents?</h3>
-        <p>Not yet.</p>
+
+        <div class="stage">
+          <ol class="stage-steps">
+            <li>
+              In the app, open <strong>Settings</strong>, go to <strong>Browser link</strong> and
+              click <strong>Show extension folder</strong>. The folder is
+              <code>%APPDATA%\download-manager\extension</code>. Explorer opens it: click the empty
+              part of its address line and press <strong>Ctrl+C</strong>.
+            </li>
+          </ol>
+          <figure class="stage-figure">
+            <span class="pic pic-link">
+              <img
+                src="assets/browser-link.webp"
+                alt="Browser link in the app’s settings. Chrome, Edge and Brave are not connected. Below are the extension folder and two buttons: Repair browser link and Show extension folder. The second one is marked with a 1."
+                width="644"
+                height="218"
+                loading="lazy"
+              />
+              <span class="pin" aria-hidden="true"><span class="mark">1</span></span>
+            </span>
+            <figcaption>Settings, Browser link, before a browser is connected.</figcaption>
+          </figure>
+        </div>
+
+        <div class="stage">
+          <ol class="stage-steps" start="2">
+            <li>
+              In the browser, open the Extensions page: <code>chrome://extensions</code>,
+              <code>edge://extensions</code> or <code>brave://extensions</code>. Type the one for
+              your browser in the address bar and press Enter.
+            </li>
+            <li>Switch on <strong>Developer mode</strong>.</li>
+            <li>
+              Click <strong>Load unpacked</strong>, paste the address from step 1 into the box
+              <strong>Folder</strong> with <strong>Ctrl+V</strong>, and click
+              <strong>Select Folder</strong>.
+            </li>
+          </ol>
+          <figure class="stage-figure scheme-figure">
+            <div class="browser ext-scheme" aria-hidden="true">
+              <div class="browser-bar">
+                <span class="browser-nav"></span>
+                <span class="browser-address"><span class="mark">2</span>chrome://extensions</span>
+              </div>
+              <div class="ext-page">
+                <div class="ext-top">
+                  <p class="ext-title">Extensions</p>
+                  <p class="ext-dev">
+                    <span class="mark">3</span>Developer mode <span class="switch"></span>
+                  </p>
+                </div>
+                <div class="ext-tools">
+                  <span class="ext-button is-it"><span class="mark">4</span>Load unpacked</span>
+                  <span class="ext-button ghost"><span class="bar"></span></span>
+                  <span class="ext-button ghost"><span class="bar"></span></span>
+                </div>
+                <div class="ext-card">
+                  <span class="app-icon small"
+                    ><svg width="16" height="16"><use href="#i-mark" /></svg
+                  ></span>
+                  <div>
+                    <p class="ext-name">Download Manager capture</p>
+                    <span class="bar w80"></span>
+                    <span class="bar w40"></span>
+                  </div>
+                  <span class="switch"></span>
+                </div>
+              </div>
+            </div>
+            <figcaption>
+              A drawing of the browser’s Extensions page, not a screenshot. Each browser puts the
+              switch and the button in a slightly different place. After step 4 the extension,
+              Download Manager capture, is in the list.
+            </figcaption>
+          </figure>
+        </div>
+
+        <div class="stage">
+          <ol class="stage-steps" start="5">
+            <li>
+              Back in the app, <strong>Browser link</strong> says <strong>Connected</strong> for
+              that browser. If it says <strong>Not connected</strong>, restart the browser. If it
+              says <strong>Not linked</strong>, click <strong>Repair browser link</strong>.
+            </li>
+            <li>
+              Reload the pages that were already open. The <strong>Download video</strong> button
+              comes only to pages loaded after the extension.
+            </li>
+          </ol>
+          <figure class="stage-figure">
+            <span class="pic pic-connected">
+              <img
+                src="assets/browser-connected.webp"
+                alt="Browser link in the app’s settings. Chrome is now marked Connected. Edge and Brave are not connected."
+                width="520"
+                height="118"
+                loading="lazy"
+              />
+            </span>
+            <figcaption>
+              Settings, Browser link, after the extension was loaded in Chrome.
+            </figcaption>
+          </figure>
+        </div>
+
+        <div class="stage">
+          <div class="know">
+            <h3>Good to know</h3>
+            <ul>
+              <li>
+                The browser warns about extensions loaded in developer mode. That is expected: the
+                extension is not in a store.
+              </li>
+              <li>
+                After an update of the app, click the extension’s button in the browser’s toolbar.
+                Its small window shows <strong>Reload the extension</strong>. Click that, or restart
+                the browser, and then reload the pages that were open.
+              </li>
+              <li>
+                The browser may keep the extension’s button behind its own Extensions button, the
+                puzzle piece.
+              </li>
+              <li>
+                Switch off the extensions of other download managers. Two of them taking the same
+                download get in each other’s way.
+              </li>
+              <li>The extension does not run in private windows.</li>
+            </ul>
+          </div>
+          <figure class="stage-figure">
+            <span class="pic pic-popup">
+              <img
+                src="assets/popup-reload.webp"
+                alt="The extension’s small window. It says: The extension was updated. Reload it to use the new version. Below is the button Reload the extension."
+                width="300"
+                height="192"
+                loading="lazy"
+              />
+            </span>
+            <figcaption>The extension’s small window after an update of the app.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section wrap" id="questions" aria-labelledby="questions-title">
+        <h2 id="questions-title">Questions</h2>
+        <div class="qa">
+          <div>
+            <h3>Is it free?</h3>
+            <p>
+              Yes. It is free for personal use. It has no account and no ads. The code is public on
+              GitHub.
+            </p>
+          </div>
+          <div>
+            <h3>Why does Windows warn me?</h3>
+            <p>
+              The installer is not signed: it carries no certificate that names its publisher.
+              Windows SmartScreen then shows “Windows protected your PC”: choose More info, then Run
+              anyway. Each release lists the
+              <span class="one">SHA-256</span> of its installer, so you can
+              <a href="#check-title">check your file</a>.
+            </p>
+          </div>
+          <div>
+            <h3>Which videos can it download?</h3>
+            <p>
+              It was tested with sample media, not against a list of sites, so no site is promised.
+              Protected (DRM) video and live video are refused. A video behind a login needs the
+              switch <strong>Use my login on this site</strong> in the extension’s small window; it
+              is off at first.
+            </p>
+          </div>
+          <div>
+            <h3>Does it update itself?</h3>
+            <p>
+              Yes. It looks for a newer version 10 seconds after it starts and every 6 hours,
+              downloads it in the background and installs it when you quit the app. You can switch
+              that off with <strong>Update automatically</strong> in Settings, but not the weekly
+              update of its video engine, yt-dlp.
+            </p>
+          </div>
+          <div>
+            <h3>What does the extension send to the app?</h3>
+            <p>
+              For a download you start in the browser: the file’s address, name, kind and size, the
+              page it came from, and the cookies the browser has for that address. About a video it
+              sends nothing until you click Download video or Find video on this page. All of this
+              goes to the app on your computer.
+              <a href="https://github.com/abhijithkm/new-download-manager#safety"
+                >More about this in the README</a
+              >.
+            </p>
+          </div>
+          <div>
+            <h3>How do I remove it?</h3>
+            <p>
+              Remove the extension on each browser’s Extensions page, and uninstall the app. Your
+              settings and the list of downloads stay in <code>%APPDATA%\download-manager</code>;
+              delete that folder if you do not want them. Three small registry entries stay too, one
+              per browser. They do nothing once the app is gone, and
+              <a href="https://github.com/abhijithkm/new-download-manager#remove-it"
+                >the README has the commands that remove them</a
+              >.
+            </p>
+          </div>
+          <div>
+            <h3>Does it run on Mac, Linux or a phone?</h3>
+            <p>No. It runs on Windows 10 and 11, <span class="one">64-bit</span>, only.</p>
+          </div>
+          <div>
+            <h3>Does it download torrents?</h3>
+            <p>Not yet. The sidebar has a Torrents row, but the app cannot download torrents.</p>
+          </div>
+        </div>
       </section>
     </main>
 
-    <footer>
-      <p>
-        Download Manager includes aria2 (GPL 2 or later), yt-dlp, FFmpeg in the "essentials" build
-        by gyan.dev (GPL 3) and Deno (MIT).
-        <a
-          href="https://github.com/abhijithkm/new-download-manager/blob/main/THIRD-PARTY-NOTICES.md"
-          >Licences of the included programs</a
-        >.
-      </p>
-      <p>Only download what you have the right to.</p>
-      <p>Free for personal use.</p>
+    <footer class="foot">
+      <div class="wrap foot-grid">
+        <div>
+          <p class="brand">
+            <span class="app-icon small" aria-hidden="true"
+              ><svg width="16" height="16"><use href="#i-mark" /></svg
+            ></span>
+            Download Manager
+          </p>
+          <p>Free for personal use. Only download what you have the right to.</p>
+          <p>This page has no tracking and loads nothing from other servers.</p>
+        </div>
+        <div>
+          <p>
+            The app includes aria2 (GPL&nbsp;2 or later), yt-dlp (GPL&nbsp;3 or later), FFmpeg in
+            the “essentials” build by gyan.dev (GPL&nbsp;3) and Deno (MIT).
+          </p>
+          <ul class="foot-links">
+            <li>
+              <a
+                href="https://github.com/abhijithkm/new-download-manager/blob/main/THIRD-PARTY-NOTICES.md"
+                >Licences of the included programs</a
+              >
+            </li>
+            <li>
+              <a href="https://github.com/abhijithkm/new-download-manager">The code on GitHub</a>
+            </li>
+            <li>
+              <a
+                data-release="installer"
+                href="https://github.com/abhijithkm/new-download-manager/releases/latest"
+                >Download for Windows</a
+              >
+            </li>
+          </ul>
+        </div>
+      </div>
     </footer>
   </body>
 </html>
