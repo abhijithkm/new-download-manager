@@ -93,8 +93,15 @@ function cssAddresses(css: string): string[] {
   return [...found].map((match) => match.slice(1).find((part) => part !== undefined) ?? '')
 }
 
+/** The other servers that a script or a stylesheet names. In a comment they are only words. */
+function otherServers(code: string): string[] {
+  const read = code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/\s.*/g, '')
+  return read.match(/(?:(?:https?|wss?):|["'`])\/\/[^\s"'`)]+/gi) ?? []
+}
+
 /** What the page loads: all of it comes from the page's own folder, and is there. */
 function loadProblems(folder: string): string[] {
+  const page = pageOf(folder)
   const problems: string[] = []
   /** `within` is for a drawing or a stylesheet: "#name" is a part of itself and loads nothing. */
   const load = (holder: string, what: string, address: string, within = false): void => {
@@ -105,13 +112,25 @@ function loadProblems(folder: string): string[] {
   const css = (holder: string, text: string): void => {
     for (const address of cssAddresses(text)) load(holder, 'url', address, true)
   }
+  const code = (holder: string, text: string): void => {
+    for (const address of otherServers(text)) {
+      problems.push(`${holder}: names another server: ${address}`)
+    }
+  }
 
-  for (const element of pageOf(folder).querySelectorAll('*')) {
+  // These turn every address, the whole page or a frame elsewhere, past all the checks below.
+  for (const forbidden of ['base', 'meta[http-equiv="refresh" i]', '[srcdoc]']) {
+    if (page.querySelector(forbidden) !== null) {
+      problems.push(`index.html: ${forbidden} is not allowed`)
+    }
+  }
+  for (const element of page.querySelectorAll('*')) {
     const tag = element.localName
     const drawn = element.namespaceURI === 'http://www.w3.org/2000/svg' && tag !== 'a'
     for (const { name, value } of element.attributes) {
       const address = value.trim()
-      if (['src', 'poster', 'background', 'ping'].includes(name)) {
+      if (name === 'style' || name.startsWith('on')) code('index.html', value)
+      if (['src', 'poster', 'background', 'ping', 'action', 'formaction'].includes(name)) {
         load('index.html', name, address)
       } else if (name === 'srcset' || name === 'imagesrcset') {
         for (const one of address.split(',')) load('index.html', name, one.trim().split(/\s+/)[0])
@@ -126,9 +145,11 @@ function loadProblems(folder: string): string[] {
       }
     }
     if (tag === 'style') css('index.html', element.textContent ?? '')
+    if (tag === 'style' || tag === 'script') code('index.html', element.textContent ?? '')
   }
   for (const file of filesOf(folder)) {
     const text = readFileSync(join(folder, file), 'utf8')
+    if (/\.(css|m?js)$/.test(file)) code(file, text)
     if (file.endsWith('.css') || file.endsWith('.svg')) css(file, text)
     if (file.endsWith('.svg')) {
       for (const [, double, single] of text.matchAll(/href\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
@@ -557,6 +578,57 @@ describe('the checks of the page', () => {
       /ping https:\/\/cdn\.example\.com\/count is not a file of the page/
     ],
     [
+      'a form that sends to another server, and a button that does',
+      loadProblems,
+      `<form action="${ELSEWHERE}/a"><button formaction="${ELSEWHERE}/b">Go</button></form>`,
+      /: action https:\/\/cdn\.example\.com\/a is not a[^]*: formaction https:\/\/cdn\.example\.com\/b is/
+    ],
+    [
+      'a base that turns every address of the page to another server',
+      loadProblems,
+      { 'index.html': page('', `<base href="${ELSEWHERE}/">`) },
+      /index\.html: base is not allowed/
+    ],
+    [
+      'a page that sends its reader on to another',
+      loadProblems,
+      { 'index.html': page('', `<meta http-equiv="Refresh" content="0; url=${ELSEWHERE}/">`) },
+      /index\.html: meta\[http-equiv="refresh" i\] is not allowed/
+    ],
+    [
+      'a frame with a page of its own written into it',
+      loadProblems,
+      `<iframe srcdoc="<script src='${ELSEWHERE}/a.js'></script>"></iframe>`,
+      /index\.html: \[srcdoc\] is not allowed/
+    ],
+    [
+      'a script that asks another server',
+      loadProblems,
+      { 'index.html': page('<script src="a.js"></script>'), 'a.js': `fetch('${ELSEWHERE}/a')` },
+      /a\.js: names another server: https:\/\/cdn\.example\.com\/a/
+    ],
+    [
+      'a script in the page that asks another server, without the https',
+      loadProblems,
+      '<script>import("//cdn.example.com/a.js")</script>',
+      /index\.html: names another server: "\/\/cdn\.example\.com\/a\.js/
+    ],
+    [
+      'a script in an attribute that asks another server',
+      loadProblems,
+      `<p onclick="fetch('${ELSEWHERE}/a')">A</p>`,
+      /index\.html: names another server: https:\/\/cdn\.example\.com\/a/
+    ],
+    [
+      'a set of pictures from another server in a stylesheet',
+      loadProblems,
+      {
+        'index.html': page('', '<link rel="stylesheet" href="a.css">'),
+        'a.css': `body { background: image-set("${ELSEWHERE}/a.png" 1x); }`
+      },
+      /a\.css: names another server: https:\/\/cdn\.example\.com\/a\.png/
+    ],
+    [
       'a link to another site',
       linkProblems,
       '<a href="https://example.com/">Elsewhere</a>',
@@ -855,7 +927,9 @@ describe('the checks of the page', () => {
         'assets/icon.svg':
           '<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="tile"/></defs>' +
           '<rect fill="url(#tile)"/><use href="#arrow"/></svg>',
-        'script.js': '',
+        'script.js':
+          '/* As on https://example.com/a. */\nconst half = 1 / 2 // see https://example.com/b\n' +
+          "// and https://example.com/c\nconst text = 'https is not asked'\n",
         'css/a.css':
           '/* not url(https://cdn.example.com/a.png) */\n@import "b.css";\n' +
           'body { background: url("../assets/a.png"); }',
