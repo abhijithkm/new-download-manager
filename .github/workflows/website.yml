@@ -2,7 +2,8 @@
 #
 # The page's source is the folder website/. The build fills in the facts of the newest
 # release: the version, the size, the day, the checksum and the address of the installer.
-# So the page is built again when it changes and when a release is published.
+# So the page is built again when it changes and when a release is published. Only main may
+# deploy, and the run of a release is on its tag: that run starts this workflow again on main.
 # By hand: gh workflow run website.yml --ref main
 name: Website
 
@@ -17,7 +18,8 @@ on:
     types: [published]
   workflow_dispatch:
 
-# The jobs may read the repository. The deploy job alone gets more, below.
+# The jobs may read the repository. Two get other rights, below: the one that starts the
+# workflow again, and the one that deploys.
 permissions:
   contents: read
 
@@ -27,10 +29,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The second run is started by hand, as GitHub sees it, so it does not start a third.
+  again:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start this workflow again on main
+        run: gh workflow run website.yml --ref main --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   build:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     steps:
-      # Always the page of main: a run that a release started would check out the tag.
+      # Always the page of main, also when somebody starts a run on another branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main

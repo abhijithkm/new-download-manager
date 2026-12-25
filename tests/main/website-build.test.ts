@@ -935,15 +935,38 @@ describe('the workflow that publishes the website', () => {
     }
   })
 
-  it('runs one command: the build, into the folder that is published', () => {
-    expect(values('run')).toEqual(['node scripts/build-website.mjs --out _site'])
+  it('runs two commands: itself again on main, and the build into the folder it publishes', () => {
+    expect(values('run')).toEqual([
+      'gh workflow run website.yml --ref main --repo "$GITHUB_REPOSITORY"',
+      'node scripts/build-website.mjs --out _site'
+    ])
     expect(values('path')).toEqual(['_site'])
     expect(workflow()).not.toMatch(/^ *run: *[|>]/m)
   })
 
+  // The run of a release is on its tag, and the environment github-pages takes only main.
+  it('starts again on main for a release, and builds and deploys in every other run', () => {
+    expect(workflow()).toContain(
+      '\n  again:\n' +
+        "    if: github.event_name == 'release'\n" +
+        '    runs-on: ubuntu-latest\n' +
+        '    permissions:\n' +
+        '      actions: write\n' +
+        '    steps:\n'
+    )
+    expect(workflow()).toContain("\n  build:\n    if: github.event_name != 'release'\n")
+    expect(values('if')).toHaveLength(2)
+    expect(values('needs')).toEqual(['build'])
+  })
+
   it('writes nothing of an event into a command or anywhere else', () => {
     const expressions = [...workflow().matchAll(/\$\{\{(.*?)\}\}/g)].map((m) => m[1].trim())
-    expect(expressions).toEqual(['github.token', 'steps.deployment.outputs.page_url'])
+    expect(expressions).toEqual([
+      'github.token',
+      'github.token',
+      'steps.deployment.outputs.page_url'
+    ])
+    expect(values('GH_TOKEN')).toEqual(['${{ github.token }}'])
     expect(values('GITHUB_TOKEN')).toEqual(['${{ github.token }}'])
     expect(values('url')).toEqual(['${{ steps.deployment.outputs.page_url }}'])
   })
@@ -951,7 +974,12 @@ describe('the workflow that publishes the website', () => {
   it('may only read the repository, and the deploy job alone may publish', () => {
     expect(workflow()).toContain('\npermissions:\n  contents: read\n\n')
     const rights = [...workflow().matchAll(/^ +([a-z-]+): (read|write|none)$/gm)].map((m) => m[0])
-    expect(rights).toEqual(['  contents: read', '      pages: write', '      id-token: write'])
+    expect(rights).toEqual([
+      '  contents: read',
+      '      actions: write',
+      '      pages: write',
+      '      id-token: write'
+    ])
     expect(workflow()).toContain(
       '\n  deploy:\n' +
         '    needs: build\n' +
@@ -965,7 +993,7 @@ describe('the workflow that publishes the website', () => {
     expect(workflow()).not.toMatch(/write-all|secrets\./)
   })
 
-  it('builds the page of main without keeping the token, also when a release started it', () => {
+  it('builds the page of main without keeping the token, wherever it was started', () => {
     expect(values('ref')).toEqual(['main'])
     expect(values('persist-credentials')).toEqual(['false'])
   })
