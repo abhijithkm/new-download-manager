@@ -175,6 +175,9 @@ function addressProblems(folder: string): string[] {
     const what = meta.getAttribute('property') ?? meta.getAttribute('name') ?? ''
     named.push([what.toLowerCase(), meta.getAttribute('content')!])
   }
+  for (const tag of ['canonical', 'og:url', 'og:image']) {
+    if (!named.some(([what]) => what === tag)) problems.push(`the page has no ${tag}`)
+  }
   for (const [what, address] of named) {
     if (PAGE_TAGS.includes(what) && address !== ADDRESS) {
       problems.push(`${what} ${address} is not ${ADDRESS}`)
@@ -230,10 +233,17 @@ function weightProblems(folder: string): string[] {
   return bytes < LIMIT ? [] : [`the page weighs ${bytes} bytes, and the limit is ${LIMIT}`]
 }
 
+/** The facts of a release that a page has no place for. A place can be there more than once. */
+function missingPlaces(page: Document): string[] {
+  return PLACES.filter((name) => page.querySelector(`[data-release="${name}"]`) === null).map(
+    (name) => `the page has no place for ${name}`
+  )
+}
+
 /** The page's source: download links to the newest release, and nothing of a release shown. */
 function sourceProblems(folder: string): string[] {
   const page = pageOf(folder)
-  const problems: string[] = []
+  const problems = missingPlaces(page)
   const links = page.querySelectorAll('[data-release="installer"]')
   if (links.length === 0) problems.push('the page has no download link')
   for (const link of links) {
@@ -258,7 +268,7 @@ function sourceProblems(folder: string): string[] {
 /** The built page: download links to the installer itself, and every fact of the release. */
 function builtProblems(folder: string): string[] {
   const page = pageOf(folder)
-  const problems: string[] = []
+  const problems = missingPlaces(page)
   const links = page.querySelectorAll('[data-release="installer"]')
   if (links.length === 0) problems.push('the page has no download link')
   for (const link of links) {
@@ -326,7 +336,7 @@ describe.each<[string, () => string]>([
     expect(linkProblems(folder())).toEqual([])
   })
 
-  it('names no address in full but its own', () => {
+  it('says where it lives, and names no address in full but its own', () => {
     expect(addressProblems(folder())).toEqual([])
   })
 
@@ -629,6 +639,12 @@ describe('the checks of the page', () => {
       /twitter:image assets\/s\.png is not below https:\/\/abhijithkm\.space/
     ],
     [
+      'a page that does not say where it lives, and has no picture for sharing',
+      addressProblems,
+      '<p>A page</p>',
+      /the page has no canonical\nthe page has no og:url\nthe page has no og:image/
+    ],
+    [
       'a page without an h1',
       outlineProblems,
       { 'index.html': page('').replace('<h1>A page</h1>', '') },
@@ -748,6 +764,12 @@ describe('the checks of the page', () => {
       /a text that needs the facts is not hidden: Version/
     ],
     [
+      'a page without a place for the checksum',
+      sourceProblems,
+      `<a data-release="installer" href="${LATEST}">Download</a><code data-relase="sha256"></code>`,
+      /the page has no place for sha256/
+    ],
+    [
       'a built page whose download link still leads to the newest release',
       builtProblems,
       `<a data-release="installer" href="${LATEST}">Download</a>`,
@@ -786,6 +808,12 @@ describe('the checks of the page', () => {
       `<a data-release="installer" href="${INSTALLER}">Download</a>` +
         '<p data-release-shown hidden>Version <span data-release="version">0.4.0</span></p>',
       /a text that needs the facts is hidden: Version 0\.4\.0/
+    ],
+    [
+      'a built page that shows no fact at all',
+      builtProblems,
+      `<a data-release="installer" href="${INSTALLER}">Download</a>`,
+      /no place for version\n.* for size\n.* for date\n.* for sha256\n.* for file/
     ],
     [
       'a built page that still holds the page of the source',
