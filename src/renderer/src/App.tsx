@@ -48,6 +48,8 @@ function App(): React.JSX.Element {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [update, setUpdate] = useState<UpdateStatus | null>(null)
   const [screen, setScreen] = useState<'downloads' | 'settings'>('downloads')
+  /** Whether the Settings screen has its question "Restart and update?" open. */
+  const [updateQuestion, setUpdateQuestion] = useState(false)
   /** Seconds until "shut down when done" fires, or null. */
   const [countdown, setCountdown] = useState<number | null>(null)
 
@@ -127,7 +129,12 @@ function App(): React.JSX.Element {
   // A torrent from outside waits in the main process until no dialog is open. Then it gets an Add
   // dialog of its own, and the next one waits for that to close. Over another dialog it would get
   // a key that was meant for that one, and an Escape would lose the torrent.
-  const mustWait = adding !== null || deleting !== null || restarting !== null || countdown !== null
+  const mustWait =
+    adding !== null ||
+    deleting !== null ||
+    restarting !== null ||
+    updateQuestion ||
+    countdown !== null
   useEffect(() => {
     if (mustWait) return
     const api = window.api
@@ -296,6 +303,7 @@ function App(): React.JSX.Element {
           update={update}
           active={summary.active}
           onChange={saveSettings}
+          onQuestion={setUpdateQuestion}
           onBack={() => setScreen('downloads')}
         />
       )}

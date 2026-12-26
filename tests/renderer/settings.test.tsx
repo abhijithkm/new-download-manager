@@ -120,6 +120,7 @@ function show(
       update={update}
       active={over.active ?? 0}
       onChange={onChange}
+      onQuestion={() => {}}
       onBack={onBack}
     />
   )

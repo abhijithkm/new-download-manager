@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   CalendarClock,
@@ -34,6 +34,8 @@ interface Props {
   active: number
   /** Saves the given settings. Rejects with the reason when a value is refused. */
   onChange(patch: Partial<Settings>): Promise<void>
+  /** Told when the question "Restart and update?" opens, and when it has gone. */
+  onQuestion(open: boolean): void
   onBack(): void
 }
 
@@ -402,12 +404,27 @@ interface UpdatesProps {
   automatic: boolean
   active: number
   onAutomatic(on: boolean): Promise<void>
+  onQuestion(open: boolean): void
 }
 
-function Updates({ update, automatic, active, onAutomatic }: UpdatesProps): React.JSX.Element {
+function Updates({
+  update,
+  automatic,
+  active,
+  onAutomatic,
+  onQuestion
+}: UpdatesProps): React.JSX.Element {
   const [asking, setAsking] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const busy = ['off', 'checking', 'downloading', 'ready'].includes(update.state)
+
+  // The question has also gone when the screen is left with it. A layout effect tells it before
+  // anything else can happen, so no other dialog opens in between.
+  useLayoutEffect(() => {
+    if (!asking) return
+    onQuestion(true)
+    return () => onQuestion(false)
+  }, [asking, onQuestion])
 
   function run(work: () => Promise<void>): void {
     setProblem(null)
@@ -764,6 +781,7 @@ export function SettingsScreen({
   update,
   active,
   onChange,
+  onQuestion,
   onBack
 }: Props): React.JSX.Element {
   const pastMidnight = settings.scheduleStop < settings.scheduleStart
@@ -976,6 +994,7 @@ export function SettingsScreen({
           automatic={settings.autoUpdate}
           active={active}
           onAutomatic={(on) => onChange({ autoUpdate: on })}
+          onQuestion={onQuestion}
         />
       </div>
     </main>

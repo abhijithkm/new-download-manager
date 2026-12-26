@@ -1351,6 +1351,32 @@ describe('opens for a torrent that arrived from outside', () => {
     expect(screen.getByRole('textbox')).toBeInvalid()
   })
 
+  it.each<[string, () => Promise<void>]>([
+    ['on Cancel', () => user.click(screen.getByRole('button', { name: 'Cancel' }))],
+    ['on Escape', () => user.keyboard('{Escape}')],
+    // A screen reader can still press the button behind the question.
+    [
+      'with the Settings screen',
+      () => user.click(screen.getByRole('button', { name: 'Back to downloads' }))
+    ]
+  ])('only when the question "Restart and update?" has closed, %s', async (_name, close) => {
+    const { api, pushOutside } = renderApp([row({ id: 1, fileName: 'a.zip', status: 'running' })], {
+      update: { state: 'ready', newVersion: '0.3.0' }
+    })
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    await user.click(screen.getByRole('button', { name: 'Restart and update' }))
+    const question = screen.getByRole('dialog', { name: 'Restart and update?' })
+    await pushOutside(offer)
+    expect(screen.getAllByRole('dialog')).toEqual([question])
+    expect(within(question).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    expect(api.outsideTorrentShown).not.toHaveBeenCalled()
+    await close()
+    await filesStep()
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(api.outsideTorrentShown).toHaveBeenCalledTimes(1)
+    expect(api.installUpdate).not.toHaveBeenCalled()
+  })
+
   it('only after the shut-down countdown, which keeps the keyboard', async () => {
     const { api, pushCountdown, pushOutside } = renderApp([])
     await screen.findByText('No downloads yet')
