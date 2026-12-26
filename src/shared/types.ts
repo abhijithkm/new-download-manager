@@ -112,6 +112,9 @@ export interface TorrentOffer {
   }[]
 }
 
+/** A torrent that arrived from outside the window. Each opens the Add dialog. */
+export type OutsideTorrent = { offer: TorrentOffer } | { magnet: string }
+
 /** What adding a download answers: the new row's id, or a message to show. */
 export type AddResult =
   | { ok: true; id: number }
