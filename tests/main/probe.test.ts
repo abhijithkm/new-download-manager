@@ -389,6 +389,28 @@ describe('fetchSmall', () => {
     expect(await msToNull(fetchSmall(url, {}, 1000, 200))).toBeLessThan(2000)
   })
 
+  it('waits fifteen seconds, when nothing else is said', async () => {
+    let asked = false
+    const url = await answering(() => (asked = true))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const settled = vi.fn()
+      const answer = fetchSmall(url, {}, 1000)
+      answer.then(settled, settled)
+      const turns = async (count: number): Promise<void> => {
+        for (let i = 0; i < count; i++) await new Promise((resolve) => setImmediate(resolve))
+      }
+      while (!asked) await turns(1)
+      vi.advanceTimersByTime(14_999)
+      await turns(50)
+      expect(settled).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(await answer).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('gives up on a body that does not come in time', async () => {
     const url = await answering((_, res) => void res.write(Buffer.alloc(10)))
     expect(await msToNull(fetchSmall(url, {}, 1000, 200))).toBeLessThan(2000)
