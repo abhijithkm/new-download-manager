@@ -22,10 +22,7 @@ interface AnsweredError {
 /** A call that never went out: the connection was closed before. aria2 knows nothing of it. */
 export class NeverSent extends Error {}
 
-/**
- * The code of the answer to a call aria2 could not read. It does not say which call that was,
- * so every call that waits fails with it, also those that aria2 read and carried out.
- */
+/** The code of the answer to a call aria2 could not read. */
 export const UNREADABLE = -32700
 
 function errorFrom({ code, message }: AnsweredError): Error {
@@ -92,16 +89,15 @@ export function connectAria2Rpc(endpoint: Aria2Endpoint): Promise<Aria2Rpc> {
       } catch {
         return
       }
-      if (typeof message.id === 'number') {
-        const waiting = pending.get(message.id)
+      if (message.id !== undefined) {
+        // A call aria2 could not read, such as one that is too big, is answered without an id.
+        // aria2 answers in the order it was asked: that was the oldest call that waits.
+        const id = message.id ?? pending.keys().next().value
+        const waiting = id !== undefined && pending.get(id)
         if (!waiting) return
-        pending.delete(message.id)
+        pending.delete(id)
         if (message.error) waiting.reject(errorFrom(message.error))
         else waiting.resolve(message.result)
-      } else if (message.id === null && message.error) {
-        // aria2 could not read a request, such as one that is too big, and cannot tell which.
-        // The call behind it gets no other answer: it would wait for ever.
-        failAll(errorFrom(message.error))
       } else if (message.method) {
         const gid = message.params?.[0]?.gid ?? ''
         for (const cb of listeners) cb(message.method, gid)

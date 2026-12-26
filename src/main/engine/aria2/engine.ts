@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readdirSync, readSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { win32 as path } from 'node:path'
 import type { EngineStatus } from '../../../shared/types'
@@ -23,12 +23,14 @@ const MAX_CONNECTIONS = 16
 const STOP_WAIT_MS = 3000
 const STOP_POLL_MS = 50
 const DELETE_TRIES = 5
-const ASK_TRIES = 5
-const ASK_WAIT_MS = 50
 
 const CONTROL_ENDING = controlFileFor('')
+/** As much of a control file as tells which torrent it is for. */
+const CONTROL_HEAD_BYTES = 30
 
 const NOT_RUNNING = 'Download engine is not running'
+const BAD_NAME = 'That file name cannot be used'
+const FAILED = 'Download failed'
 const BAD_TORRENT = 'This torrent cannot be downloaded'
 const FILE_GONE = "This torrent's file is missing. Add the torrent again, then retry this download."
 const NOBODY_SHARES = 'Nobody is sharing this torrent right now. Try again later.'
@@ -145,16 +147,23 @@ function indexOut(dir: string, filePath: string, { single, places }: TorrentJob)
 /**
  * The hash of the torrent a control file belongs to. aria2 writes it at the head: two bytes for
  * the version, four of which the last bit says that a hash follows, four for its length, and the
- * hash. Null for the control file of a plain download, and for one that cannot be read.
+ * hash. Null for the control file of a plain download, and for one that cannot be read. No more
+ * than the head is read: what follows it can be megabytes.
  */
 function torrentOf(controlFile: string): string | null {
+  const head = Buffer.alloc(CONTROL_HEAD_BYTES)
   try {
-    const head = readFileSync(controlFile).subarray(0, 30)
-    if (head.length < 30 || (head.readUInt32BE(2) & 1) === 0) return null
-    return head.readUInt32BE(6) === 20 ? head.toString('hex', 10) : null
+    const file = openSync(controlFile, 'r')
+    try {
+      if (readSync(file, head) < head.length) return null
+    } finally {
+      closeSync(file)
+    }
   } catch {
     return null
   }
+  const named = (head.readUInt32BE(2) & 1) === 1 && head.readUInt32BE(6) === 20
+  return named ? head.toString('hex', 10) : null
 }
 
 /** What tells a torrent's control files from others in its folder. Its places, where known. */
@@ -224,9 +233,8 @@ async function waitUntilStopped(rpc: Aria2Rpc, gid: string): Promise<void> {
     try {
       const { status } = await rpc.call<{ status: string }>('aria2.tellStatus', gid, ['status'])
       if (status !== 'active' && status !== 'waiting') return
-    } catch (err) {
-      // aria2 no longer knows the job, or is gone. An answer to another call says neither.
-      if (codeOf(err) !== UNREADABLE) return
+    } catch {
+      return // aria2 no longer knows the job
     }
     await sleep(STOP_POLL_MS)
   }
@@ -234,10 +242,12 @@ async function waitUntilStopped(rpc: Aria2Rpc, gid: string): Promise<void> {
 
 /** Takes a job out of aria2, whatever became of it, and waits until its files are let go. */
 async function takeOut(rpc: Aria2Rpc, gid: string): Promise<void> {
-  // An error says that the job has finished or is gone, or it was meant for another call. The
-  // wait finds out which: it is over at once when there is nothing left to stop.
-  await rpc.call('aria2.forceRemove', gid).catch(() => {})
-  await waitUntilStopped(rpc, gid)
+  try {
+    await rpc.call('aria2.forceRemove', gid)
+    await waitUntilStopped(rpc, gid)
+  } catch {
+    // Already finished or gone; there is nothing left to stop.
+  }
   rpc.call('aria2.removeDownloadResult', gid).catch(() => {})
 }
 
@@ -301,30 +311,14 @@ export function createAria2Engine(
     }
   }
 
-  /**
-   * Asks what became of a job that has ended. aria2 tells of an end once: a job whose question
-   * failed, with the answer to another call perhaps, would seem to run for ever. So it is asked
-   * a few times, as long as it is the same aria2.
-   */
-  async function askOfEnd(current: Aria2Rpc, gid: string, keys: string[]): Promise<Aria2Status> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await current.call<Aria2Status>('aria2.tellStatus', gid, keys)
-      } catch (err) {
-        if (attempt === ASK_TRIES) throw err
-        await sleep(ASK_WAIT_MS)
-        if (rpc !== current) throw err
-      }
-    }
-  }
-
   /** A search or a job ended. A search is told; a job is reported and forgotten. */
   async function settle(gid: string): Promise<void> {
     const current = rpc
     if (!current) return
     let s: Aria2Status
     try {
-      const ask = (...keys: string[]): Promise<Aria2Status> => askOfEnd(current, gid, keys)
+      const ask = (...keys: string[]): Promise<Aria2Status> =>
+        current.call<Aria2Status>('aria2.tellStatus', gid, keys)
       const { status, infoHash } = await ask('status', 'infoHash')
       // Looked up after a call: a job can end before start() has recorded it.
       const search = [...searches.keys()].find((one) => one.gid === gid)
@@ -574,14 +568,22 @@ export function createAria2Engine(
       const connections = String(
         Math.min(MAX_CONNECTIONS, Math.max(1, Math.round(spec.connections)))
       )
-      const gid = await connected().call<string>('aria2.addUri', [spec.url], {
+      const options = {
         dir: spec.folder,
         out: spec.fileName,
         split: connections,
         'max-connection-per-server': connections,
         continue: spec.continuePartial ? 'true' : 'false',
         header: Object.entries(spec.headers).map(([name, value]) => `${name}: ${value}`)
-      })
+      }
+      const gid = await connected()
+        .call<string>('aria2.addUri', [spec.url], options)
+        .catch((err: unknown) => {
+          if (codeOf(err) !== UNREADABLE) throw err
+          // aria2 cannot read half a character, wherever it stands, and could not the next time.
+          const isTheName = !spec.fileName.isWellFormed()
+          throw new JobRefused(isTheName ? BAD_NAME : FAILED, { cause: err })
+        })
       jobs.set(gid, { filePath: path.join(spec.folder, spec.fileName), totalKnown: false })
       return gid
     },

@@ -7,7 +7,12 @@ import type { TestContext } from 'vitest'
 import { createAria2Engine } from '../../src/main/engine/aria2/engine'
 import type { Aria2Endpoint } from '../../src/main/engine/aria2/process'
 import type { Aria2Rpc } from '../../src/main/engine/aria2/rpc'
-import type { EngineEvent, EngineJobSpec, TorrentJob } from '../../src/main/engine/engine'
+import {
+  JobRefused,
+  type EngineEvent,
+  type EngineJobSpec,
+  type TorrentJob
+} from '../../src/main/engine/engine'
 import { startRangeServer } from '../helpers/range-server'
 import { makeTorrent, type MadeTorrent } from '../helpers/torrent'
 import { ARIA2, filesIn, PATIENCE, startSeeder, startTracker, type Shared } from './torrent-lab'
@@ -54,16 +59,16 @@ function callsFor(id: string, method: string): Call[] {
   return wire.calls.filter((call) => call.method === method && call.params[0] === id)
 }
 
-/** What the plain downloads fetch. Their server sends a million bytes a second. */
-const PLAIN = { 'film.mkv': randomBytes(3000000), 'small.bin': randomBytes(300000) }
+/** What the plain downloads fetch, in three seconds. */
+const PLAIN = randomBytes(3000000)
 
 /** An engine with everything a test needs, and nothing it shares with another test. */
 interface Bench {
   engine: ReturnType<typeof createAria2Engine>
   downloads: string
-  onTestFinished: OnTestFinished
   share(torrent: Shared): Promise<MadeTorrent>
-  startPlain(fileName: keyof typeof PLAIN, folder?: string): Promise<string>
+  /** Starts a plain download, film.mkv in downloads unless told otherwise. */
+  startPlain(over?: Partial<EngineJobSpec>): Promise<string>
   /** A job for the first file of a torrent. */
   torrentJob(
     fileName: string,
@@ -81,10 +86,7 @@ async function openBench(onTestFinished: OnTestFinished): Promise<Bench> {
   const downloads = path.join(root, 'downloads')
   mkdirSync(downloads)
   const tracker = await startTracker()
-  const routes = Object.entries(PLAIN).map(([name, body]) => {
-    return [`/${name}`, { body, throttleBps: 1000000 }]
-  })
-  const server = await startRangeServer(Object.fromEntries(routes))
+  const server = await startRangeServer({ '/film': { body: PLAIN, throttleBps: 1000000 } })
   const engine = createAria2Engine(ARIA2, {
     torrents: { folder: path.join(root, 'data'), onlyThisComputer: true }
   })
@@ -110,14 +112,15 @@ async function openBench(onTestFinished: OnTestFinished): Promise<Bench> {
   return {
     engine,
     downloads,
-    onTestFinished,
     async share(torrent) {
       const seeder = await startSeeder(tracker, [torrent])
       stops.push(seeder.stop)
       return seeder.torrents[0]
     },
-    startPlain: (fileName, folder = downloads) =>
-      engine.start({ ...common, url: server.url(`/${fileName}`), folder, fileName }),
+    startPlain(over) {
+      const film = { url: server.url('/film'), folder: downloads, fileName: 'film.mkv' }
+      return engine.start({ ...common, ...film, ...over })
+    },
     torrentJob(fileName, { bytes, hash }, torrent) {
       const file = path.join(root, `${hash}.torrent`)
       writeFileSync(file, bytes)
@@ -253,7 +256,7 @@ describe.skipIf(!existsSync(ARIA2)).concurrent('a paused torrent', () => {
   it('leaves a paused download in its folder what that needs', async ({ onTestFinished }) => {
     const bench = await openBench(onTestFinished)
     const { engine, downloads } = bench
-    const plain = await bench.startPlain('film.mkv', path.join(downloads, 'Pier'))
+    const plain = await bench.startPlain({ folder: path.join(downloads, 'Pier') })
     await bench.passed(plain, 100000)
     await engine.pause(plain)
     const both = ['Pier\\film.mkv', 'Pier\\film.mkv.aria2']
@@ -281,78 +284,48 @@ describe.skipIf(!existsSync(ARIA2)).concurrent('a paused torrent', () => {
 
     await engine.resume(plain)
     expect(await bench.ended(plain)).toMatchObject({ type: 'done' })
-    expect(readFileSync(path.join(downloads, both[0])).equals(PLAIN['film.mkv'])).toBe(true)
+    expect(readFileSync(path.join(downloads, both[0])).equals(PLAIN)).toBe(true)
   })
 })
 
-describe
-  .skipIf(!existsSync(ARIA2))
-  .concurrent("a call that fails with aria2's answer to another call", () => {
-    /**
-     * Has calls for a job fail so. aria2 cannot read a file name with half a character in it,
-     * and does not say which call it could not read: each that waits fails.
-     */
-    function spoil(
-      { engine, downloads, onTestFinished }: Bench,
-      id: string,
-      hits: (method: string, params: unknown[]) => boolean
-    ): void {
-      const unreadable = {
-        url: 'http://127.0.0.1:9/x',
-        folder: downloads,
-        fileName: 'half a \ud800',
-        connections: 1,
-        headers: {},
-        continuePartial: false,
-        videoFormat: null
-      }
-      function listener(method: string, params: unknown[]): void {
-        if (params[0] === id && hits(method, params)) engine.start(unreadable).catch(() => {})
-      }
-      wire.before.add(listener)
-      onTestFinished(() => void wire.before.delete(listener))
+describe.skipIf(!existsSync(ARIA2)).concurrent('a download aria2 cannot read', () => {
+  /** With half a character in it. aria2 answers such a call without saying which it was. */
+  const HALF = 'half a \ud800'
+
+  it('is refused alone, whatever else waits for an answer', async ({ onTestFinished }) => {
+    const bench = await openBench(onTestFinished)
+    const { engine, downloads } = bench
+    const plain = await bench.startPlain()
+    await bench.passed(plain, 0)
+    const places = [path.join(downloads, 'ours.bin')]
+    const made = makeTorrent('theirs.bin', randomBytes(1000))
+    const job = bench.torrentJob('ours.bin', made, { single: true, places, bytes: 1000 })
+    const kept = made.bytes.toString('base64')
+    const beside: Promise<unknown>[] = []
+    /** Right before the torrent goes out, two more calls do: no answer has come by then. */
+    function join(method: string, params: unknown[]): void {
+      if (method !== 'aria2.addTorrent' || params[0] !== kept) return
+      wire.before.delete(join)
+      beside.push(bench.startPlain({ fileName: HALF }).catch((err: unknown) => err))
+      beside.push(engine.pause(plain))
     }
+    wire.before.add(join)
+    onTestFinished(() => void wire.before.delete(join))
 
-    /** Whether the engine asks here if the job has stopped. When it has ended, it asks for more. */
-    function isLook(method: string, params: unknown[]): boolean {
-      return method === 'aria2.tellStatus' && String(params[1]) === 'status'
-    }
-
-    /** What aria2 said the last time it was asked that. */
-    function lastLook(id: string): Promise<unknown> | undefined {
-      const looks = callsFor(id, 'aria2.tellStatus').filter((c) => isLook(c.method, c.params))
-      return looks.at(-1)?.answer
-    }
-
-    it('hides no end of a download', async ({ onTestFinished }) => {
-      const bench = await openBench(onTestFinished)
-      const id = await bench.startPlain('small.bin')
-      // The first try of every question fails, and the second is answered.
-      let asked = 0
-      spoil(bench, id, (method) => method === 'aria2.tellStatus' && asked++ % 2 === 0)
-      expect(await bench.ended(id)).toMatchObject({ type: 'done', doneBytes: 300000 })
-      expect(asked).toBe(4)
-    })
-
-    it('cuts no wait for a pause short', async ({ onTestFinished }) => {
-      const bench = await openBench(onTestFinished)
-      const id = await bench.startPlain('film.mkv')
-      await bench.passed(id, 0)
-      let looks = 0
-      spoil(bench, id, (...call) => isLook(...call) && looks++ === 0)
-      await bench.engine.pause(id)
-      expect(await lastLook(id)).toMatchObject({ status: 'paused' })
-    })
-
-    it('cuts no wait for the end of a cancelled download short', async ({ onTestFinished }) => {
-      const bench = await openBench(onTestFinished)
-      const id = await bench.startPlain('film.mkv')
-      await bench.passed(id, 0)
-      let looks = 0
-      spoil(bench, id, (method, params) => {
-        return method === 'aria2.forceRemove' || (isLook(method, params) && looks++ === 0)
-      })
-      await bench.engine.cancel(id)
-      expect(await lastLook(id)).toMatchObject({ status: 'removed' })
-    })
+    const torrent = await engine.start(job)
+    const [refusal] = await Promise.all(beside)
+    expect(refusal).toBeInstanceOf(JobRefused)
+    expect(refusal).toMatchObject({ message: 'That file name cannot be used' })
+    expect(engine.has(torrent)).toBe(true)
+    const looks = callsFor(plain, 'aria2.tellStatus').map(({ answer }) => answer)
+    expect(await looks.at(-1)).toMatchObject({ status: 'paused' })
   })
+
+  it('is not told that its name is wrong when it is not', async ({ onTestFinished }) => {
+    const bench = await openBench(onTestFinished)
+    const folder = path.join(bench.downloads, HALF)
+    const refusal = await bench.startPlain({ folder }).catch((err: unknown) => err)
+    expect(refusal).toBeInstanceOf(JobRefused)
+    expect(refusal).toMatchObject({ message: 'Download failed' })
+  })
+})

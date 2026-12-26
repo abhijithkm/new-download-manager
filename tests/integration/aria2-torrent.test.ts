@@ -791,7 +791,8 @@ it('looks for nothing before it has started', async () => {
 
 describe('what aria2 keeps to carry on with a torrent', () => {
   const engine = createAria2Engine('C:\\nope\\aria2c.exe')
-  const torrentHash = 'ab'.repeat(20)
+  /** It ends in zeros, as what is missing of a head that was cut off may look. */
+  const torrentHash = `${'ab'.repeat(19)}00`
   /** The head of a control file of this torrent, as aria2 writes it. */
   const OURS = headOf(torrentHash)
   const ANOTHER = headOf(NOBODY)
