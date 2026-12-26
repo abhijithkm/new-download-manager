@@ -5,6 +5,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   Notification,
   safeStorage,
   shell,
@@ -42,7 +43,7 @@ import { createScheduler } from './schedule/schedule'
 import { createShutdownWatch, shutDownNow } from './schedule/shutdown'
 import { applySettings } from './settings/apply'
 import { createSettings, defaultSettings } from './settings/settings'
-import { TITLE_BAR } from './shell/chrome'
+import { paintWindow, windowLook } from './shell/chrome'
 import {
   announceOutside,
   createOutsideAdd,
@@ -114,12 +115,7 @@ function createWindow(show: boolean): BrowserWindow {
     // No Windows title bar: the page reaches the top edge, and Windows draws only
     // its three buttons over it, in the page's colours.
     titleBarStyle: 'hidden',
-    titleBarOverlay: {
-      color: TITLE_BAR.color,
-      symbolColor: TITLE_BAR.symbolColor,
-      height: TITLE_BAR.height
-    },
-    backgroundColor: TITLE_BAR.color,
+    ...windowLook(nativeTheme.shouldUseDarkColors),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -442,6 +438,13 @@ async function startApp(): Promise<void> {
     updater,
     setStartWithWindows,
     setTorrentLinks: (on) => void torrentLinks.apply(on)
+  })
+  // After a change in Windows. A window in the tray changes too, so it comes up in the right
+  // colours.
+  nativeTheme.on('updated', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      paintWindow(mainWindow, nativeTheme.shouldUseDarkColors)
+    }
   })
 
   // A download that starts from outside the window: the window does what Settings says.

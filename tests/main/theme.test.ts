@@ -1,0 +1,161 @@
+import { DARK, DARK_TOKENS, LIGHT_TOKENS, RULES, token } from '../helpers/theme-css'
+
+// The page has two themes and one style sheet. A colour is a token with a light and a dark value,
+// so that no component needs a rule of its own for a theme.
+
+/** Every colour word of CSS. "transparent", "inherit" and "currentcolor" bring no colour in. */
+const NAMED =
+  /^(aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|dark[a-z]+|deeppink|deepskyblue|dimgr[ae]y|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gr[ae]y|green|greenyellow|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|light[a-z]+|lime|limegreen|linen|magenta|maroon|medium[a-z]+|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|pale[a-z]+|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategr[ae]y|snow|springgreen|steelblue|tan|teal|thistle|tomato|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen)$/i
+const WRITTEN = /#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(/i
+
+/** Does this value say a colour itself, rather than name a token? */
+function saysColour(value: string): boolean {
+  // The names of the tokens are no colours: var(--red-fg).
+  const own = value.replace(/var\([^)]*\)/g, ' ')
+  return WRITTEN.test(own) || own.split(/[^\w-]+/).some((word) => NAMED.test(word))
+}
+
+describe('the two themes in theme.css', () => {
+  it('lets the browser draw its own parts, like scroll bars and tick boxes, in both', () => {
+    const root = RULES[0]
+    expect(root).toMatchObject({ at: null, selector: ':root' })
+    expect(root.declarations).toContainEqual(['color-scheme', 'light dark'])
+  })
+
+  it('has the line of a half-ticked box drawn as in light: in dark it would be dark on blue', () => {
+    const own = RULES.slice(2).filter((rule) =>
+      rule.declarations.some(([name]) => name === 'color-scheme')
+    )
+    expect(own).toEqual([
+      {
+        at: null,
+        selector: ".check input[type='checkbox']:indeterminate",
+        declarations: [['color-scheme', 'light']]
+      }
+    ])
+  })
+
+  it('has the dark values in one place, right after the light ones', () => {
+    expect(RULES[1]).toMatchObject({ at: DARK, selector: ':root' })
+    expect(RULES.filter((rule) => /color-scheme/.test(rule.at ?? ''))).toEqual([RULES[1]])
+    expect(RULES.filter((rule) => rule.selector.includes(':root'))).toHaveLength(2)
+  })
+
+  it('gives every colour of the light list a dark value', () => {
+    const coloured = [...LIGHT_TOKENS].filter(([, value]) => saysColour(value))
+    expect(coloured.length).toBeGreaterThan(30)
+    expect(coloured.map(([name]) => name).filter((name) => !DARK_TOKENS.has(name))).toEqual([])
+  })
+
+  it('a token that refers to another ends, in both themes, at one that says a colour', () => {
+    const referring = [...LIGHT_TOKENS].filter(([, value]) => value.includes('var('))
+    expect(referring.length).toBeGreaterThan(10)
+    for (const [name] of referring) {
+      expect(saysColour(token('light', name)), `--${name}, light`).toBe(true)
+      expect(saysColour(token('dark', name)), `--${name}, dark`).toBe(true)
+    }
+  })
+
+  it('has no dark value for something the light list does not know, and none that is no colour', () => {
+    expect(RULES[1].declarations.filter(([name]) => !LIGHT_TOKENS.has(name.slice(2)))).toEqual([])
+    expect([...DARK_TOKENS.values()].filter((value) => !saysColour(value))).toEqual([])
+  })
+
+  it('names only tokens that are there', () => {
+    const named = RULES.flatMap((rule) => rule.declarations)
+      .flatMap(([, value]) => [...value.matchAll(/var\(--([\w-]+)/g)])
+      .map((match) => match[1])
+    expect([...new Set(named)].filter((name) => !LIGHT_TOKENS.has(name))).toEqual([])
+  })
+
+  it('has no colour outside the two lists', () => {
+    /** Each with what makes it the same in both themes. */
+    const allowed = new Map([['.app-icon', 'the tile of the app icon, as in build/icon.svg']])
+    const own = RULES.slice(2)
+      .filter((rule) => rule.declarations.some(([, value]) => saysColour(value)))
+      .map((rule) => rule.selector)
+    expect(own).toEqual([...allowed.keys()])
+  })
+})
+
+it.each([
+  ['#fff', true],
+  ['1px solid #cfd6e4', true],
+  ['0 1px 2px rgb(0 0 0 / 20%)', true],
+  ['linear-gradient(white, var(--page-bg))', true],
+  ['1px solid DarkSlateGray', true],
+  ['1px solid var(--red-fg)', false],
+  ['var(--track) transparent', false],
+  ['inherit', false],
+  ["'Segoe UI', system-ui, sans-serif", false]
+])('knows whether %s says a colour itself: %s', (value, says) => {
+  expect(saysColour(value)).toBe(says)
+})
+
+/** The light of a colour as WCAG counts it, from 0 for black to 1 for white. */
+function luminance(hex: string): number {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`${hex} is not written as #rrggbb`)
+  const [r, g, b] = [1, 3, 5]
+    .map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255)
+    .map((part) => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+function contrast(one: string, other: string): number {
+  const [dim, bright] = [luminance(one), luminance(other)].sort((a, b) => a - b)
+  return (bright + 0.05) / (dim + 0.05)
+}
+
+it('counts contrast as WCAG does', () => {
+  expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 5)
+  expect(contrast('#777777', '#ffffff')).toBeCloseTo(4.48, 2)
+})
+
+/** Where text stands: the page, a card, and a row under the pointer, chosen, or greyed out. */
+const GROUNDS = ['page-bg', 'card-bg', 'hover-bg', 'selected-bg', 'neutral-bg']
+const TILES = ['blue', 'teal', 'orange', 'purple', 'green', 'rose', 'slate', 'red']
+
+/** What is drawn on what, in both themes. */
+const TEXT: [drawn: string, ground: string][] = [
+  ...GROUNDS.flatMap((ground): [string, string][] => [
+    ['text', ground],
+    ['text-muted', ground]
+  ]),
+  // Pills, tags and the days of the schedule.
+  ['blue-text', 'blue-bg'],
+  ['orange-text', 'orange-bg'],
+  ['green-text', 'green-bg'],
+  ['purple-text', 'purple-bg'],
+  // "Browser link repaired."
+  ['green-text', 'card-bg'],
+  // The banner and the pill, a refusal under a field, and a failed row, also hovered and chosen.
+  ['red-fg', 'red-bg'],
+  ['red-fg', 'card-bg'],
+  ['red-fg', 'hover-bg'],
+  ['red-fg', 'selected-bg'],
+  ['primary-text', 'primary'],
+  ['primary-text', 'primary-hover'],
+  // A dialog's main button.
+  ['primary-ink', 'card-bg']
+]
+const ICONS: [drawn: string, ground: string][] = TILES.map((tile) => [`${tile}-fg`, `${tile}-bg`])
+
+/** The ring around what the keyboard is on, and the dialog's main button under the pointer. */
+const RING: [drawn: string, ground: string][] = GROUNDS.map((ground) => ['focus-ring', ground])
+const MAIN_BUTTON_HOVERED: [drawn: string, ground: string] = ['primary-ink', 'hover-bg']
+
+describe.each([
+  // Left out, because the light colours stay as they were: the focus ring, which has 2.42 on a
+  // card, 2.28 on a hovered row, 2.16 on the page and on grey and 2.13 on a chosen row, where 3 is
+  // wanted; and the main button of a dialog under the pointer, which has 4.28 where 4.5 is wanted.
+  { theme: 'light' as const, text: TEXT, shapes: ICONS },
+  { theme: 'dark' as const, text: [...TEXT, MAIN_BUTTON_HOVERED], shapes: [...ICONS, ...RING] }
+])('contrast, $theme', ({ theme, text, shapes }) => {
+  it.each(text)('%s can be read on %s', (drawn, ground) => {
+    expect(contrast(token(theme, drawn), token(theme, ground))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it.each(shapes)('%s can be seen on %s', (drawn, ground) => {
+    expect(contrast(token(theme, drawn), token(theme, ground))).toBeGreaterThanOrEqual(3)
+  })
+})

@@ -1,11 +1,18 @@
 /*
- * Colours and sizes, sampled from reference-ui.png.
+ * Colours and sizes. The light ones are sampled from reference-ui.png.
  * Components carry class names only; every colour and size is set here.
+ *
+ * Every colour is a token with a light and a dark value, and no rule below the two lists says a
+ * colour of its own. Which list holds is the main process's to say: it tells Electron the theme
+ * chosen in Settings, and the page asks prefers-color-scheme.
  */
 :root {
+  /* What the browser draws by itself, like scroll bars, tick boxes and lists, follows as well. */
+  color-scheme: light dark;
+
   --page-bg: #eef2fb;
   /* The strip at the top that stands in for the title bar. The main process holds the same
-     numbers in src/main/shell/chrome.ts. */
+     numbers in src/main/shell/chrome.ts, for both themes. */
   --titlebar-height: 36px;
   --card-bg: #ffffff;
   --card-border: #e3e8f2;
@@ -17,6 +24,9 @@
   --primary: #2f6fed;
   --primary-hover: #2660d6;
   --primary-text: #ffffff;
+  /* The primary colour as text or as a thin line on a card. As a fill it is dark enough for white
+     letters on it, and on a dark card that is too dark to read. */
+  --primary-ink: var(--primary);
   --focus-ring: #7ea6f6;
 
   --text: #1b2333;
@@ -69,6 +79,53 @@
   --tile-other-fg: var(--slate-fg);
 
   --font: 'Segoe UI', 'Segoe UI Variable', system-ui, sans-serif;
+}
+
+/* The dark values. A new colour above needs one here too; tests/main/theme.test.ts says so. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page-bg: #10141d;
+    --card-bg: #181e2a;
+    --card-border: #283043;
+    --control-border: #3d475c;
+
+    --primary: #2f6fed;
+    --primary-hover: #2660d6;
+    --primary-text: #ffffff;
+    --primary-ink: #7ba7fb;
+    --focus-ring: #7ea6f6;
+
+    --text: #e6eaf3;
+    --text-muted: #9ba6ba;
+    --track: #2b3550;
+    --hover-bg: #1e2533;
+    --selected-bg: #1f2c47;
+    --neutral-bg: #232b3a;
+    --shadow: 0 12px 32px rgb(0 0 0 / 48%);
+    --backdrop: rgb(4 7 13 / 60%);
+
+    /* The pairs the other way round: a deep tile and a pale colour drawn on it. */
+    --blue-bg: #1c2d50;
+    --blue-fg: #7ba7fb;
+    --teal-bg: #12363a;
+    --teal-fg: #4cc9ba;
+    --orange-bg: #3d2a18;
+    --orange-fg: #f0a25a;
+    --purple-bg: #2f2551;
+    --purple-fg: #b196f5;
+    --green-bg: #16362a;
+    --green-fg: #56c98a;
+    --rose-bg: #42202f;
+    --rose-fg: #f083ab;
+    --slate-bg: #262e3d;
+    --slate-fg: #a4aec1;
+    --red-bg: #421f23;
+    --red-fg: #ff8f8f;
+    --blue-text: #9dbdfd;
+    --orange-text: #f5b679;
+    --green-text: #7ad9a5;
+    --purple-text: #c4b0f9;
+  }
 }
 
 /* ---- Page ---------------------------------------------------------------- */
@@ -192,8 +249,8 @@ select {
 
 /* A dialog's main action stays outlined, in the primary colour. */
 .button.strong {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--primary-ink);
+  color: var(--primary-ink);
 }
 
 .button.danger {
@@ -706,7 +763,7 @@ select {
 }
 
 .field:focus-visible {
-  border-color: var(--primary);
+  border-color: var(--primary-ink);
   outline-offset: 0;
 }
 
@@ -731,6 +788,12 @@ select {
   height: 16px;
   margin: 0;
   accent-color: var(--primary);
+}
+
+/* "All files" while some are ticked. In its dark scheme the browser draws the line in the box dark
+   on the blue, unlike the white tick. */
+.check input[type='checkbox']:indeterminate {
+  color-scheme: light;
 }
 
 .dialog-actions {
@@ -1003,7 +1066,7 @@ select {
 
 .day:has(input:checked) {
   background: var(--blue-bg);
-  border-color: var(--primary);
+  border-color: var(--primary-ink);
   color: var(--blue-text);
 }
 
