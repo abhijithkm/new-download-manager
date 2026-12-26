@@ -54,7 +54,17 @@ export interface TorrentMeta {
 
 /** What a torrent file is made of. A text can hold any bytes: here each is one character. */
 type Value = string | number | Value[] | Dictionary
-type Dictionary = Map<string, Value>
+type Dictionary = Map<Key, Value>
+type Key = `=${string}`
+
+/**
+ * A key as a Dictionary holds it. The V8 of Electron files a text that looks like a whole number
+ * under a hash anyone can work out, so a small file could have all its keys land in one place
+ * and freeze the app for minutes. With a sign in front no key looks like a number.
+ */
+function keyFor(text: string): Key {
+  return `=${text}`
+}
 
 const ZERO = '0'.charCodeAt(0)
 const NINE = '9'.charCodeAt(0)
@@ -124,11 +134,12 @@ function dictionaryOf(bytes: Uint8Array): { top: Dictionary; info: Uint8Array } 
     let last = ''
     at++
     while (bytes[at] !== END) {
-      const key = value(depth + 1, inInfo)
-      if (typeof key !== 'string') throw noTorrent()
-      if (entries.has(key) || (inInfo && key < last)) damaged = true
-      last = key
-      const isInfo = depth === 1 && key === 'info'
+      const name = value(depth + 1, inInfo)
+      if (typeof name !== 'string') throw noTorrent()
+      const key = keyFor(name)
+      if (entries.has(key) || (inInfo && name < last)) damaged = true
+      last = name
+      const isInfo = depth === 1 && name === 'info'
       const from = at
       entries.set(key, value(depth + 1, inInfo || isInfo))
       if (isInfo) info = { from, to: at }
@@ -179,9 +190,9 @@ function asPath(value: Value | undefined): string[] {
 }
 
 /** What stands under a key, or in its place what stands under the same key for UTF-8. */
-function inUtf8<T>(from: Dictionary, key: string, as: (value: Value | undefined) => T): T {
-  const plain = as(from.get(key))
-  const other = `${key}.utf-8`
+function inUtf8<T>(from: Dictionary, name: string, as: (value: Value | undefined) => T): T {
+  const plain = as(from.get(keyFor(name)))
+  const other = keyFor(`${name}.utf-8`)
   return from.has(other) ? as(from.get(other)) : plain
 }
 
@@ -211,9 +222,9 @@ function textsIn(value: Value | undefined): string[] {
 }
 
 function trackersIn(top: Dictionary): string[][] {
-  const list = top.get('announce-list')
+  const list = top.get(keyFor('announce-list'))
   const groups = Array.isArray(list) ? list.map(textsIn).filter((group) => group.length > 0) : []
-  const only = top.get('announce')
+  const only = top.get(keyFor('announce'))
   return groups.length === 0 && typeof only === 'string' ? [[decoded(only)]] : groups
 }
 
@@ -223,21 +234,22 @@ export function readTorrent(bytes: Uint8Array): TorrentMeta {
     throw new TorrentError('This torrent file is too big for this app (16 MB at most)')
   }
   const { top, info } = dictionaryOf(bytes)
-  const about = asDictionary(top.get('info'))
-  if (!about.has('pieces') && (about.has('file tree') || about.has('meta version'))) {
+  const about = asDictionary(top.get(keyFor('info')))
+  const isNewer = about.has(keyFor('file tree')) || about.has(keyFor('meta version'))
+  if (isNewer && !about.has(keyFor('pieces'))) {
     throw new TorrentError('This torrent is in a newer format this app cannot use')
   }
 
   const name = inUtf8(about, 'name', asText)
-  const pieceBytes = asNumber(about.get('piece length'), 1, MAX_PIECE_BYTES)
-  const pieces = asText(about.get('pieces'))
-  const single = about.has('length')
-  if (single === about.has('files')) throw noTorrent()
-  const entries = single ? [about] : asFullList(about.get('files')).map(asDictionary)
+  const pieceBytes = asNumber(about.get(keyFor('piece length')), 1, MAX_PIECE_BYTES)
+  const pieces = asText(about.get(keyFor('pieces')))
+  const single = about.has(keyFor('length'))
+  if (single === about.has(keyFor('files'))) throw noTorrent()
+  const entries = single ? [about] : asFullList(about.get(keyFor('files'))).map(asDictionary)
   const files = entries.map((entry) => ({
     path: single ? [name] : inUtf8(entry, 'path', asPath),
-    bytes: asNumber(entry.get('length'), 0, Number.MAX_SAFE_INTEGER),
-    mark: entry.get('attr')
+    bytes: asNumber(entry.get(keyFor('length')), 0, Number.MAX_SAFE_INTEGER),
+    mark: entry.get(keyFor('attr'))
   }))
   const total = files.reduce((sum, file) => sum + file.bytes, 0)
   if (total < 1 || total > Number.MAX_SAFE_INTEGER) throw noTorrent()
@@ -246,7 +258,7 @@ export function readTorrent(bytes: Uint8Array): TorrentMeta {
   if (files.length > MAX_TORRENT_FILES) {
     throw new TorrentError('This torrent has too many files for this app (5000 at most)')
   }
-  const list = top.get('url-list')
+  const list = top.get(keyFor('url-list'))
   return {
     hash: createHash('sha1').update(info).digest('hex'),
     name: usableName(name),
