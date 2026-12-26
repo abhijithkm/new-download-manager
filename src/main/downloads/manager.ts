@@ -2,18 +2,35 @@ import { win32 as path } from 'node:path'
 import { CAPTURE_PROBE_MS, type SiteCookie } from '../../shared/capture'
 import type {
   AddResult,
+  Category,
   DownloadRecord,
   DownloadRow,
   EngineKind,
-  EngineStatus
+  EngineStatus,
+  NewDownload
 } from '../../shared/types'
-import type { Engine, EngineEvent, JobFile } from '../engine/engine'
+import {
+  JobRefused,
+  type Engine,
+  type EngineEvent,
+  type JobFile,
+  type TorrentJob
+} from '../engine/engine'
 import { categoryFor, folderFor } from '../files/categories'
 import { cleanFileName, uniquePath, videoFileName } from '../files/names'
 import type { ProbeResult, probeUrl } from '../net/probe'
 import type { Store } from '../store/store'
+import { magnetFor } from '../torrent/meta'
+import {
+  createTorrentRows,
+  freePlace,
+  TORRENT_REFUSED,
+  type NewTorrent,
+  type TorrentLayout,
+  type TorrentRow
+} from './torrent-rows'
 
-export type { AddResult }
+export type { AddResult, NewTorrent, TorrentLayout, TorrentRow }
 
 /** A download a browser hands over in place of saving it itself. */
 export interface CapturedDownload {
@@ -64,6 +81,16 @@ export interface ManagerDeps {
      * every file it saves. Without it no file is marked.
      */
     markFromInternet?(file: string, from: { url: string; page: string | null }): Promise<void>
+    /**
+     * Removes the empty folders inside a folder, and the folder itself when it is empty
+     * then. Never a file.
+     */
+    prune?(folder: string): Promise<void>
+  }
+  /** Without it no torrent is added. */
+  torrents?: {
+    /** Rejects with an Error whose message is for the owner. */
+    layout(row: TorrentRow): Promise<TorrentLayout>
   }
   now: () => Date
   /** Whether the schedule's window is open right now. Without it, never. */
@@ -90,6 +117,8 @@ export interface DownloadManager {
   addUrl(url: string, options?: { later?: boolean }): Promise<AddResult>
   /** A video chosen from an offer: a download on the video engine. */
   addVideo(d: NewVideo): Promise<AddResult>
+  /** The files chosen from a torrent: one row in Torrents, whatever their number. */
+  addTorrent(d: NewTorrent): Promise<AddResult>
   /**
    * A download from a browser. The server is asked first, as the browser asked it, and
    * the download is taken only if the answer is the file the browser was told about. It
@@ -126,8 +155,9 @@ export interface DownloadManager {
  */
 export const LINK_EXPIRED = 'Link expired'
 
-const REFUSED = 'Enter a web address that starts with http, https or ftp'
+const REFUSED = 'Enter a web address that starts with http, https or ftp, or a magnet link'
 const VIDEO_REFUSED = 'Enter a web address that starts with http or https'
+const TORRENT_LISTED = 'This torrent is already in the list'
 const NO_QUALITY = 'Choose a quality'
 const UNUSABLE = 'The browser sent an address this app cannot use'
 const DIFFERENT_FILE = 'Server answered with a different file'
@@ -162,6 +192,10 @@ function fullPath(row: DownloadRow): string {
 
 function jobFile(row: DownloadRow): JobFile {
   return { folder: row.folder, fileName: row.fileName }
+}
+
+function isTorrent(row: DownloadRow): boolean {
+  return row.torrentHash !== null
 }
 
 /** The last part of an address's path, decoded when it can be. */
@@ -295,6 +329,27 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     if (row.status === 'done') finishedFiles.set(row.id, fullPath(row))
   }
 
+  const torrentRows = createTorrentRows({
+    layout: async (row) => {
+      if (!deps.torrents) throw new Error(TORRENT_REFUSED)
+      return deps.torrents.layout(row)
+    },
+    files,
+    enqueue,
+    rename: (row, fileName) => save(row, { fileName }),
+    isTaken,
+    hasLeftovers: (row) => engines.get(row.engine)?.hasLeftovers(jobFile(row)) === true,
+    discard: (row) => discardLeftovers(row),
+    // A done row that is cleared from the list has only its status to tell.
+    isFinished: (row) => finishedFiles.has(row.id) || row.status === 'done',
+    // A row with a launch ahead of it was stopped, and is to run again, after that job.
+    runs: (row, jobId) =>
+      row.status === 'running' &&
+      row.engineJobId === jobId &&
+      !launching.has(row.id) &&
+      !removing.has(row.id)
+  })
+
   // ---- state ---------------------------------------------------------------
 
   function visible(): DownloadRow[] {
@@ -402,9 +457,19 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
 
   async function discardPartial(row: DownloadRow): Promise<void> {
     await cancelJob(row)
-    await deleteOwnFile(row)
-    await discardLeftovers(row)
+    if (isTorrent(row)) {
+      await torrentRows.deleteFiles(row, 'all')
+      finishedFiles.delete(row.id)
+    } else {
+      await deleteOwnFile(row)
+      await discardLeftovers(row)
+    }
     saveQuietly(row, { engineJobId: null })
+  }
+
+  /** Marks the files of a torrent that has just stopped. A row on its way out sees to its own. */
+  function markStopped(row: DownloadRow): void {
+    if (isTorrent(row) && !removing.has(row.id)) torrentRows.mark(row)
   }
 
   /** What a request for this row carries: the stored headers, with the cookie readable again. */
@@ -556,10 +621,17 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       if (row.engineJobId && engine.has(row.engineJobId)) {
         await engine.resume(row.engineJobId)
       } else {
-        const continuePartial = row.doneBytes > 0 || engine.hasLeftovers(jobFile(row))
-        if (!continuePartial && files.exists(fullPath(row))) {
-          // A file that is not this download's own is under its name now. It stays as it is.
-          save(row, { fileName: path.basename(uniquePath(row.folder, row.fileName, isTaken)) })
+        let continuePartial: boolean
+        let torrent: TorrentJob | undefined
+        if (isTorrent(row)) {
+          ;({ torrent, continuePartial } = await torrentRows.prepare(row))
+          if (removing.has(id) || row.status !== 'running') return
+        } else {
+          continuePartial = row.doneBytes > 0 || engine.hasLeftovers(jobFile(row))
+          if (!continuePartial && files.exists(fullPath(row))) {
+            // A file that is not this download's own is under its name now. It stays as it is.
+            save(row, { fileName: path.basename(uniquePath(row.folder, row.fileName, isTaken)) })
+          }
         }
         await files.mkdir(row.folder)
         const cookies = logins.get(id)
@@ -571,16 +643,26 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           headers: headersToSend(row),
           continuePartial,
           videoFormat: row.videoFormat,
-          ...(cookies && { cookies })
+          ...(cookies && { cookies }),
+          ...(torrent && { torrent })
         })
         if (continuePartial) fromZero.delete(id)
         else fromZero.add(id)
+        if (torrent) {
+          torrentRows.jobStarted(id)
+          // The new job writes at every place of the torrent, also where a restart left a file.
+          finishedFiles.delete(id)
+        }
         saveQuietly(row, { engineJobId: jobId })
       }
     } catch (err) {
-      if (row.status === 'running') {
-        if (isReady(row.engine)) {
+      // A job at fault itself would end the same way each time: its row never waits for the
+      // engine, not even when the engine's end has just put the row back in the queue.
+      const refused = err instanceof JobRefused
+      if (row.status === 'running' || (refused && row.status === 'queued')) {
+        if (refused || isReady(row.engine)) {
           save(row, { status: 'failed', error: messageOf(err), engineJobId: null }, STOPPED)
+          markStopped(row)
           pump()
         } else {
           // The engine went away, not the download: wait for it to come back.
@@ -641,6 +723,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           progressSavedAt.set(row.id, at)
           store.updateDownload(row.id, { doneBytes: row.doneBytes, totalBytes: row.totalBytes })
         }
+        if (isTorrent(row)) torrentRows.progress(row, e.jobId, e.doneBytes)
         announceProgressSoon()
         return
       }
@@ -673,6 +756,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           STOPPED
         )
         if (row.captured) markFromInternet(row)
+        if (isTorrent(row)) torrentRows.finish(row)
         break
       }
       case 'failed': {
@@ -682,14 +766,27 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         // A download from a browser is one certain file: an address that keeps it back has expired.
         const error = e.refused === true && row.captured ? LINK_EXPIRED : e.reason
         save(row, { status: 'failed', error, doneBytes: row.doneBytes, engineJobId: null }, STOPPED)
+        markStopped(row)
         break
       }
       case 'restarted': {
         // The engine has forgotten its jobs. Rows being started right now have no job yet.
         for (const row of rows.values()) {
           if (row.engine !== kind || !row.engineJobId || engine.has(row.engineJobId)) continue
-          if (row.status === 'running') save(row, { status: 'queued', engineJobId: null }, STOPPED)
-          else saveQuietly(row, { engineJobId: null })
+          if (row.status !== 'running') {
+            saveQuietly(row, { engineJobId: null })
+          } else if (isTorrent(row) && torrentRows.givesUp(row)) {
+            // It may be what ended the engine, and would cut off every other download again.
+            const { doneBytes } = row
+            save(
+              row,
+              { status: 'failed', error: TORRENT_REFUSED, doneBytes, engineJobId: null },
+              STOPPED
+            )
+            markStopped(row)
+          } else {
+            save(row, { status: 'queued', engineJobId: null }, STOPPED)
+          }
         }
         break
       }
@@ -733,6 +830,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   function pauseRow(row: DownloadRow): void {
     if (row.status === 'queued') {
       save(row, { status: 'paused' })
+      markStopped(row)
     } else if (row.status === 'running') {
       save(row, { status: 'paused', doneBytes: row.doneBytes }, STOPPED)
       enqueue(row.id, async () => {
@@ -740,6 +838,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         if (!row.engineJobId || !engine?.has(row.engineJobId)) return
         await engine.pause(row.engineJobId)
       })
+      markStopped(row)
     }
   }
 
@@ -780,6 +879,34 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     )
   }
 
+  /** Puts a new download in the list. One for later waits unless the schedule's window is open. */
+  function insertRow(
+    d: Omit<
+      NewDownload,
+      'doneBytes' | 'status' | 'engineJobId' | 'error' | 'addedAt' | 'finishedAt'
+    >
+  ): number {
+    const record = store.insertDownload({
+      ...d,
+      doneBytes: 0,
+      status: d.later && !scheduleOpen() ? 'paused' : 'queued',
+      engineJobId: null,
+      error: null,
+      addedAt: now().toISOString(),
+      finishedAt: null
+    })
+    rows.set(record.id, { ...record, ...STOPPED })
+    changed = true
+    return record.id
+  }
+
+  function folderOf(category: Category): string {
+    return folderFor(category, {
+      baseFolder: store.getSetting('baseFolder'),
+      categoryFolders: store.getSetting('categoryFolders')
+    })
+  }
+
   /** Files a new download in its folder under a free name, and puts it in the list. */
   async function addRow(d: {
     url: string
@@ -796,10 +923,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     video?: { format: string; cookies?: SiteCookie[] }
   }): Promise<AddResult> {
     const category = categoryFor(d.fileName, store.getSetting('categoryRules'))
-    const folder = folderFor(category, {
-      baseFolder: store.getSetting('baseFolder'),
-      categoryFolders: store.getSetting('categoryFolders')
-    })
+    const folder = folderOf(category)
     let target: string
     try {
       target = uniquePath(folder, d.fileName, isTaken)
@@ -807,20 +931,16 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       return { ok: false, message: BAD_NAME }
     }
 
-    const record = store.insertDownload({
+    const id = insertRow({
       url: d.url,
       fileName: path.basename(target),
       folder,
       category,
       totalBytes: d.totalBytes,
-      doneBytes: 0,
-      status: d.later && !scheduleOpen() ? 'paused' : 'queued',
       engine: d.video ? 'ytdlp' : 'aria2',
-      engineJobId: null,
       resumable: d.resumable,
       validator: d.validator,
       note: d.resumable === false ? NO_RESUME_NOTE : null,
-      error: null,
       headers: d.headers,
       later: d.later,
       sourcePage: d.sourcePage,
@@ -828,16 +948,17 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       mimeType: d.mimeType,
       videoFormat: d.video?.format ?? null,
       torrentHash: null,
-      torrentFiles: null,
-      addedAt: now().toISOString(),
-      finishedAt: null
+      torrentFiles: null
     })
-    rows.set(record.id, { ...record, ...STOPPED })
-    if (d.video?.cookies?.length) logins.set(record.id, d.video.cookies)
-    changed = true
+    if (d.video?.cookies?.length) logins.set(id, d.video.cookies)
     // The address of a download from a browser has answered with its file a moment ago.
-    await (d.captured ? startJustAsked(record.id) : finish([record.id]))
-    return { ok: true, id: record.id }
+    await (d.captured ? startJustAsked(id) : finish([id]))
+    return { ok: true, id }
+  }
+
+  /** Whether a torrent is in the list and not done. One that is on its way out does not count. */
+  function isListed(hash: string): boolean {
+    return visible().some((row) => row.torrentHash === hash && row.status !== 'done')
   }
 
   /** Starts a download from a browser whose address has just answered with its file. */
@@ -867,9 +988,14 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       enqueue(id, async () => {
         try {
           await cancelJob(row)
-          if (deleteFiles) await deleteOwnFile(row)
-          // What the engine keeps to carry on goes with an unfinished row, also when its file stays.
-          if (deleteFiles || row.status !== 'done') await discardLeftovers(row)
+          if (isTorrent(row)) {
+            await (deleteFiles ? torrentRows.deleteFiles(row, 'own') : torrentRows.leaveFiles(row))
+          } else {
+            if (deleteFiles) await deleteOwnFile(row)
+            // What the engine keeps to carry on goes with an unfinished row, also when its file
+            // stays.
+            if (deleteFiles || row.status !== 'done') await discardLeftovers(row)
+          }
         } catch {
           failures.push(row.fileName)
         } finally {
@@ -880,6 +1006,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           progressSavedAt.delete(id)
           fromZero.delete(id)
           finishedFiles.delete(id)
+          torrentRows.forget(id)
         }
       })
     }
@@ -903,6 +1030,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         } else if (row.engineJobId) {
           saveQuietly(row, { engineJobId: null })
         }
+        // The app may have ended before the marks of what is there were on.
+        if (row.status !== 'done') markStopped(row)
       }
       started = true
       await finish([...rows.keys()])
@@ -975,6 +1104,55 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         later: d.later === true,
         video: { format: d.format, cookies: d.cookies }
       })
+    },
+
+    async addTorrent(d) {
+      const { torrents } = deps
+      if (!torrents) return { ok: false, message: TORRENT_REFUSED }
+      const folder = folderOf('torrents')
+      let target: string | null = null
+      for (;;) {
+        // Looked at again after each wait: another add may have come first.
+        if (isListed(d.hash)) return { ok: false, message: TORRENT_LISTED }
+        if (target !== null && !isTaken(target)) break
+        try {
+          target = freePlace(folder, d, isTaken)
+        } catch {
+          return { ok: false, message: BAD_NAME }
+        }
+        try {
+          await torrents.layout({
+            torrentHash: d.hash,
+            torrentFiles: d.select,
+            folder,
+            fileName: path.basename(target)
+          })
+        } catch (err) {
+          return { ok: false, message: messageOf(err) }
+        }
+      }
+      const id = insertRow({
+        url: magnetFor(d.hash, d.name),
+        fileName: path.basename(target),
+        folder,
+        category: 'torrents',
+        totalBytes: d.bytes,
+        engine: 'aria2',
+        resumable: true,
+        validator: null,
+        note: null,
+        headers: {},
+        later: d.later === true,
+        sourcePage: null,
+        captured: false,
+        mimeType: null,
+        videoFormat: null,
+        torrentHash: d.hash,
+        torrentFiles: d.select
+      })
+      torrentRows.added(id, d)
+      await finish([id])
+      return { ok: true, id }
     },
 
     async addCaptured(d) {
@@ -1056,7 +1234,9 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
 
     async resume(ids) {
       for (const row of selected(ids)) {
-        if (row.status === 'paused') save(row, { status: 'queued', later: false })
+        if (row.status !== 'paused') continue
+        save(row, { status: 'queued', later: false })
+        torrentRows.startedByHand(row.id)
       }
       await finish(ids)
     },
@@ -1068,8 +1248,9 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         if (!later) continue
         if (scheduleOpen()) {
           // The window is open: a marked row that stands still starts now.
-          if (row.status === 'paused') save(row, { status: 'queued' })
-          else if (row.status === 'failed') save(row, { status: 'queued', error: null })
+          if (row.status !== 'paused' && row.status !== 'failed') continue
+          save(row, { status: 'queued', error: null })
+          torrentRows.startedByHand(row.id)
         } else if (row.status === 'failed') {
           save(row, { status: 'paused', error: null })
         } else {
@@ -1107,7 +1288,9 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     async retry(ids) {
       for (const row of selected(ids)) {
         // Started by hand, like a resume: the "Download later" mark comes off.
-        if (row.status === 'failed') save(row, { status: 'queued', error: null, later: false })
+        if (row.status !== 'failed') continue
+        save(row, { status: 'queued', error: null, later: false })
+        torrentRows.startedByHand(row.id)
       }
       await finish(ids)
     },
@@ -1124,6 +1307,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           },
           STOPPED
         )
+        torrentRows.startedByHand(row.id)
         enqueue(row.id, async () => {
           if (removing.has(row.id)) return
           try {
@@ -1135,6 +1319,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
             }
           } catch (err) {
             save(row, { status: 'failed', error: messageOf(err) })
+            markStopped(row)
           } finally {
             pump()
             announce()
@@ -1153,6 +1338,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           rows.delete(row.id)
           work.delete(row.id)
           finishedFiles.delete(row.id)
+          torrentRows.forget(row.id)
           changed = true
         }
       }

@@ -20,6 +20,7 @@ function fakeManager(): FakeManager {
     list: vi.fn<DownloadManager['list']>(() => []),
     addUrl: vi.fn<DownloadManager['addUrl']>(async () => ({ ok: true, id: 1 })),
     addVideo: vi.fn<DownloadManager['addVideo']>(async () => ({ ok: true, id: 1 })),
+    addTorrent: vi.fn<DownloadManager['addTorrent']>(async () => ({ ok: true, id: 1 })),
     addCaptured: vi.fn<DownloadManager['addCaptured']>(async () => ({ ok: true, id: 1 })),
     pause: vi.fn<DownloadManager['pause']>(async () => {}),
     resume: vi.fn<DownloadManager['resume']>(async () => {}),
