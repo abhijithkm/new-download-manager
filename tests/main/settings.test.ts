@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import {
   captureRules,
   createSettings,
@@ -8,7 +9,7 @@ import {
   type SettingsService
 } from '../../src/main/settings/settings'
 import { openStore, type Store } from '../../src/main/store/store'
-import type { Settings } from '../../src/shared/types'
+import type { Settings, Theme } from '../../src/shared/types'
 
 const DOWNLOADS = 'C:\\Users\\me\\Downloads'
 
@@ -32,6 +33,7 @@ afterEach(() => {
 it('starts with the defaults', () => {
   const now = settings.get()
   expect(now).toMatchObject({
+    theme: 'system',
     connectionsPerDownload: 8,
     maxSimultaneous: 3,
     baseFolder: DOWNLOADS,
@@ -89,6 +91,52 @@ it('gives a database from before capture the capture defaults, and keeps what it
   })
 })
 
+describe('the theme', () => {
+  /** What the database holds for it, as text: null when it has no such line. */
+  function stored(): string | null {
+    const db = new DatabaseSync(file)
+    const row = db.prepare("select value from settings where key = 'theme'").get()
+    db.close()
+    return row === undefined ? null : String(row.value)
+  }
+
+  function reopenedWith(value: string): SettingsService {
+    store.close()
+    const db = new DatabaseSync(file)
+    db.prepare("insert or replace into settings (key, value) values ('theme', ?)").run(value)
+    db.close()
+    store = openStore(file, defaultSettings(DOWNLOADS))
+    return createSettings(store)
+  }
+
+  it.each<Theme>(['light', 'dark', 'system'])('%s is saved, and kept after a restart', (theme) => {
+    // Something else first: saving what is saved already would show nothing.
+    settings.update({ theme: theme === 'light' ? 'dark' : 'light' })
+    expect(settings.update({ theme }).theme).toBe(theme)
+    store.close()
+    store = openStore(file, defaultSettings(DOWNLOADS))
+    expect(createSettings(store).get().theme).toBe(theme)
+  })
+
+  it('follows Windows in a database from before there were themes', () => {
+    settings.update({ maxSimultaneous: 5 })
+    expect(stored()).toBeNull()
+    store.close()
+    store = openStore(file, defaultSettings(DOWNLOADS))
+    expect(createSettings(store).get()).toMatchObject({ maxSimultaneous: 5, theme: 'system' })
+  })
+
+  it.each(['"blue"', '"Dark"', '""', 'null', '1', '["dark"]'])(
+    'follows Windows when the database holds %s for it, and can be chosen again',
+    (value) => {
+      const again = reopenedWith(value)
+      expect(again.get().theme).toBe('system')
+      expect(again.update({ maxSimultaneous: 4 }).theme).toBe('system')
+      expect(again.update({ theme: 'dark' }).theme).toBe('dark')
+    }
+  )
+})
+
 it('tells nobody when nothing changed', () => {
   const cb = vi.fn()
   settings.onChange(cb)
@@ -118,6 +166,7 @@ const DAYS = 'Pick days from Sunday to Saturday, each once'
 const ENDING = 'File endings are letters and digits only, for example pdf'
 const MIN_SIZE = 'Smallest size must be a whole number of KB from 1 to 1000000'
 const QUALITY = 'Choose a quality from the list'
+const THEME = 'Choose system, light or dark'
 const SITES = 'Site names look like example.com, without http:// or a path'
 
 describe('refuses, and saves nothing', () => {
@@ -163,6 +212,9 @@ describe('refuses, and saves nothing', () => {
       { whenDownloadStarts: 'hide' },
       'Choose show window, minimized or minimize to system tray'
     ],
+    ['a fourth theme', { theme: 'blue' }, THEME],
+    ['a theme in capitals', { theme: 'Dark' }, THEME],
+    ['no theme', { theme: null }, THEME],
     ['a switch that is not on or off', { speedLimitOn: 'yes' }, 'Choose on or off'],
     ['an unknown setting', { colour: 'red' }, 'Unknown setting: colour'],
     ['a patch that is not an object', 'maxSimultaneous=5', 'Invalid settings'],

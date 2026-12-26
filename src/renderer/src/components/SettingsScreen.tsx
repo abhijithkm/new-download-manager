@@ -8,6 +8,7 @@ import {
   Gauge,
   Globe,
   Magnet,
+  Palette,
   Puzzle,
   RefreshCw,
   type LucideIcon
@@ -19,6 +20,7 @@ import {
   type Category,
   type Settings,
   type StartBehaviour,
+  type Theme,
   type UpdateStatus,
   type VideoEngineStatus,
   type VideoQuality
@@ -50,6 +52,12 @@ const DAYS: { day: number; short: string; name: string }[] = [
   { day: 5, short: 'Fri', name: 'Friday' },
   { day: 6, short: 'Sat', name: 'Saturday' },
   { day: 0, short: 'Sun', name: 'Sunday' }
+]
+
+const THEME_CHOICES: { value: Theme; label: string }[] = [
+  { value: 'system', label: 'System' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' }
 ]
 
 const START_CHOICES: { value: StartBehaviour; label: string }[] = [
@@ -296,6 +304,68 @@ function Tick({ label, hint, checked, onSave }: TickProps): React.JSX.Element {
           {error}
         </p>
       )}
+    </div>
+  )
+}
+
+interface ChoiceProps<T extends string> {
+  label: string
+  hint: string
+  value: T
+  choices: { value: T; label: string }[]
+  onSave(value: T): Promise<void>
+}
+
+/** A list box that saves at once. Like a tick box it always shows what is saved. */
+function Choice<T extends string>({
+  label,
+  hint,
+  value,
+  choices,
+  onSave
+}: ChoiceProps<T>): React.JSX.Element {
+  const id = useId()
+  const hintId = useId()
+  const errorId = useId()
+  const [error, setError] = useState<string | null>(null)
+
+  function change(next: T): void {
+    onSave(next).then(
+      () => setError(null),
+      (err: unknown) => setError(reasonOf(err))
+    )
+  }
+
+  return (
+    <div className="setting">
+      <div className="setting-text">
+        <label className="setting-label" htmlFor={id}>
+          {label}
+        </label>
+        <p id={hintId} className="setting-hint">
+          {hint}
+        </p>
+      </div>
+      <div className="control">
+        <select
+          id={id}
+          className="field select"
+          aria-describedby={error ? `${hintId} ${errorId}` : hintId}
+          value={value}
+          onChange={(e) => change(e.target.value as T)}
+        >
+          {choices.map((choice) => (
+            <option key={choice.value} value={choice.value}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+        {error && (
+          <p id={errorId} role="alert" className="field-error">
+            {error}
+          </p>
+        )}
+      </div>
     </div>
   )
 }
@@ -816,6 +886,16 @@ export function SettingsScreen({
           <h2>Settings</h2>
         </div>
 
+        <Group title="Appearance" icon={Palette} tone="tone-purple">
+          <Choice
+            label="Theme"
+            hint="System follows Windows."
+            value={settings.theme}
+            choices={THEME_CHOICES}
+            onSave={(theme) => onChange({ theme })}
+          />
+        </Group>
+
         <Group title="Downloads" icon={Download} tone="tone-blue">
           <Field
             label="Connections per download"
@@ -844,7 +924,13 @@ export function SettingsScreen({
             browse="Browse for Download folder"
             onSave={(text) => onChange({ baseFolder: text })}
           />
-          <StartChoice value={settings.whenDownloadStarts} onSave={onChange} />
+          <Choice
+            label="When a download starts"
+            hint="For downloads that start from outside this window. In the two quiet modes a Windows notification says that the download started."
+            value={settings.whenDownloadStarts}
+            choices={START_CHOICES}
+            onSave={(value) => onChange({ whenDownloadStarts: value })}
+          />
         </Group>
 
         <Group title="Speed limit" icon={Gauge} tone="tone-orange">
@@ -1017,58 +1103,5 @@ export function SettingsScreen({
         />
       </div>
     </main>
-  )
-}
-
-interface StartChoiceProps {
-  value: StartBehaviour
-  onSave(patch: Partial<Settings>): Promise<void>
-}
-
-function StartChoice({ value, onSave }: StartChoiceProps): React.JSX.Element {
-  const id = useId()
-  const hintId = useId()
-  const errorId = useId()
-  const [error, setError] = useState<string | null>(null)
-
-  function change(next: StartBehaviour): void {
-    onSave({ whenDownloadStarts: next }).then(
-      () => setError(null),
-      (err: unknown) => setError(reasonOf(err))
-    )
-  }
-
-  return (
-    <div className="setting">
-      <div className="setting-text">
-        <label className="setting-label" htmlFor={id}>
-          When a download starts
-        </label>
-        <p id={hintId} className="setting-hint">
-          For downloads that start from outside this window. In the two quiet modes a Windows
-          notification says that the download started.
-        </p>
-      </div>
-      <div className="control">
-        <select
-          id={id}
-          className="field select"
-          aria-describedby={error ? `${hintId} ${errorId}` : hintId}
-          value={value}
-          onChange={(e) => change(e.target.value as StartBehaviour)}
-        >
-          {START_CHOICES.map((choice) => (
-            <option key={choice.value} value={choice.value}>
-              {choice.label}
-            </option>
-          ))}
-        </select>
-        {error && (
-          <p id={errorId} role="alert" className="field-error">
-            {error}
-          </p>
-        )}
-      </div>
-    </div>
   )
 }

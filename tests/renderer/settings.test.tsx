@@ -147,6 +147,7 @@ describe('the screen', () => {
     show()
     expect(screen.getByRole('heading', { level: 2, name: 'Settings' })).toBeVisible()
     expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Appearance',
       'Downloads',
       'Speed limit',
       'Schedule',
@@ -161,6 +162,7 @@ describe('the screen', () => {
 
   it('shows what is saved', () => {
     show()
+    expect(screen.getByLabelText('Theme')).toHaveValue('system')
     expect(screen.getByLabelText('Connections per download')).toHaveValue(8)
     expect(screen.getByLabelText('Downloads at the same time')).toHaveValue(3)
     expect(screen.getByLabelText('Download folder')).toHaveValue('C:\\Users\\me\\Downloads')
@@ -277,6 +279,54 @@ describe('fields that are typed in', () => {
     fireEvent.change(stop, { target: { value: '06:15' } })
     fireEvent.blur(stop)
     expect(onChange).toHaveBeenCalledWith({ scheduleStop: '06:15' })
+  })
+})
+
+describe('the theme', () => {
+  const theme = (): HTMLElement =>
+    within(screen.getByRole('region', { name: 'Appearance' })).getByLabelText('Theme')
+
+  it('offers the three, in its own group', () => {
+    show()
+    expect(
+      within(theme())
+        .getAllByRole('option')
+        .map((o) => o.textContent)
+    ).toEqual(['System', 'Light', 'Dark'])
+    expect(theme()).toHaveAccessibleDescription('System follows Windows.')
+  })
+
+  it.each<[string, Partial<Settings>, Partial<Settings>]>([
+    ['System', { theme: 'dark' }, { theme: 'system' }],
+    ['Light', { theme: 'system' }, { theme: 'light' }],
+    ['Dark', { theme: 'system' }, { theme: 'dark' }]
+  ])('%s is saved at once', async (label, settings, patch) => {
+    const { onChange } = show({ settings })
+    await user.selectOptions(theme(), label)
+    expect(onChange.mock.calls).toEqual([[patch]])
+  })
+
+  it('shows what is saved until the change is', async () => {
+    const { onChange, saved } = show({ settings: { theme: 'light' } })
+    onChange.mockReturnValue(new Promise(() => {}))
+    await user.selectOptions(theme(), 'Dark')
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(theme()).toHaveValue('light')
+    saved({ theme: 'dark' })
+    expect(theme()).toHaveValue('dark')
+  })
+
+  it('shows the reason under the field when it is refused, and stays as saved', async () => {
+    const { onChange } = show()
+    onChange.mockRejectedValueOnce(new Error('Choose system, light or dark'))
+    await user.selectOptions(theme(), 'Dark')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose system, light or dark')
+    expect(theme()).toHaveValue('system')
+    expect(theme()).toHaveAccessibleDescription(
+      'System follows Windows. Choose system, light or dark'
+    )
+    await user.selectOptions(theme(), 'Light')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
 

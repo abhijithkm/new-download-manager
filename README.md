@@ -106,6 +106,7 @@ field.
 
 | Group           | What it sets                                                                                                                                                                                                                                                 |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Appearance      | **Theme**: System, Light or Dark. System is the default and follows Windows, also when Windows changes while the app runs.                                                                                                                                   |
 | Downloads       | Connections per download (1 to 16), downloads at the same time (1 to 10), the download folder, and what the window does when a download starts from outside it: show, minimize, or stay in the system tray. A torrent from outside always brings it forward. |
 | Speed limit     | A limit in KB/s for all file and torrent downloads together. Each video gets the whole limit to itself, from its start; see [Video](#video).                                                                                                                 |
 | Schedule        | The days and hours in which downloads marked "Download later" run, shut down Windows when downloads are done, and start with Windows.                                                                                                                        |
@@ -1120,9 +1121,12 @@ a torrent gets its number at the very end, as in `Ubuntu 24.04 (1)`.
   `files/prune.ts` clears away empty folders.
 - `src/preload` gives the window a small, typed set of calls. The window has no access to Node.
 - `src/renderer` is the window, written in React. All colours and sizes are in
-  `src/renderer/src/theme.css`. The window has no Windows title bar: a strip at the top of the
-  page drags it, and Windows draws its three buttons over that strip. The main process holds the
-  strip's height and colours in `src/main/shell/chrome.ts`, and a test keeps the two in step.
+  `src/renderer/src/theme.css`, each colour as a token with a light and a dark value; a test
+  finds a colour that has only one, and a pair that is hard to read. The main process tells
+  Electron the theme chosen in Settings, and the page only asks `prefers-color-scheme`. The window
+  has no Windows title bar: a strip at the top of the page drags it, and Windows draws its three
+  buttons over that strip. The main process holds the strip's height, and its colours for both
+  themes, in `src/main/shell/chrome.ts`, and a test keeps the two files in step.
 - `src/shared` holds the types both sides use. `src/shared/capture.ts` is what the app and the
   extension share: the extension's fixed ID, the messages between them and the capture rules.
 - `src/extension` is the browser extension (Manifest V3): the decision whether to offer a

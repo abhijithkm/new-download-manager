@@ -441,18 +441,50 @@ exact ones from the file):
 - Small square pastel tiles holding an icon, one colour per meaning.
 - Dark navy text, grey supporting text, bold titles. Segoe UI.
 
+Themes. Asked for by the owner after version 0.5.0: light, dark and system.
+What is above is the light theme. How the dark one looks and how the choice
+works are calls.
+
+- The dark theme has the same layout, on deep navy: the page `#10141D`, the
+  cards `#181E2A` with a thin border, light text. The pastel pairs are
+  turned round: a deep tile with a pale icon on it. The solid blue button
+  stays as it is. The same blue as text or as a thin line would be too dark
+  on a dark card, so there it is lighter.
+- "Theme" in Settings is System, Light or Dark. System is the default, also
+  for an installation that is updated, and follows Windows, also when Windows
+  changes while the app runs. So an update turns the window dark on a PC that
+  is set to dark colours.
+- The main process sets Electron's `nativeTheme.themeSource` to the choice
+  before the first window is made, and at each change. The page asks
+  `prefers-color-scheme` and nothing else: it holds no script and no
+  attribute for the theme. Scroll bars, tick boxes and lists, which the
+  browser draws by itself, follow through `color-scheme`.
+- The window is made with the page's colour of that theme as its background,
+  so nothing of the other theme is seen while it opens. At a change a window
+  that is there gets the new colours for its background and for the strip
+  with the three buttons, also while it is in the tray.
+- Contrast is held by a test, for both themes: 4.5 for text and 3 for icons.
+  Two pairs of the light theme are below that and stay as they were: the
+  ring around what the keyboard is on (2.1 to 2.4, where 3 is wanted), and
+  the blue text of a dialog's main button under the pointer (4.28, where 4.5
+  is wanted). In the dark theme both are above it. (Known limits.)
+- A contrast theme of Windows goes on replacing the colours of the page,
+  whatever "Theme" says.
+- The popup of the browser extension and the button over videos stay as they
+  are.
+
 Window frame and icon. Asked for by the owner after the first version: a
 window frame that fits the look, and an app icon. How each is done is a
 call.
 
-- The window does not show the Windows title bar, which is dark on a
-  computer set to dark colours and sat badly on the light page. The page
-  reaches the top edge of the window. A strip 36 px high along the top, in
-  the page's colour, drags the window, and Windows draws only its three
-  buttons (minimise, maximise, close) over the right end of the strip, in
-  the page's colours. Snapping, the snap layouts on the maximise button and
-  double-click to maximise work as in any window. The strip stays light
-  above the dimmed backdrop of a dialog, as a title bar would. (Call.)
+- The window does not show the Windows title bar, whose colours are not the
+  page's: it was dark over the light page on a computer set to dark colours.
+  The page reaches the top edge of the window. A strip 36 px high along the
+  top, in the page's colour, drags the window, and Windows draws only its
+  three buttons (minimise, maximise, close) over the right end of the strip,
+  in the page's colours. Snapping, the snap layouts on the maximise button
+  and double-click to maximise work as in any window. The strip stays
+  undimmed above the backdrop of a dialog, as a title bar would. (Call.)
 - The app icon is an original mark: two chevrons running down to a line,
   white on a blue rounded tile. One drawing, `build/icon.svg`, is the source
   of the icon of the installer and the exe, of the window and its taskbar
@@ -1323,6 +1355,9 @@ saved as the file it is lands in the Torrents folder too, by its ending.
 
 Same card style as the main window. Groups:
 
+- Appearance: "Theme" (System, Light, Dark), with the hint "System follows
+  Windows." (section 6). A value in the database that is none of the three
+  counts as System.
 - Downloads: connections per download, downloads at the same time, base
   folder, and "When a download starts" (show window, minimized, minimize to
   system tray).

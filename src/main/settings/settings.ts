@@ -6,6 +6,7 @@ import {
   type CategoryRules,
   type Settings,
   type StartBehaviour,
+  type Theme,
   VIDEO_QUALITIES
 } from '../../shared/types'
 import { siteName, type CaptureRules } from '../../shared/capture'
@@ -23,6 +24,7 @@ export interface SettingsService {
 
 const CATEGORIES = Object.keys(CATEGORY_LABELS) as Category[]
 const RULE_CATEGORIES = CATEGORIES.filter((c) => c !== 'other') as (keyof CategoryRules)[]
+const THEMES: Theme[] = ['system', 'light', 'dark']
 const START_BEHAVIOURS: StartBehaviour[] = ['show', 'minimized', 'tray']
 const MAX_ENDINGS = 200
 const MAX_SITES = 200
@@ -35,6 +37,7 @@ const FULL_PATH = /^([a-zA-Z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/
 const NOT_IN_A_PATH = /[<>"|?*\u0000-\u001f]/
 
 const INVALID = 'Invalid settings'
+const THEME = 'Choose system, light or dark'
 const CONNECTIONS = 'Connections per download must be a whole number from 1 to 16'
 const SIMULTANEOUS = 'Downloads at the same time must be a whole number from 1 to 10'
 const SPEED = 'Speed limit must be a whole number of KB/s from 1 to 1000000'
@@ -52,6 +55,7 @@ const TOO_MANY_SITES = `Too many sites (${MAX_SITES} at most)`
 
 export function defaultSettings(downloadsFolder: string): Settings {
   return {
+    theme: 'system',
     connectionsPerDownload: 8,
     maxSimultaneous: 3,
     baseFolder: downloadsFolder,
@@ -208,6 +212,9 @@ export function checkSettings(patch: unknown, current: Settings): Partial<Settin
   for (const key of Object.keys(given)) {
     const value = given[key]
     switch (key) {
+      case 'theme':
+        out.theme = THEMES.find((t) => t === value) ?? fail(THEME)
+        break
       case 'connectionsPerDownload':
         out.connectionsPerDownload = whole(value, 1, 16, CONNECTIONS)
         break
@@ -278,6 +285,8 @@ export function createSettings(store: Store): SettingsService {
   function get(): Settings {
     const all: Record<string, unknown> = {}
     for (const key of KEYS) all[key] = structuredClone(store.getSetting(key))
+    // Electron takes no other word for it: with one the app would not start.
+    all.theme = THEMES.find((t) => t === all.theme) ?? 'system'
     return all as unknown as Settings
   }
 

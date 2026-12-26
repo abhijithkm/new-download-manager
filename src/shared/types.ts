@@ -135,7 +135,11 @@ export interface VideoUpdateResult {
 /** What the window does when a download starts from outside it. */
 export type StartBehaviour = 'show' | 'minimized' | 'tray'
 
+/** The window's colours. system: what Windows is set to, also when that changes. */
+export type Theme = 'system' | 'light' | 'dark'
+
 export interface Settings {
+  theme: Theme
   /** 1 to 16. */
   connectionsPerDownload: number
   /** 1 to 10. */
