@@ -914,89 +914,290 @@ select {
 
 /* ---- Settings ------------------------------------------------------------ */
 
-/* Takes the place of the summary tiles and the list, and scrolls by itself. */
+/* Takes the place of the summary tiles and the list: the sections on the left, the open one beside. */
 .settings {
+  display: grid;
   grid-row: 2 / -1;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: 268px minmax(0, 1fr);
+  gap: 18px;
   min-height: 0;
-  margin: 0 -22px -22px;
-  padding: 0 22px 22px;
-  overflow-y: auto;
 }
 
-.settings-inner {
+.sections {
+  align-self: start;
+  max-height: 100%;
+  padding: 10px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--track) transparent;
+}
+
+/* A step of a download. The line through the steps runs behind the tiles of the sections. */
+.step {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  width: min(880px, 100%);
-  margin: 0 auto;
+  gap: 2px;
+  padding-bottom: 4px;
 }
 
-.settings-bar {
-  display: flex;
-  align-items: center;
-  gap: 14px;
+.step::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 24px;
+  width: 2px;
+  background: var(--control-border);
 }
 
-.settings-bar h2 {
-  font-size: 18px;
-  font-weight: 700;
+/* It begins at the first tile and ends at the last. */
+.step:first-child::before {
+  top: 48px;
 }
 
-.group {
-  padding: 18px 20px 6px;
+.step:nth-last-child(2)::before {
+  bottom: 30px;
 }
 
-.group-head {
-  display: flex;
+.step.apart {
+  margin-top: 4px;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--card-border);
+}
+
+.step.apart::before {
+  content: none;
+}
+
+.step-name {
+  padding: 3px 0 1px 54px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.entry {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 12px;
-  padding-bottom: 14px;
+  width: 100%;
+  padding: 8px 10px 8px 8px;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
 }
 
-.group h3 {
-  font-size: 16px;
-  font-weight: 700;
+.entry:hover {
+  background: var(--hover-bg);
+}
+
+.entry[aria-current] {
+  background: var(--selected-bg);
+}
+
+/* Inside: the list scrolls when it must, and would cut a ring around its entries. */
+.entry:focus-visible {
+  outline-offset: -2px;
+}
+
+.entry .icon-tile {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+
+.entry-name,
+.entry-words {
+  display: block;
+}
+
+.entry-name {
+  font-weight: 600;
   line-height: 1.3;
 }
 
-.group-lead,
-.setting-hint {
+/* As high as a line of words also while there are none, so nothing jumps when they come. */
+.entry-words {
+  min-height: 1.4em;
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+/* In a low window the names of the steps go and the words stand beside the name, so that the whole
+   list fits the smallest window there is. */
+@media (max-height: 719px) {
+  .step {
+    gap: 0;
+    padding-bottom: 0;
+  }
+
+  .step::before {
+    left: 22px;
+  }
+
+  .step:first-child::before {
+    top: 20px;
+  }
+
+  .step:nth-last-child(2)::before {
+    bottom: 20px;
+  }
+
+  .step-name {
+    display: none;
+  }
+
+  .entry {
+    padding: 5px 10px 5px 8px;
+  }
+
+  .entry .icon-tile {
+    width: 30px;
+    height: 30px;
+  }
+
+  .entry-text {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .entry-name {
+    flex: none;
+  }
+}
+
+.section {
+  min-height: 0;
+  padding: 24px 28px 14px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--track) transparent;
+}
+
+.section-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 24px;
+  margin-bottom: 18px;
+}
+
+.section h2 {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.section-switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+}
+
+.section-lead {
+  grid-column: 1 / -1;
+  max-width: 72ch;
+  color: var(--text-muted);
+}
+
+.section p {
+  text-wrap: pretty;
+}
+
+.section h3 {
+  margin: 20px 0 2px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.section-text {
+  max-width: 76ch;
+  margin-top: 4px;
   font-size: 13px;
   color: var(--text-muted);
 }
 
+/* A long path breaks where it must, so it can be read and copied whole. */
+.path {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.section-actions,
+.line-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.section-actions {
+  padding: 12px 0;
+}
+
+.section-note {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--green-text);
+}
+
 /* One setting: its name and hint on the left, its control on the right. */
-.setting {
+.line {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 360px);
-  align-items: start;
-  gap: 6px 24px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 28px;
   padding: 14px 0;
   border-top: 1px solid var(--card-border);
 }
 
-.setting-label {
-  display: block;
+.section :is(.section-head, .picture, h3, .section-text) + .line {
+  border-top: 0;
+}
+
+.section-head + .line {
+  padding-top: 0;
+}
+
+.line-name {
   font-weight: 600;
 }
 
-.setting-hint {
-  margin-top: 2px;
+.line-hint {
   max-width: 62ch;
+  margin-top: 1px;
+  font-size: 13px;
+  color: var(--text-muted);
 }
 
-/* A tick box and its hint run the full width. */
-.setting.tick {
-  grid-template-columns: minmax(0, 1fr);
+.line-below {
+  grid-column: 1 / -1;
 }
 
-.setting.tick .check {
-  font-weight: 600;
+.line-below .field-error {
+  margin-top: 0;
 }
 
-.setting.tick .setting-hint,
-.setting.tick .field-error {
-  margin: 0 0 0 26px;
+.line-actions {
+  justify-content: flex-end;
+}
+
+/* Many tags take half of the line and then a row more. */
+.line:has(> .tokens) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
 .control {
@@ -1016,137 +1217,450 @@ select {
   height: 38px;
 }
 
-.field.short {
-  width: 132px;
-}
-
 .field.select {
+  width: 210px;
   padding-right: 8px;
   cursor: pointer;
 }
 
-.field[aria-invalid='true'] {
+.field[aria-invalid='true'],
+.stepper:has([aria-invalid='true']) {
   border-color: var(--red-fg);
 }
 
-/* The weekdays: a row of chips, each a tick box. */
-.days {
+/* A tick box in the shape of a switch. With the colours of Windows' contrast themes the browser
+   would take its knob away. */
+.switch {
+  position: relative;
+  flex: none;
+  width: 42px;
+  height: 24px;
+  margin: 0;
+  border: 1px solid var(--control-border);
+  border-radius: 12px;
+  background: var(--track);
+  appearance: none;
+  cursor: pointer;
+  transition: background 140ms ease-out;
+  forced-color-adjust: none;
+}
+
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: transform 140ms ease-out;
+}
+
+.switch:checked {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+
+.switch:checked::after {
+  background: var(--primary-text);
+  transform: translateX(18px);
+}
+
+/* The number has its own minus and plus. */
+.stepper {
+  display: inline-grid;
+  grid-template-columns: 36px 46px 36px;
+  align-items: center;
+  height: 38px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+}
+
+.stepper button {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.stepper button:hover:not([aria-disabled='true']) {
+  background: var(--hover-bg);
+  color: var(--text);
+}
+
+.stepper button[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.stepper input {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 16px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.stepper :focus-visible {
+  outline-offset: -2px;
+}
+
+.section input[type='number'] {
+  appearance: textfield;
+}
+
+.section input[type='number']::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+/* A short field with its name beside it, and values to pick with one click. */
+.short-line {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.short-line label {
+  margin-right: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Wide enough for "11:00 PM", where Windows counts twelve hours. */
+.short .field {
+  width: 140px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.short .field[type='number'] {
+  width: 88px;
+}
+
+.short .line-hint {
+  max-width: 88ch;
+  margin-top: 6px;
+}
+
+.preset {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--control-border);
+  border-radius: 999px;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.preset:hover {
+  background: var(--hover-bg);
+}
+
+.preset[aria-pressed='true'] {
+  border-color: var(--primary-ink);
+  background: var(--blue-bg);
+  color: var(--blue-text);
+}
+
+/* Single words, each with a cross, and a field that adds one. */
+.tokens {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
+}
+
+/* No box of its own, so that its words and the field share their rows. */
+.tokens ul {
+  display: contents;
+  list-style: none;
+}
+
+.token {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 30px;
+  padding-left: 11px;
+  border-radius: 8px;
+  background: var(--neutral-bg);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.token span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.token button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.token button:hover {
+  color: var(--text);
+}
+
+.tokens .field {
+  width: 124px;
+  height: 30px;
+  padding: 0 10px;
+  border-style: dashed;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+/* The three themes: one button of them is down. */
+.segments {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+}
+
+.segment {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+/* The button of the browser is there, unseen, and as large as the whole word. */
+.segment input,
+.day input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.segment:hover,
+.day:hover {
+  background: var(--hover-bg);
+}
+
+.segment:has(input:checked),
+.day:has(input:checked) {
+  background: var(--blue-bg);
+  color: var(--blue-text);
+}
+
+.segment:has(input:checked),
+.day:has(input:checked),
+.preset[aria-pressed='true'] {
+  forced-color-adjust: none;
+}
+
+.segment:has(input:focus-visible),
+.day:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* The grounds of the two drawings, of the browsers and of the main folder. */
+.picture,
+.week,
+.browsers li,
+.main-folder {
+  border-radius: var(--control-radius);
+  background: var(--page-bg);
+}
+
+/* The downloads that run at once, each cut into its connections. The bar is the one of the list. */
+.picture {
+  padding: 16px 20px 14px;
+}
+
+.lane {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  height: 38px;
+}
+
+.picture.close .lane {
+  height: 26px;
+}
+
+.picture.close .icon-tile {
+  width: 22px;
+  height: 22px;
+  margin: 0 3px;
+  border-radius: 6px;
+}
+
+.pieces {
+  display: flex;
+  gap: 3px;
+  height: 10px;
+}
+
+.piece {
+  flex: 1;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--track);
+}
+
+.piece-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--primary-ink);
+  transition: width 260ms ease-out;
+}
+
+.lane.waits {
+  opacity: 0.55;
+}
+
+.lane.waits .pieces {
+  border: 1px dashed var(--text-muted);
+  border-radius: 4px;
+}
+
+.picture-words {
+  margin-top: 8px;
+  padding-left: 42px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.picture-words strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* The week: a row a day, and the hours in which the schedule runs. */
+.week {
+  padding: 14px 20px 12px;
+}
+
+.night {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  height: 36px;
 }
 
 .day {
   position: relative;
   display: grid;
   place-items: center;
-  min-width: 46px;
-  height: 34px;
-  padding: 0 8px;
+  height: 28px;
   border: 1px solid var(--control-border);
-  border-radius: var(--control-radius);
+  border-radius: 8px;
   font-size: 13px;
   font-weight: 600;
   color: var(--text-muted);
-  cursor: pointer;
-  user-select: none;
-}
-
-.day input {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.day:hover {
-  background: var(--hover-bg);
 }
 
 .day:has(input:checked) {
-  background: var(--blue-bg);
   border-color: var(--primary-ink);
-  color: var(--blue-text);
 }
 
-.day:has(input:focus-visible) {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+.hours {
+  position: relative;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--track);
 }
 
-/* Folders by type: one line per kind of file. */
-.kinds {
-  border-top: 1px solid var(--card-border);
-  padding: 8px 0 12px;
+.stretch {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
+  background: var(--primary-ink);
 }
 
-.kinds-head,
-.kind {
+/* Set, but switched off. */
+.week.off .stretch {
+  opacity: 0.4;
+}
+
+/* Each time stands under its place on the bars, the first and the last inside their ends. */
+.scale {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1.2fr);
-  align-items: start;
-  gap: 4px 12px;
-  padding: 6px 0;
-}
-
-.kinds-head {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) 0;
+  margin: 4px 0 0 74px;
   font-size: 12px;
-  font-weight: 600;
   color: var(--text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
-.kind-name {
-  font-weight: 600;
-  line-height: 38px;
+.scale span {
+  justify-self: start;
+  transform: translateX(-50%);
 }
 
-.kind-rest {
-  font-size: 13px;
-  line-height: 38px;
-  color: var(--text-muted);
+.scale span:first-child {
+  transform: none;
 }
 
-.update-line {
-  padding: 14px 0 0;
-  border-top: 1px solid var(--card-border);
-  font-weight: 600;
+.scale span:last-child {
+  transform: translateX(-100%);
 }
 
-.update-progress {
-  margin-top: 10px;
-}
-
-.group-actions {
+.times {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px 0 14px;
+  gap: 12px 32px;
+  padding: 18px 0 14px;
 }
 
-/* Browser link: one line per browser, with where its link stands. */
-.link-lines {
-  padding: 8px 0;
-  border-top: 1px solid var(--card-border);
+.browsers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  padding: 0;
   list-style: none;
 }
 
-.link-line {
+.browsers li {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 6px 0;
-}
-
-/* As wide as the names under Folders by type, so the words stand in one column. */
-.link-browser {
-  width: 96px;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
   font-weight: 600;
-}
-
-/* The three words stand in pills of one width. */
-.link-word {
-  min-width: 108px;
 }
 
 .link-word.connected {
@@ -1166,33 +1680,61 @@ select {
   color: var(--orange-text);
 }
 
-.link-folder {
-  padding-top: 12px;
-  border-top: 1px solid var(--card-border);
-  font-size: 13px;
+.main-folder {
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px 16px;
+  padding: 14px 16px 12px;
+}
+
+.main-folder .line-hint {
+  grid-column: 2;
+  margin-top: 4px;
+}
+
+/* Folders by type: one line per kind of file. */
+.kinds {
+  padding-top: 10px;
+}
+
+.kinds-head,
+.kind {
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 4px 12px;
+}
+
+.kinds-head {
+  padding-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--text-muted);
 }
 
-/* A long path breaks where it must, so it can be read and copied whole. */
-.link-folder span {
-  color: var(--text);
-  overflow-wrap: anywhere;
+.kind {
+  padding: 5px 0;
 }
 
-.link-note,
-.link-problem {
-  margin: 0;
-  padding-bottom: 14px;
-}
-
-.link-note {
-  font-size: 13px;
+.kind-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
   font-weight: 600;
-  color: var(--green-text);
+}
+
+.kind-rest {
+  font-size: 13px;
+  line-height: 38px;
+  color: var(--text-muted);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .progress-fill {
+  .progress-fill,
+  .piece-fill,
+  .switch,
+  .switch::after {
     transition: none;
   }
 }

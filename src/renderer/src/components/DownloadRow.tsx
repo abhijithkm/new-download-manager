@@ -1,29 +1,10 @@
-import {
-  AppWindow,
-  Archive,
-  Ellipsis,
-  File,
-  FileText,
-  Film,
-  Magnet,
-  Music,
-  type LucideIcon
-} from 'lucide-react'
-import type { Category, DownloadRow as RowData, DownloadStatus } from '../../../shared/types'
+import { Ellipsis } from 'lucide-react'
+import type { DownloadRow as RowData, DownloadStatus } from '../../../shared/types'
+import { CATEGORY_ICONS } from '../lib/categoryIcons'
 import { factsLine, percent, waitsForLater } from '../lib/format'
 
 /** A plain click, a Ctrl-click, or a Shift-click. */
 export type SelectHow = 'single' | 'toggle' | 'range'
-
-const ICONS: Record<Category, LucideIcon> = {
-  video: Film,
-  music: Music,
-  documents: FileText,
-  programs: AppWindow,
-  archives: Archive,
-  torrents: Magnet,
-  other: File
-}
 
 const PILL_TEXT: Record<Exclude<DownloadStatus, 'running'>, string> = {
   queued: 'Queued',
@@ -51,7 +32,7 @@ export function DownloadRow({
   onOpen,
   onMenu
 }: Props): React.JSX.Element {
-  const Icon = ICONS[row.category]
+  const Icon = CATEGORY_ICONS[row.category]
   const done = percent(row)
   const showBar = done !== null && (row.status === 'running' || row.status === 'paused')
   const waiting = waitsForLater(row)

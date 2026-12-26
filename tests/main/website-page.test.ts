@@ -474,8 +474,9 @@ describe('what the page in website/ says about torrents', () => {
 
   it('says what to switch off before the app is uninstalled, in the words of its Settings', () => {
     const label = 'Open magnet links and .torrent files with this app'
-    const screen = join(root, 'src', 'renderer', 'src', 'components', 'SettingsScreen.tsx')
-    expect(readFileSync(screen, 'utf8')).toContain(`label="${label}"`)
+    const components = join(root, 'src', 'renderer', 'src', 'components')
+    const section = join(components, 'settings', 'TorrentsSection.tsx')
+    expect(readFileSync(section, 'utf8')).toContain(`label="${label}"`)
     const removing = answer('How do I remove it?')
     expect(removing).toContain(label)
     expect(removing.indexOf(label)).toBeLessThan(removing.indexOf('uninstall the app'))

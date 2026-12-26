@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
+import { useState } from 'react'
 import { defaultSettings } from '../../src/main/settings/settings'
 import { SettingsScreen } from '../../src/renderer/src/components/SettingsScreen'
+import type { SectionId } from '../../src/renderer/src/lib/settingsWords'
 import type {
   BrowserLinkStatus,
   Settings,
@@ -32,7 +34,8 @@ const UPDATE: UpdateStatus = {
 
 interface Shown {
   onChange: ReturnType<typeof vi.fn>
-  onBack: ReturnType<typeof vi.fn>
+  /** Told whether the question "Restart and update?" is open. */
+  onQuestion: ReturnType<typeof vi.fn>
   api: {
     pickFolder: ReturnType<typeof vi.fn>
     checkForUpdates: ReturnType<typeof vi.fn>
@@ -61,6 +64,27 @@ interface Shown {
   close(): void
 }
 
+/** The section that is open when the screen is shown. */
+let section: SectionId
+
+/** For all tests of a group: the screen opens on this section. */
+function opensOn(id: SectionId): void {
+  beforeEach(() => {
+    section = id
+  })
+}
+
+/** Opens another section, by its entry in the list. */
+async function open(name: string): Promise<void> {
+  await user.click(entry(name))
+}
+
+/** The entry of a section in the list: its name, and how it is set. */
+function entry(name: string): HTMLElement {
+  const list = screen.getByRole('navigation', { name: 'Settings' })
+  return within(list).getByRole('button', { name: new RegExp(`^${name}\\b`) })
+}
+
 function show(
   over: {
     settings?: Partial<Settings>
@@ -75,7 +99,7 @@ function show(
   } = {}
 ): Shown {
   const onChange = vi.fn(async () => {})
-  const onBack = vi.fn()
+  const onQuestion = vi.fn()
   let linkChanged: ((status: BrowserLinkStatus) => void) | null = null
   const stopLinkStatus = vi.fn(() => {
     linkChanged = null
@@ -114,20 +138,25 @@ function show(
   }
   window.api = api as never
   const update = { ...UPDATE, ...over.update }
-  const element = (settings: Settings): React.JSX.Element => (
-    <SettingsScreen
-      settings={settings}
-      update={update}
-      active={over.active ?? 0}
-      onChange={onChange}
-      onQuestion={() => {}}
-      onBack={onBack}
-    />
-  )
+  function Host({ settings }: { settings: Settings }): React.JSX.Element {
+    const [at, setAt] = useState(section)
+    return (
+      <SettingsScreen
+        settings={settings}
+        update={update}
+        active={over.active ?? 0}
+        section={at}
+        onSection={setAt}
+        onChange={onChange}
+        onQuestion={onQuestion}
+      />
+    )
+  }
+  const element = (settings: Settings): React.JSX.Element => <Host settings={settings} />
   const view = render(element({ ...SAVED, ...over.settings }))
   return {
     onChange,
-    onBack,
+    onQuestion,
     api,
     saved: (settings) => view.rerender(element({ ...SAVED, ...over.settings, ...settings })),
     pushLink: (status) => act(() => linkChanged?.(status)),
@@ -140,48 +169,130 @@ let user: UserEvent
 
 beforeEach(() => {
   user = userEvent.setup()
+  section = 'browser'
+})
+
+describe('the list of sections', () => {
+  const NAMES = ['Browser', 'Video', 'Torrents', 'Schedule', 'Speed', 'Folders', 'Shut down', 'App']
+
+  it('has them in the order of a download, with how each is set', async () => {
+    show({
+      link: LINK,
+      torrents: { magnet: 'this app', file: 'this app' },
+      settings: { speedLimitOn: true }
+    })
+    await waitFor(() => expect(entry('Browser')).toHaveTextContent('Chrome connected'))
+    const list = screen.getByRole('navigation', { name: 'Settings' })
+    const words = [
+      'Chrome connected',
+      'Up to 1080p',
+      'Opens magnet links',
+      'Off',
+      '3 at once, limit 1 MB/s',
+      'C:\\Users\\me\\Downloads',
+      'PC stays on',
+      'System theme, version 0.2.0'
+    ]
+    expect(within(list).getAllByRole('button')).toHaveLength(NAMES.length)
+    within(list)
+      .getAllByRole('button')
+      .forEach((button, i) => expect(button).toHaveAccessibleName(`${NAMES[i]} ${words[i]}`))
+  })
+
+  it('says which step of a download each one is about', () => {
+    show()
+    const list = screen.getByRole('navigation', { name: 'Settings' })
+    const steps = within(list)
+      .getAllByRole('group')
+      .map((step) => [step, within(step).getAllByRole('button').length] as const)
+    expect(steps.map(([, sections]) => sections)).toEqual([3, 1, 1, 1, 1])
+    expect(screen.getByRole('group', { name: 'Catch' })).toBe(steps[0][0])
+    expect(screen.getByRole('group', { name: 'Finish' })).toBe(steps[4][0])
+  })
+
+  it('leaves the words out until they are known', () => {
+    show()
+    expect(entry('Browser')).toHaveAccessibleName('Browser')
+    expect(entry('Torrents')).toHaveAccessibleName('Torrents')
+  })
+
+  it('follows what is saved, and what the main process says', async () => {
+    const { saved, pushLink } = show({ link: LINK })
+    saved({ maxSimultaneous: 5, scheduleOn: true, shutdownWhenDone: true })
+    expect(entry('Speed')).toHaveTextContent('5 at once, no limit')
+    expect(entry('Schedule')).toHaveTextContent('Every day, 01:00 to 07:00')
+    expect(entry('Shut down')).toHaveTextContent('When downloads are done')
+    pushLink({
+      ...LINK,
+      browsers: { ...LINK.browsers, edge: { registered: true, connected: true } }
+    })
+    expect(entry('Browser')).toHaveTextContent('Chrome and Edge connected')
+  })
+
+  it.each(NAMES)('opens %s, and that one alone', async (name) => {
+    section = name === 'Browser' ? 'app' : 'browser'
+    show()
+    await open(name)
+    const heading = screen.getByRole('heading', { level: 2 })
+    expect(heading).toHaveTextContent(new RegExp(`^${name}$`))
+    expect(screen.getAllByRole('region')).toEqual([screen.getByRole('region', { name })])
+    const list = screen.getByRole('navigation', { name: 'Settings' })
+    expect(
+      within(list)
+        .getAllByRole('button')
+        .filter((button) => button.getAttribute('aria-current') === 'true')
+    ).toEqual([entry(name)])
+  })
 })
 
 describe('the screen', () => {
-  it('has a group for each part that exists', () => {
-    show()
-    expect(screen.getByRole('heading', { level: 2, name: 'Settings' })).toBeVisible()
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
-      'Appearance',
-      'Downloads',
-      'Speed limit',
-      'Schedule',
-      'Capture',
-      'Browser link',
-      'Video',
-      'Torrents',
-      'Folders by type',
-      'Updates'
-    ])
-  })
-
   it('shows what is saved', () => {
-    show()
-    expect(screen.getByLabelText('Theme')).toHaveValue('system')
+    show({ settings: { speedLimitOn: true } })
+    expect(screen.getByLabelText('System')).toBeChecked()
     expect(screen.getByLabelText('Connections per download')).toHaveValue(8)
     expect(screen.getByLabelText('Downloads at the same time')).toHaveValue(3)
     expect(screen.getByLabelText('Download folder')).toHaveValue('C:\\Users\\me\\Downloads')
     expect(screen.getByLabelText('When a download starts')).toHaveValue('tray')
-    expect(screen.getByLabelText('Limit download speed')).not.toBeChecked()
+    expect(screen.getByLabelText('Limit download speed')).toBeChecked()
     expect(screen.getByLabelText('Speed limit (KB/s)')).toHaveValue(1024)
     expect(screen.getByLabelText('Start time')).toHaveValue('01:00')
     expect(screen.getByLabelText('Stop time')).toHaveValue('07:00')
     expect(screen.getByLabelText('Update automatically')).toBeChecked()
   })
 
-  it('goes back to the downloads', async () => {
-    const { onBack } = show()
-    await user.click(screen.getByRole('button', { name: 'Back to downloads' }))
-    expect(onBack).toHaveBeenCalledTimes(1)
+  it('opens a section again when a value typed there is refused after it was left', async () => {
+    section = 'speed'
+    const { onChange } = show()
+    let refuse: (reason: Error) => void = () => {}
+    onChange.mockReturnValue(new Promise((_resolve, reject) => (refuse = reject)))
+    const field = screen.getByLabelText('Downloads at the same time')
+    await user.clear(field)
+    await user.type(field, '99')
+    await open('Folders')
+    expect(field).not.toBeVisible()
+    const reason = 'Downloads at the same time must be a whole number from 1 to 10'
+    await act(async () => refuse(new Error(reason)))
+    expect(field).toBeVisible()
+    expect(field).toHaveValue(3)
+    expect(screen.getByRole('alert')).toHaveTextContent(reason)
+  })
+
+  it('keeps a reason that is not read yet while another section is open', async () => {
+    section = 'speed'
+    const { onChange } = show()
+    onChange.mockRejectedValue(new Error('Not like that'))
+    await user.click(screen.getByLabelText('Limit download speed'))
+    await screen.findByRole('alert')
+    await open('Video')
+    expect(screen.queryByRole('alert')).toBeNull()
+    await open('Speed')
+    expect(screen.getByRole('alert')).toHaveTextContent('Not like that')
   })
 })
 
 describe('fields that are typed in', () => {
+  opensOn('speed')
+
   it('saves when the field is left', async () => {
     const { onChange } = show()
     const field = screen.getByLabelText('Downloads at the same time')
@@ -241,7 +352,7 @@ describe('fields that are typed in', () => {
   })
 
   it('leaves an empty number to be refused, rather than guessing one', async () => {
-    const { onChange } = show()
+    const { onChange } = show({ settings: { speedLimitOn: true } })
     await user.clear(screen.getByLabelText('Speed limit (KB/s)'))
     await user.tab()
     expect(onChange).toHaveBeenCalledWith({ speedLimitKbps: Number.NaN })
@@ -254,7 +365,7 @@ describe('fields that are typed in', () => {
   })
 
   it('saves the speed limit in KB/s', async () => {
-    const { onChange } = show()
+    const { onChange } = show({ settings: { speedLimitOn: true } })
     const field = screen.getByLabelText('Speed limit (KB/s)')
     await user.clear(field)
     await user.type(field, '512')
@@ -262,12 +373,67 @@ describe('fields that are typed in', () => {
     expect(onChange).toHaveBeenCalledWith({ speedLimitKbps: 512 })
   })
 
+  it('has the usual limits one click away, and shows which of them is set', async () => {
+    const { onChange } = show({ settings: { speedLimitOn: true } })
+    expect(screen.getByRole('button', { name: '1 MB/s' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: '512 KB/s' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+    await user.click(screen.getByRole('button', { name: '5 MB/s' }))
+    expect(onChange.mock.calls).toEqual([[{ speedLimitKbps: 5120 }]])
+  })
+
+  it('asks for the limit only while there is one', () => {
+    const { saved } = show()
+    expect(screen.queryByLabelText('Speed limit (KB/s)')).toBeNull()
+    expect(screen.queryByRole('button', { name: '1 MB/s' })).toBeNull()
+    saved({ speedLimitOn: true })
+    expect(screen.getByLabelText('Speed limit (KB/s)')).toBeVisible()
+  })
+
   it('tells how the speed limit counts files and videos', () => {
-    show()
+    show({ settings: { speedLimitOn: true } })
     expect(screen.getByLabelText('Speed limit (KB/s)')).toHaveAccessibleDescription(
       'For all file downloads together; each video gets the whole limit. 1024 KB/s is 1 MB/s.'
     )
   })
+})
+
+describe('the drawing of the downloads', () => {
+  opensOn('speed')
+  const bars = (): number[] =>
+    [...document.querySelectorAll('.lane:not(.waits)')].map(
+      (lane) => lane.querySelectorAll('.piece').length
+    )
+
+  const words = (): string | null | undefined =>
+    document.querySelector('.picture-words')?.textContent
+
+  it('has a bar for each download at the same time, in as many pieces as connections', () => {
+    const { saved } = show()
+    expect(bars()).toEqual([8, 8, 8])
+    expect(document.querySelectorAll('.lane.waits')).toHaveLength(1)
+    expect(words()).toBe('3 downloads at once, 8 connections each. The next one waits.')
+    saved({ maxSimultaneous: 1, connectionsPerDownload: 1, speedLimitOn: true })
+    expect(bars()).toEqual([1])
+    expect(words()).toBe(
+      '1 download at once, 1 connection each. The next one waits. Together they get 1 MB/s at most.'
+    )
+    saved({ maxSimultaneous: 10, connectionsPerDownload: 16 })
+    expect(bars()).toEqual(Array(10).fill(16))
+  })
+})
+
+describe('the schedule', () => {
+  opensOn('schedule')
+  /** The hours drawn for each day, from Monday, as percent of the day. */
+  const drawn = (): string[][] =>
+    [...document.querySelectorAll('.hours')].map((day) =>
+      [...day.querySelectorAll<HTMLElement>('.stretch')].map(
+        ({ style }) => `${style.left} to ${100 - parseFloat(style.right)}%`
+      )
+    )
 
   it('saves the schedule times', () => {
     const { onChange } = show()
@@ -280,18 +446,69 @@ describe('fields that are typed in', () => {
     fireEvent.blur(stop)
     expect(onChange).toHaveBeenCalledWith({ scheduleStop: '06:15' })
   })
+
+  it('draws the hours of each day, and those past midnight on the next', () => {
+    show({
+      settings: {
+        scheduleOn: true,
+        scheduleDays: [1, 6],
+        scheduleStart: '18:00',
+        scheduleStop: '06:00'
+      }
+    })
+    expect(drawn()).toEqual([
+      ['75% to 100%'],
+      ['0% to 25%'],
+      [],
+      [],
+      [],
+      ['75% to 100%'],
+      ['0% to 25%']
+    ])
+    expect(screen.getByLabelText('Stop time')).toHaveAccessibleDescription(
+      'Earlier than the start time, so the schedule runs past midnight into the next day.'
+    )
+  })
+
+  it('does not speak of the next day when it stops at midnight', () => {
+    show({ settings: { scheduleDays: [1], scheduleStart: '18:00', scheduleStop: '00:00' } })
+    expect(drawn()).toEqual([['75% to 100%'], [], [], [], [], [], []])
+    expect(screen.getByLabelText('Stop time')).not.toHaveAccessibleDescription()
+  })
+
+  it('can be set while it is switched off', async () => {
+    const { onChange } = show({ settings: { scheduleOn: false } })
+    expect(screen.getByLabelText('Start time')).toBeEnabled()
+    await user.click(screen.getByLabelText('Monday'))
+    expect(onChange).toHaveBeenCalledWith({ scheduleDays: [0, 2, 3, 4, 5, 6] })
+  })
+
+  it('counts two days that are clicked before the first one is saved', async () => {
+    const { onChange } = show()
+    onChange.mockReturnValue(new Promise(() => {}))
+    await user.click(screen.getByLabelText('Saturday'))
+    await user.click(screen.getByLabelText('Sunday'))
+    expect(onChange.mock.calls).toEqual([
+      [{ scheduleDays: [0, 1, 2, 3, 4, 5] }],
+      [{ scheduleDays: [1, 2, 3, 4, 5] }]
+    ])
+  })
 })
 
 describe('the theme', () => {
-  const theme = (): HTMLElement =>
-    within(screen.getByRole('region', { name: 'Appearance' })).getByLabelText('Theme')
+  opensOn('app')
+  const theme = (): HTMLElement => screen.getByRole('radiogroup', { name: 'Theme' })
+  const chosen = (): string[] =>
+    within(theme())
+      .getAllByRole('radio', { checked: true })
+      .map((radio) => (radio as HTMLInputElement).value)
 
-  it('offers the three, in its own group', () => {
+  it('offers the three', () => {
     show()
     expect(
       within(theme())
-        .getAllByRole('option')
-        .map((o) => o.textContent)
+        .getAllByRole('radio')
+        .map((radio) => radio.closest('label')?.textContent)
     ).toEqual(['System', 'Light', 'Dark'])
     expect(theme()).toHaveAccessibleDescription('System follows Windows.')
   })
@@ -302,36 +519,37 @@ describe('the theme', () => {
     ['Dark', { theme: 'system' }, { theme: 'dark' }]
   ])('%s is saved at once', async (label, settings, patch) => {
     const { onChange } = show({ settings })
-    await user.selectOptions(theme(), label)
+    await user.click(screen.getByRole('radio', { name: label }))
     expect(onChange.mock.calls).toEqual([[patch]])
   })
 
   it('shows what is saved until the change is', async () => {
     const { onChange, saved } = show({ settings: { theme: 'light' } })
     onChange.mockReturnValue(new Promise(() => {}))
-    await user.selectOptions(theme(), 'Dark')
+    await user.click(screen.getByRole('radio', { name: 'Dark' }))
     expect(onChange).toHaveBeenCalledTimes(1)
-    expect(theme()).toHaveValue('light')
+    expect(chosen()).toEqual(['light'])
     saved({ theme: 'dark' })
-    expect(theme()).toHaveValue('dark')
+    expect(chosen()).toEqual(['dark'])
   })
 
-  it('shows the reason under the field when it is refused, and stays as saved', async () => {
+  it('shows the reason under it when it is refused, and stays as saved', async () => {
     const { onChange } = show()
     onChange.mockRejectedValueOnce(new Error('Choose system, light or dark'))
-    await user.selectOptions(theme(), 'Dark')
+    await user.click(screen.getByRole('radio', { name: 'Dark' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Choose system, light or dark')
-    expect(theme()).toHaveValue('system')
+    expect(chosen()).toEqual(['system'])
     expect(theme()).toHaveAccessibleDescription(
       'System follows Windows. Choose system, light or dark'
     )
-    await user.selectOptions(theme(), 'Light')
+    await user.click(screen.getByRole('radio', { name: 'Light' }))
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })
 
 describe('choices that save at once', () => {
   it('saves what the window does when a download starts', async () => {
+    section = 'app'
     const { onChange } = show()
     const select = screen.getByLabelText('When a download starts')
     expect(
@@ -343,19 +561,21 @@ describe('choices that save at once', () => {
     expect(onChange).toHaveBeenCalledWith({ whenDownloadStarts: 'show' })
   })
 
-  it.each<[string, Partial<Settings>]>([
-    ['Limit download speed', { speedLimitOn: true }],
-    ['Use the schedule', { scheduleOn: true }],
-    ['Shut down Windows when downloads are done', { shutdownWhenDone: true }],
-    ['Start with Windows', { startWithWindows: true }],
-    ['Update automatically', { autoUpdate: false }]
-  ])('"%s" saves %j', async (label, patch) => {
+  it.each<[string, SectionId, Partial<Settings>]>([
+    ['Limit download speed', 'speed', { speedLimitOn: true }],
+    ['Use the schedule', 'schedule', { scheduleOn: true }],
+    ['Shut down Windows when downloads are done', 'shutdown', { shutdownWhenDone: true }],
+    ['Start with Windows', 'app', { startWithWindows: true }],
+    ['Update automatically', 'app', { autoUpdate: false }]
+  ])('"%s", in the section %s, saves %j', async (label, where, patch) => {
+    section = where
     const { onChange } = show()
-    await user.click(screen.getByLabelText(label))
+    await user.click(screen.getByRole('switch', { name: label }))
     expect(onChange).toHaveBeenCalledWith(patch)
   })
 
-  it('shows the reason when a tick is refused, and the box stays as saved', async () => {
+  it('shows the reason when a switch is refused, and it stays as saved', async () => {
+    section = 'schedule'
     const { onChange } = show({ settings: { scheduleDays: [] } })
     onChange.mockRejectedValue(new Error('Pick at least one day for the schedule'))
     const box = screen.getByLabelText('Use the schedule')
@@ -367,6 +587,7 @@ describe('choices that save at once', () => {
   })
 
   it('lists the days from Monday and sends the new list when one is ticked', async () => {
+    section = 'schedule'
     const { onChange } = show({ settings: { scheduleDays: [1, 2] } })
     const days = screen.getByRole('group', { name: 'Days' })
     expect(
@@ -381,6 +602,7 @@ describe('choices that save at once', () => {
   })
 
   it('sends the list without a day that is unticked', async () => {
+    section = 'schedule'
     const { onChange } = show()
     await user.click(screen.getByLabelText('Sunday'))
     expect(onChange).toHaveBeenCalledWith({ scheduleDays: [1, 2, 3, 4, 5, 6] })
@@ -388,6 +610,8 @@ describe('choices that save at once', () => {
 })
 
 describe('folders', () => {
+  opensOn('folders')
+
   it('Browse puts the picked folder in', async () => {
     const { onChange, api } = show()
     await user.click(screen.getByRole('button', { name: 'Browse for Download folder' }))
@@ -446,22 +670,32 @@ describe('folders', () => {
 describe('capture', () => {
   it('has its four controls, showing what is saved and what each is for', () => {
     show({
-      settings: { blockedTypes: ['pdf', 'exe'], captureMinSizeKb: 300, captureOffSites: ['a.test'] }
+      settings: {
+        blockedTypes: ['pdf', 'exe'],
+        captureMinSizeOn: true,
+        captureMinSizeKb: 300,
+        captureOffSites: ['a.test']
+      }
     })
     const capture = screen.getByLabelText('Capture downloads from the browser')
     expect(capture).toBeChecked()
     expect(capture).toHaveAccessibleDescription(
       'When this is off, the browser downloads everything itself.'
     )
+    const crosses = screen.getAllByRole('button', { name: /^Remove / })
+    expect(crosses.map((cross) => cross.closest('li')?.textContent)).toEqual([
+      'pdf',
+      'exe',
+      'a.test'
+    ])
     const blocked = screen.getByLabelText('Blocked file types')
-    expect(blocked).toHaveValue('pdf, exe')
+    expect(blocked).toHaveAttribute('placeholder', 'pdf, txt')
     expect(blocked).toHaveAccessibleDescription(
       'File endings separated by commas, for example pdf, txt. The browser keeps these files.'
     )
-    expect(screen.getByLabelText('Leave small files to the browser')).not.toBeChecked()
+    expect(screen.getByLabelText('Leave small files to the browser')).toBeChecked()
     expect(screen.getByLabelText('Smaller than (KB)')).toHaveValue(300)
     const sites = screen.getByLabelText('Sites where capture is off')
-    expect(sites).toHaveValue('a.test')
     expect(sites).toHaveAttribute('placeholder', 'example.com')
     expect(sites).toHaveAccessibleDescription(
       "Site names separated by commas. The extension's button in the browser adds the site you are on."
@@ -492,8 +726,17 @@ describe('capture', () => {
     expect(onChange).toHaveBeenCalledWith({ captureMinSizeOn: true })
   })
 
+  it('asks for the size only while small files stay in the browser', () => {
+    const { saved } = show()
+    expect(screen.queryByLabelText('Smaller than (KB)')).toBeNull()
+    saved({ captureMinSizeOn: true })
+    expect(screen.getByLabelText('Smaller than (KB)')).toHaveAccessibleDescription(
+      '1024 KB is 1 MB. A file whose size the browser does not know is captured.'
+    )
+  })
+
   it('saves the smallest size in KB', async () => {
-    const { onChange } = show()
+    const { onChange } = show({ settings: { captureMinSizeOn: true } })
     const field = screen.getByLabelText('Smaller than (KB)')
     await user.clear(field)
     await user.type(field, '500')
@@ -518,25 +761,25 @@ describe('capture', () => {
     expect(onChange).toHaveBeenCalledWith({ captureOffSites: ['a.test', 'b.test'] })
   })
 
-  it('empties the list of sites when the field is emptied', async () => {
+  it('empties the list of sites when the last one is taken away', async () => {
     const { onChange } = show({ settings: { captureOffSites: ['a.test'] } })
-    await user.clear(screen.getByLabelText('Sites where capture is off'))
-    await user.tab()
+    await user.click(screen.getByRole('button', { name: 'Remove a.test' }))
     expect(onChange).toHaveBeenCalledWith({ captureOffSites: [] })
   })
 
-  it('shows why a site was refused next to its field, and puts the saved list back', async () => {
+  it('shows why a site was refused next to its field, and leaves the saved list as it is', async () => {
     const { onChange } = show({ settings: { captureOffSites: ['a.test'] } })
     onChange.mockRejectedValue(
       new Error('Site names look like example.com, without http:// or a path')
     )
     const field = screen.getByLabelText('Sites where capture is off')
-    await user.type(field, ', b.test/files')
+    await user.type(field, 'b.test/files')
     await user.tab()
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Site names look like example.com, without http:// or a path'
     )
-    expect(field).toHaveValue('a.test')
+    expect(field).toHaveValue('b.test/files')
+    expect(screen.getAllByRole('button', { name: /^Remove / })).toHaveLength(1)
     expect(field).toHaveAccessibleDescription(/Site names look like example\.com/)
   })
 })
@@ -671,6 +914,7 @@ describe('browser link', () => {
 })
 
 describe('video', () => {
+  opensOn('video')
   const READY: VideoEngineStatus = {
     state: 'ready',
     version: '2026.12.12',
@@ -839,6 +1083,7 @@ describe('video', () => {
 })
 
 describe('torrents', () => {
+  opensOn('torrents')
   const MAGNET_LINE = /Another program opens magnet links on this PC\./
   const FILE_LINE = /Another program opens \.torrent files on this PC\./
   const WINDOWS_LINE = /Windows decides which: Settings > Apps > Default apps\./
@@ -848,7 +1093,7 @@ describe('torrents', () => {
 
   it('has the switch, as it is saved, and says what a torrent does while it downloads', () => {
     const { saved } = show()
-    expect(within(group()).getByRole('checkbox')).toBe(box())
+    expect(within(group()).getByRole('switch')).toBe(box())
     expect(box()).toBeChecked()
     expect(
       within(group()).getByText(
@@ -950,6 +1195,8 @@ describe('torrents', () => {
 })
 
 describe('updates', () => {
+  opensOn('app')
+
   function line(): HTMLElement {
     return screen.getByRole('status')
   }
@@ -1010,6 +1257,21 @@ describe('updates', () => {
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Restart and update' })
     )
     expect(api.installUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  // A screen reader can still press the list behind the question.
+  it('takes the question away when another section is opened, and says that it has gone', async () => {
+    const { api, onQuestion } = show({
+      update: { state: 'ready', newVersion: '0.3.0' },
+      active: 2
+    })
+    await user.click(screen.getByRole('button', { name: 'Restart and update' }))
+    expect(onQuestion.mock.calls).toEqual([[true]])
+    await open('Speed')
+    expect(onQuestion.mock.calls).toEqual([[true], [false]])
+    await open('App')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(api.installUpdate).not.toHaveBeenCalled()
   })
 
   it('says "1 download is running" for one', async () => {

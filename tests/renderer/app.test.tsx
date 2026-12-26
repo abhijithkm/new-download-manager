@@ -1369,13 +1369,17 @@ describe('opens for a torrent that arrived from outside', () => {
     // A screen reader can still press the button behind the question.
     [
       'with the Settings screen',
-      () => user.click(screen.getByRole('button', { name: 'Back to downloads' }))
+      () => user.click(screen.getByRole('button', { name: 'Downloads' }))
+    ],
+    [
+      'with its section of Settings',
+      () => user.click(screen.getByRole('button', { name: /^Speed\b/ }))
     ]
   ])('only when the question "Restart and update?" has closed, %s', async (_name, close) => {
     const { api, pushOutside } = renderApp([row({ id: 1, fileName: 'a.zip', status: 'running' })], {
       update: { state: 'ready', newVersion: '0.3.0' }
     })
-    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    await openSettings('App')
     await user.click(screen.getByRole('button', { name: 'Restart and update' }))
     const question = screen.getByRole('dialog', { name: 'Restart and update?' })
     await pushOutside(offer)
@@ -1866,25 +1870,66 @@ describe('download later', () => {
   })
 })
 
+/** Opens Settings, and there one section by its entry in the list. */
+async function openSettings(section: string): Promise<void> {
+  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  await user.click(screen.getByRole('button', { name: new RegExp(`^${section}\\b`) }))
+}
+
 describe('settings', () => {
   it('opens from the header and goes back to the downloads', async () => {
     renderApp([row({ id: 1, fileName: 'a.zip' })])
     await screen.findByText('a.zip')
     await user.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(screen.getByRole('heading', { level: 2, name: 'Settings' })).toBeVisible()
+    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
+    expect(screen.getByText('Changes are saved at once')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Add URL' })).toBeEnabled()
     // The list stays where it was, out of sight, so it is as it was on the way back.
     expect(screen.getByText('a.zip')).not.toBeVisible()
     expect(screen.queryByRole('listbox', { name: 'Downloads' })).toBeNull()
     expect(screen.queryByTestId('tile-speed')).toBeNull()
 
-    await user.click(screen.getByRole('button', { name: 'Back to downloads' }))
-    expect(screen.queryByRole('heading', { level: 2, name: 'Settings' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Downloads' }))
+    expect(screen.getByRole('heading', { level: 1, name: 'Download manager' })).toBeVisible()
+    expect(screen.queryByRole('main', { name: 'Settings' })).toBeNull()
     expect(screen.getByText('a.zip')).toBeVisible()
+  })
+
+  it('opens on a double click, and does not lead straight back', async () => {
+    renderApp([])
+    // Both buttons stand at the same place, so the second click meets the other one.
+    await user.dblClick(await screen.findByRole('button', { name: 'Settings' }))
+    expect(screen.getByRole('main', { name: 'Settings' })).toBeVisible()
+    await user.dblClick(screen.getByRole('button', { name: 'Downloads' }))
+    expect(screen.queryByRole('main', { name: 'Settings' })).toBeNull()
+  })
+
+  it('opens on Browser at first, and then where it was left', async () => {
+    renderApp([])
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    expect(screen.getByRole('region', { name: 'Browser' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: /^Folders\b/ }))
+    await user.click(screen.getByRole('button', { name: 'Downloads' }))
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(screen.getByRole('region', { name: 'Folders' })).toBeVisible()
+  })
+
+  it('says why a value was refused also when Settings is left before the answer', async () => {
+    const { api } = renderApp([])
+    let refuse: (reason: Error) => void = () => {}
+    api.updateSettings.mockReturnValue(new Promise((_resolve, reject) => (refuse = reject)))
+    await openSettings('Speed')
+    await user.type(screen.getByLabelText('Downloads at the same time'), '9')
+    await user.click(screen.getByRole('button', { name: 'Downloads' }))
+    const reason = 'Downloads at the same time must be a whole number from 1 to 10'
+    await act(async () => refuse(new Error(reason)))
+    expect(screen.getByRole('alert')).toHaveTextContent(reason)
   })
 
   it('saves a change through the main process and shows what was saved', async () => {
     const { api } = renderApp([])
-    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    await openSettings('Speed')
     const field = screen.getByLabelText('Downloads at the same time')
     await user.clear(field)
     await user.type(field, '5')
@@ -1900,7 +1945,7 @@ describe('settings', () => {
         "Error invoking remote method 'settings:update': Error: Downloads at the same time must be a whole number from 1 to 10"
       )
     )
-    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    await openSettings('Speed')
     const field = screen.getByLabelText('Downloads at the same time')
     await user.clear(field)
     await user.type(field, '99')
@@ -1914,7 +1959,7 @@ describe('settings', () => {
 
   it('follows settings that change in the main process', async () => {
     const { pushSettings } = renderApp([])
-    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    await openSettings('Shut down')
     const box = screen.getByLabelText('Shut down Windows when downloads are done')
     pushSettings({ shutdownWhenDone: true })
     expect(box).toBeChecked()
@@ -1926,7 +1971,7 @@ describe('settings', () => {
     const { api } = renderApp([row({ id: 1, fileName: 'a.zip', status: 'running' })], {
       update: { state: 'ready', newVersion: '0.3.0' }
     })
-    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    await openSettings('App')
     await user.click(screen.getByRole('button', { name: 'Restart and update' }))
     expect(screen.getByRole('dialog')).toHaveTextContent('1 download is running')
     expect(api.installUpdate).not.toHaveBeenCalled()

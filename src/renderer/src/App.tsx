@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { TriangleAlert, X } from 'lucide-react'
 import {
   CATEGORY_LABELS,
@@ -20,6 +20,7 @@ import { ShutdownDialog } from './components/ShutdownDialog'
 import { SummaryTiles } from './components/SummaryTiles'
 import { Toolbar } from './components/Toolbar'
 import { reasonOf } from './lib/reason'
+import type { SectionId } from './lib/settingsWords'
 import { countByCategory, summarize } from './lib/summary'
 import { useLiveStatus } from './lib/useLiveStatus'
 
@@ -48,6 +49,8 @@ function App(): React.JSX.Element {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [update, setUpdate] = useState<UpdateStatus | null>(null)
   const [screen, setScreen] = useState<'downloads' | 'settings'>('downloads')
+  /** The section of Settings that is open, or was when Settings was left. */
+  const [section, setSection] = useState<SectionId>('browser')
   /** Whether the Settings screen has its question "Restart and update?" open. */
   const [updateQuestion, setUpdateQuestion] = useState(false)
   /** Seconds until "shut down when done" fires, or null. */
@@ -270,7 +273,10 @@ function App(): React.JSX.Element {
     try {
       setSettings(await window.api.updateSettings(patch))
     } catch (err) {
-      throw new Error(reasonOf(err), { cause: err })
+      const reason = reasonOf(err)
+      // Settings was left before the answer came: there is no field any more to show it.
+      if (!settingsShown.current) setNotice(reason)
+      throw new Error(reason, { cause: err })
     }
   }
 
@@ -281,6 +287,10 @@ function App(): React.JSX.Element {
     ...(update?.state === 'ready' ? ['update ready'] : [])
   ]
   const showSettings = screen === 'settings' && settings !== null && update !== null
+  const settingsShown = useRef(false)
+  useLayoutEffect(() => {
+    settingsShown.current = showSettings
+  }, [showSettings])
 
   const empty =
     all.length === 0
@@ -295,17 +305,20 @@ function App(): React.JSX.Element {
         active={summary.active}
         tags={tags}
         settingsReady={settings !== null && update !== null}
+        inSettings={showSettings}
         onAdd={() => setAdding({})}
         onSettings={() => setScreen('settings')}
+        onBack={() => setScreen('downloads')}
       />
       {showSettings && (
         <SettingsScreen
           settings={settings}
           update={update}
           active={summary.active}
+          section={section}
+          onSection={setSection}
           onChange={saveSettings}
           onQuestion={setUpdateQuestion}
-          onBack={() => setScreen('downloads')}
         />
       )}
       {!showSettings && <SummaryTiles summary={summary} />}

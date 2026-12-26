@@ -9,6 +9,9 @@ import type {
 } from '../../../shared/types'
 import { WEEK } from './week'
 
+export type SectionId =
+  'browser' | 'video' | 'torrents' | 'schedule' | 'speed' | 'folders' | 'shutdown' | 'app'
+
 // What the list in Settings says under the name of each section: how it is set now.
 // null means that it is not known yet.
 

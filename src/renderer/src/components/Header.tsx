@@ -1,4 +1,4 @@
-import { Plus, Settings as SettingsIcon } from 'lucide-react'
+import { ArrowLeft, Plus, Settings as SettingsIcon } from 'lucide-react'
 
 /** The app's mark: two chevrons running down to a line. The app icon (build/icon.svg) shows the same. */
 function AppMark(): React.JSX.Element {
@@ -27,27 +27,41 @@ interface Props {
   tags: string[]
   /** false until the settings have arrived. */
   settingsReady: boolean
+  /** Whether Settings is open. Then the header names it, and leads back. */
+  inSettings: boolean
   onAdd(): void
   onSettings(): void
+  onBack(): void
 }
 
 export function Header({
   active,
   tags,
   settingsReady,
+  inSettings,
   onAdd,
-  onSettings
+  onSettings,
+  onBack
 }: Props): React.JSX.Element {
+  /** The way in and the way back are one button. The second click of a double click is not for it. */
+  function change(e: React.MouseEvent): void {
+    if (e.detail > 1) return
+    if (inSettings) onBack()
+    else onSettings()
+  }
+
   return (
     <header className="header">
       <div className="app-icon" aria-hidden="true">
         <AppMark />
       </div>
       <div>
-        <h1>Download manager</h1>
+        <h1>{inSettings ? 'Settings' : 'Download manager'}</h1>
         <div className="status-row">
-          <p className="status-line">{active > 0 ? `${active} active` : 'Idle'}</p>
-          {tags.length > 0 && (
+          <p className="status-line">
+            {inSettings ? 'Changes are saved at once' : active > 0 ? `${active} active` : 'Idle'}
+          </p>
+          {!inSettings && tags.length > 0 && (
             <ul className="tags" aria-label="Switched on">
               {tags.map((tag) => (
                 <li className="tag" key={tag}>
@@ -59,9 +73,13 @@ export function Header({
         </div>
       </div>
       <div className="header-actions">
-        <button type="button" className="button" disabled={!settingsReady} onClick={onSettings}>
-          <SettingsIcon size={16} aria-hidden="true" />
-          Settings
+        <button type="button" className="button" disabled={!settingsReady} onClick={change}>
+          {inSettings ? (
+            <ArrowLeft size={16} aria-hidden="true" />
+          ) : (
+            <SettingsIcon size={16} aria-hidden="true" />
+          )}
+          {inSettings ? 'Downloads' : 'Settings'}
         </button>
         <button type="button" className="button primary" onClick={onAdd}>
           <Plus size={16} aria-hidden="true" />
