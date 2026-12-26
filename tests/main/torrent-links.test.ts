@@ -868,10 +868,16 @@ describe('finishes a choice that was cut off', () => {
     `${TORRENT_CLASS}\\shell\\open\\command`,
     REGISTERED
   ])('also when it could not find out how the choice stands: %s', async (key) => {
-    const r = rig(NOTHING, {
+    // Everything is there and right, so each of the three is asked, and only the missing answer
+    // makes the app write the choice again.
+    const r = rig(WHOLE, {
       answer: (args) => (!isWrite(args) && args[1] === key ? NOT_RUN : undefined)
     })
     await r.links.apply(true)
+    expect(r.calls.filter((args) => !isWrite(args) && args[1] === key)).toHaveLength(1)
+    const written = r.calls.filter(isWrite).map((args) => args[1])
+    expect(written).toHaveLength(CHOICE_WRITES)
+    expect(Object.keys(choice())).toEqual(expect.arrayContaining(written))
     expect(r.registry.all()).toEqual(registry(WHOLE).all())
   })
 
