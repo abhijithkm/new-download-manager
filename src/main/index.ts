@@ -52,6 +52,7 @@ import {
   sendToTaskbar,
   type Handover
 } from './shell/outside'
+import { createReg } from './shell/reg'
 import { openStore } from './store/store'
 import { isPublic, isThisPc } from './torrent/addresses'
 import { createTorrentLinks } from './torrent/links'
@@ -231,19 +232,10 @@ function shutDownWindows(holdUpdate: () => void): void {
   })
 }
 
-/**
- * Runs reg.exe, hidden, and gives what it printed. ok: it ended in time and without an error.
- * ran: it ended by itself with a yes or a no, which is 1. Not so when it could not be started,
- * was ended for its time or broke down: then "not ok" does not say that a key is missing.
- */
-function runReg(args: string[]): Promise<{ ok: boolean; out: string; ran: boolean }> {
-  const exe = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'reg.exe')
-  return new Promise((resolve) => {
-    execFile(exe, args, { windowsHide: true, timeout: REG_MS }, (err, out) =>
-      resolve({ ok: !err, out, ran: !err || err.code === 1 })
-    )
-  })
-}
+const runReg = createReg(
+  join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'reg.exe'),
+  REG_MS
+)
 
 /** Opens a Windows dialog over the window. null when it is closed without a choice. */
 async function pick(options: OpenDialogOptions): Promise<string | null> {
