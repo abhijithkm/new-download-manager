@@ -440,9 +440,16 @@ describe('what the page in website/ says about torrents', () => {
     ])
     expect(wordsOf(entry('Torrents')?.querySelector('p'))).toBe(
       'Magnet links and .torrent files. Choose which files you want. Parts of a torrent are sent ' +
-        'to others while it downloads, and they can see your internet address; that stops when ' +
-        'the download is done.'
+        'to others while it downloads, and they can see your internet address. Sending stops ' +
+        'when the download is done.'
     )
+  })
+
+  it('never says that being seen ends with the download: it goes on until the app quits', () => {
+    const sentences = wordsOf(page.body).split(/(?<=[.?!])\s/)
+    const seen = sentences.filter((one) => /internet address/i.test(one))
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.filter((one) => /\b(stop|end|until|done|over)/i.test(one))).toEqual([])
   })
 
   it('shows the files of a torrent to choose from', () => {
