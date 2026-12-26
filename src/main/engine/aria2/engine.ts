@@ -46,7 +46,15 @@ const ENDINGS = new Set([
   'aria2.onDownloadStop'
 ])
 
-const PROGRESS_KEYS = ['gid', 'completedLength', 'totalLength', 'downloadSpeed', 'connections']
+const PROGRESS_KEYS = [
+  'gid',
+  'completedLength',
+  'totalLength',
+  'downloadSpeed',
+  'connections',
+  'verifiedLength',
+  'verifyIntegrityPending'
+]
 /** Without "files": asked for the files of a torrent, aria2 can end itself. */
 const RESULT_KEYS = ['gid', 'status', 'completedLength', 'totalLength', 'errorCode', 'errorMessage']
 
@@ -83,6 +91,10 @@ interface Aria2Status {
   totalLength: string
   downloadSpeed?: string
   connections?: string
+  /** Only there while aria2 checks what is on the disk. */
+  verifiedLength?: string
+  /** Only there while that check waits for another one to end. */
+  verifyIntegrityPending?: string
   errorCode?: string
   errorMessage?: string
   /** Only a torrent has one, and a search for a torrent. */
@@ -124,6 +136,14 @@ function countOf(job: Job, s: Aria2Status): { doneBytes: number; totalBytes: num
   if (!job.torrent) return { doneBytes: completed, totalBytes: total === 0 ? null : total }
   const { bytes } = job.torrent
   return { doneBytes: total === 0 ? 0 : Math.floor((completed * bytes) / total), totalBytes: bytes }
+}
+
+/**
+ * Whether aria2 still looks through what is on the disk, which can take minutes. Until it is
+ * through it counts nothing as there.
+ */
+function isChecking({ verifiedLength, verifyIntegrityPending }: Aria2Status): boolean {
+  return verifiedLength !== undefined || verifyIntegrityPending !== undefined
 }
 
 /** Whether a way from a folder ends below it. The names on it may begin with full stops. */
@@ -309,6 +329,8 @@ export function createAria2Engine(
       for (const s of active) {
         const job = jobs.get(s.gid)
         if (!job) continue
+        // Nothing is told of a torrent that is being checked: the row keeps the count it had.
+        if (job.torrent && isChecking(s)) continue
         if (s.totalLength !== '0') job.totalKnown = true
         emit({
           type: 'progress',

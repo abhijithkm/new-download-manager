@@ -647,7 +647,10 @@ As built for torrents (calls). The code that knows torrents is in
   (`check-integrity`), which takes as long as reading it. That holds for a
   new job and for the resume of a paused one alike. It is what happens after
   a crash before the first save, and for a torrent whose name is so long
-  that `aria2` writes no control file.
+  that `aria2` writes no control file. While it checks, `aria2` counts
+  nothing as there. The row then keeps the count it had, and "Restart", which
+  deletes what is on the disk, asks first for every torrent that was ever
+  started, whatever the count says.
 - Whether a torrent was ever started is kept on its row. One that never was
   has written nothing: when something stands at its place by then, it takes
   a free name, and nothing of what is there is marked, deleted or written

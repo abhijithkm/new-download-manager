@@ -1696,6 +1696,32 @@ describe('the row menu', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  describe('restarts a torrent', () => {
+    async function restart(over: Partial<DownloadRow>): Promise<FakeApi> {
+      const { api } = renderApp([
+        row({ id: 4, fileName: 'Harbour', torrentHash: LINK.slice(-40), ...over })
+      ])
+      await user.click(await screen.findByRole('button', { name: 'More' }))
+      await user.click(screen.getByRole('menuitem', { name: 'Restart' }))
+      return api
+    }
+
+    // While what is on the disk is looked through, nothing is counted, and it can be all there.
+    it('only after a question once it has begun, also when nothing is counted', async () => {
+      const api = await restart({ status: 'running', torrentStarted: true, doneBytes: 0 })
+      const dialog = screen.getByRole('dialog', { name: 'Restart this download?' })
+      expect(api.restart).not.toHaveBeenCalled()
+      await user.click(within(dialog).getByRole('button', { name: 'Restart' }))
+      expect(api.restart).toHaveBeenCalledWith([4])
+    })
+
+    it('at once when it never began', async () => {
+      const api = await restart({ status: 'queued', torrentStarted: false })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(api.restart).toHaveBeenCalledWith([4])
+    })
+  })
+
   it('offers Show in folder, Copy address and Restart, and Retry only on a failed row', async () => {
     const { api } = renderApp([
       row({ id: 4, fileName: 'a.zip', status: 'running', url: 'https://h/a.zip' })

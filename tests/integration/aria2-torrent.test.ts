@@ -338,6 +338,40 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     })
   })
 
+  it('counts nothing until what is on disk has been checked', async () => {
+    const pieceBytes = 4194304
+    const bytes = 16 * pieceBytes
+    // A file of zeros, all of which fits but for the last piece.
+    const zeros = createHash('sha1').update(Buffer.alloc(pieceBytes)).digest()
+    const pieces = Buffer.concat([...Array<Buffer>(15).fill(zeros), Buffer.alloc(20)])
+    const made = makeTorrent('big.bin', Buffer.alloc(1), {
+      info: { length: bytes, 'piece length': pieceBytes, pieces }
+    })
+    const job = film(made, { bytes })
+    writeFileSync(path.join(downloads, job.fileName), '')
+    await truncate(path.join(downloads, job.fileName), bytes)
+
+    // The engine asks how far its jobs are once a second. Here it asks as often as it can.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      await engine.dispose()
+      await launch()
+      const id = await engine.start({ ...job, continuePartial: true })
+      wire.calls.length = 0
+      const end = Date.now() + PATIENCE.timeout
+      while (allOf('progress').length === 0 && Date.now() < end) {
+        vi.advanceTimersByTime(1000)
+        await pause(1)
+      }
+      expect(allOf('progress')[0]).toMatchObject({ jobId: id, doneBytes: 15 * pieceBytes })
+      // It did ask while the check went on.
+      const asked = wire.calls.filter(({ method }) => method === 'aria2.tellActive')
+      expect(asked.length).toBeGreaterThan(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('pause holds it and resume lets it go on', async () => {
     const [made] = await share({ ...HARBOUR, limit: '400K' })
     const id = await engine.start(harbour(made))

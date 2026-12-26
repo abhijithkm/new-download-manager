@@ -246,8 +246,9 @@ function App(): React.JSX.Element {
         })
         break
       case 'restart':
-        // Restart deletes what is on disk, so it asks first when there is something to lose.
-        if (row.status === 'done' || row.doneBytes > 0) setRestarting(row)
+        // Restart deletes what is on disk, so it asks first when there is something to lose. Of a
+        // torrent that has begun there can be more than is counted: aria2 may still check it.
+        if (row.status === 'done' || row.doneBytes > 0 || row.torrentStarted) setRestarting(row)
         else run(() => window.api.restart([row.id]))
         break
       case 'retry':
