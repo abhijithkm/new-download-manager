@@ -25,6 +25,13 @@ interface Props {
 /** What the dialog waits for: word about an address, a magnet link's torrent, or another answer. */
 type Waiting = 'address' | 'magnet' | 'other'
 
+/** Why the last request came to nothing. Each refusal is a new one, also with the same words. */
+interface Refusal {
+  text: string
+  /** The address or the magnet link in the field is what was refused. */
+  ofAddress: boolean
+}
+
 function isMagnet(text: string): boolean {
   return /^magnet:/i.test(text.trim())
 }
@@ -50,7 +57,7 @@ export function AddUrlDialog({
   const laterHintId = useId()
   const [url, setUrl] = useState(startLink ?? '')
   const [later, setLater] = useState(false)
-  const [message, setMessage] = useState<string | null>(null)
+  const [refusal, setRefusal] = useState<Refusal | null>(null)
   const [waiting, setWaiting] = useState<Waiting | null>(startLink === null ? null : 'magnet')
   // Set when the address offered a video: the dialog is then on its second step.
   const [offer, setOffer] = useState<VideoOffer | null>(null)
@@ -87,11 +94,13 @@ export function AddUrlDialog({
 
   // After a refusal the keyboard is where the owner can change something: the address or the choice.
   useEffect(() => {
-    if (message !== null) focusUnlessCovered((step ? firstChoice : field).current)
-  }, [message, step])
+    if (refusal) focusUnlessCovered((step ? firstChoice : field).current)
+  }, [refusal, step])
 
-  /** Waits for an answer and does what it says. */
-  async function follow(request: () => Promise<AddResult | null>): Promise<void> {
+  /** Sends a request, waits for the answer and does what it says. */
+  async function follow(what: Waiting, request: () => Promise<AddResult | null>): Promise<void> {
+    setWaiting(what)
+    setRefusal(null)
     let result: AddResult | null
     try {
       result = await request()
@@ -101,24 +110,22 @@ export function AddUrlDialog({
     if (!here.current) return
     if (result?.ok) return onClose()
     setWaiting(null)
-    // No torrent file was picked: the dialog stays as it was.
+    // No torrent file was picked: the dialog stays on the address.
     if (result === null) return
     if (result.video) {
       setOffer(result.video)
       setChosen(result.video.preferred)
-      setMessage(null)
     } else if (result.torrent) {
       setTorrent(result.torrent)
       setTicked(numbersOf(result.torrent))
-      setMessage(null)
     } else {
       // The dialog stays open on its step, with the reason under the field or the list.
-      setMessage(result.message)
+      setRefusal({ text: result.message, ofAddress: what !== 'other' })
     }
   }
 
   const addStartLink = useEffectEvent((): void => {
-    if (startLink !== null) void follow(() => onAdd(startLink, false))
+    if (startLink !== null) void follow('magnet', () => onAdd(startLink, false))
   })
 
   // A magnet link from outside is added at once. Strict mode runs this twice, and it is added once.
@@ -131,43 +138,35 @@ export function AddUrlDialog({
   function submit(e: React.FormEvent): void {
     e.preventDefault()
     if (waiting) return
-    setWaiting(isMagnet(url) ? 'magnet' : 'address')
-    setMessage(null)
-    void follow(() => onAdd(url, later))
+    void follow(isMagnet(url) ? 'magnet' : 'address', () => onAdd(url, later))
   }
 
   function pickTorrent(): void {
     if (waiting) return
-    setWaiting('other')
-    void follow(onPickTorrent)
+    void follow('other', onPickTorrent)
   }
 
   function downloadVideo(e: React.FormEvent): void {
     e.preventDefault()
     if (waiting || !offer) return
-    setWaiting('other')
-    setMessage(null)
-    void follow(() => onAddVideo(offer.id, offer.choices[chosen].format, later))
+    void follow('other', () => onAddVideo(offer.id, offer.choices[chosen].format, later))
   }
 
-  function downloadFiles(e: React.FormEvent): void {
-    e.preventDefault()
+  function downloadFiles(): void {
     if (waiting || !torrent) return
     const files = torrent.files.filter((file) => ticked.has(file.n)).map((file) => file.n)
     if (files.length === 0) {
-      setMessage('Choose at least one file')
+      setRefusal({ text: 'Choose at least one file', ofAddress: false })
       return
     }
-    setWaiting('other')
-    setMessage(null)
-    void follow(() => onAddTorrent(torrent.id, files, later))
+    void follow('other', () => onAddTorrent(torrent.id, files, later))
   }
 
   function back(): void {
     if (waiting) return
     setOffer(null)
     setTorrent(null)
-    setMessage(null)
+    setRefusal(null)
   }
 
   /** Cancel, Escape and a click outside. A search has nobody left who waits for it. */
@@ -183,12 +182,12 @@ export function AddUrlDialog({
       return next
     })
     // What was said about the last choice does not hold for this one.
-    setMessage(null)
+    setRefusal(null)
   }, [])
 
   function tickAll(all: boolean): void {
     setTicked(numbersOf(all ? torrent : null))
-    setMessage(null)
+    setRefusal(null)
   }
 
   const laterTick = (
@@ -214,7 +213,9 @@ export function AddUrlDialog({
     const title = offer ? offer.title : torrent?.name
     return (
       <Modal title="Add a download" onCancel={leave}>
-        <form onSubmit={offer ? downloadVideo : downloadFiles}>
+        {/* Enter on a tick box sends a form. A torrent starts only when Download itself is pressed:
+            its dialog can open by itself, and get an Enter that was meant for something else. */}
+        <form onSubmit={offer ? downloadVideo : (e) => e.preventDefault()}>
           <p className="offer-title" title={title}>
             {title}
           </p>
@@ -243,9 +244,9 @@ export function AddUrlDialog({
               onTickAll={tickAll}
             />
           )}
-          {message && (
+          {refusal && (
             <p role="alert" className="field-error">
-              {message}
+              {refusal.text}
             </p>
           )}
           {laterTick}
@@ -259,7 +260,12 @@ export function AddUrlDialog({
             >
               Back
             </button>
-            <button type="submit" className="button strong" aria-disabled={waiting !== null}>
+            <button
+              type={offer ? 'submit' : 'button'}
+              className="button strong"
+              onClick={offer ? undefined : downloadFiles}
+              aria-disabled={waiting !== null}
+            >
               Download
             </button>
           </div>
@@ -286,12 +292,12 @@ export function AddUrlDialog({
           placeholder="https://example.com/file.zip"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          aria-invalid={message !== null}
-          aria-describedby={message ? messageId : undefined}
+          aria-invalid={refusal?.ofAddress ?? false}
+          aria-describedby={refusal ? messageId : undefined}
         />
-        {message && (
+        {refusal && (
           <p id={messageId} role="alert" className="field-error">
-            {message}
+            {refusal.text}
           </p>
         )}
         {/* Not "disabled" while busy: a disabled button drops the keyboard out of the dialog. */}

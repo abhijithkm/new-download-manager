@@ -964,6 +964,37 @@ describe('choosing the files of a torrent', () => {
     expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 4], false)
   })
 
+  it.each(['All files', 'film.mkv', 'Download later'])(
+    'starts nothing on Enter on the tick box "%s", which Space goes on ticking',
+    async (name) => {
+      const api = await askForFiles()
+      const box = screen.getByRole<HTMLInputElement>('checkbox', { name })
+      act(() => box.focus())
+      const before = box.checked
+      await user.keyboard('{Enter}')
+      expect(api.addTorrent).not.toHaveBeenCalled()
+      expect(screen.getByText('Harbour')).toBeVisible()
+      expect(box).toHaveFocus()
+      expect(box.checked).toBe(before)
+      await user.keyboard(' ')
+      expect(box.checked).toBe(!before)
+    }
+  )
+
+  it('downloads on Enter on Download, and goes back on Enter on Back', async () => {
+    const api = await askForFiles()
+    api.addTorrent.mockResolvedValue({ ok: false, message: 'This torrent is already in the list' })
+    act(() => screen.getByRole('button', { name: 'Download' }).focus())
+    await user.keyboard('{Enter}')
+    expect(api.addTorrent).toHaveBeenCalledTimes(1)
+    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 2, 4], false)
+    await screen.findByRole('alert')
+    act(() => screen.getByRole('button', { name: 'Back' }).focus())
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('textbox')).toHaveValue(LINK)
+    expect(api.addTorrent).toHaveBeenCalledTimes(1)
+  })
+
   it('downloads the ticked files', async () => {
     const api = await askForFiles()
     await user.click(screen.getByRole('checkbox', { name: 'film.mkv' }))
@@ -989,6 +1020,10 @@ describe('choosing the files of a torrent', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Choose at least one file')
     expect(screen.getByRole('checkbox', { name: 'All files' })).toHaveFocus()
     expect(api.addTorrent).not.toHaveBeenCalled()
+    // The second time the words are the same, and the keyboard goes there all the same.
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose at least one file')
+    expect(screen.getByRole('checkbox', { name: 'All files' })).toHaveFocus()
     await user.click(screen.getByRole('checkbox', { name: 'film.mkv' }))
     expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -1078,6 +1113,32 @@ describe('choosing the files of a torrent', () => {
       await pick({ ok: false, message: 'This is not a torrent file' })
       expect(await screen.findByRole('alert')).toHaveTextContent('This is not a torrent file')
       expect(screen.getByRole('textbox')).toHaveValue('https://h/a')
+    })
+
+    it('and takes the reason away when the next pick starts', async () => {
+      const refusal: AddResult = { ok: false, message: 'This is not a torrent file' }
+      const api = await pick(refusal)
+      await screen.findByRole('alert')
+      let answer: (result: AddResult) => void = () => {}
+      api.pickTorrent.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+      await user.click(screen.getByRole('button', { name: 'Open a .torrent file' }))
+      expect(screen.queryByRole('alert')).toBeNull()
+      await act(async () => answer(refusal))
+      expect(screen.getByRole('alert')).toHaveTextContent('This is not a torrent file')
+      expect(screen.getByRole('textbox')).toHaveFocus()
+    })
+
+    it('and does not call the address wrong for it', async () => {
+      const api = await pick({ ok: false, message: 'This is not a torrent file' })
+      await screen.findByRole('alert')
+      expect(screen.getByRole('textbox')).toBeValid()
+      api.addUrl.mockResolvedValue({ ok: false, message: 'This web address cannot be used' })
+      await user.click(screen.getByRole('button', { name: 'Add' }))
+      await screen.findByText('This web address cannot be used')
+      expect(screen.getByRole('textbox')).toBeInvalid()
+      await user.click(screen.getByRole('button', { name: 'Open a .torrent file' }))
+      await screen.findByText('This is not a torrent file')
+      expect(screen.getByRole('textbox')).toBeValid()
     })
 
     it('and says so in plain words when the request itself fails', async () => {
