@@ -558,9 +558,9 @@ What it gained with torrents (calls):
   carries on at the next start of the app.
 - For a torrent `hasLeftovers` and `discard` speak of a file or of a folder:
   the control file beside it, and those directly in the torrent's folder. A
-  control file that belongs to another download is never taken for the
-  torrent's: `X.aria2` is left alone when `X` stands beside it and is none
-  of the torrent's places. The hash that `aria2` writes at the head of a
+  control file that belongs to another download is not taken for the
+  torrent's while its file is there: `X.aria2` is left alone when `X` stands
+  beside it and is none of the torrent's places. The hash that `aria2` writes at the head of a
   torrent's control file tells whose it is. For a plain file only its own
   `<file>.aria2` counts.
 - The `aria2` engine also searches: `fetchTorrent(link)` gives the torrent
@@ -1552,7 +1552,10 @@ Torrents, as built (calls):
     computers it exchanges parts with;
   - from the first torrent or magnet link on, `router.bittorrent.com` and the
     computers of the DHT. `aria2` asks them and answers them. The DHT goes on
-    until the app quits, also after the last torrent is done.
+    until the app quits, also after the last torrent is done;
+  - everybody who asks a tracker or the DHT for the same torrent: both pass
+    the address on, from the search for a magnet link on, and a tracker can go
+    on doing so for a while after the end (measured).
 
   `aria2` tells nobody in the home network, and the app opens no port in the
   router.
@@ -1987,8 +1990,9 @@ What covers torrents, as built:
   start and resume; a delete with a file of the owner's in the folder; the
   switch in Settings, with a look at the registry; a PC where another program
   has magnet links; the speed limit; "Download later"; a magnet link without
-  a tracker, and one that nobody has; and a program out of a torrent, which
-  Windows must ask about.
+  a tracker, and one that nobody has; a program out of a torrent, which
+  Windows must ask about; and whether a firewall entry for `aria2c.exe` stays
+  after the app is removed.
 
 ## 11. Suggested order of work
 
@@ -2322,8 +2326,8 @@ The rest are calls:
   twice running with `aria2`, without coming past the bytes it had.
 - Carrying on goes from the control file, else from a check of what is on the
   disk, at a new job and at a resume alike. Another download's control file
-  in the same folder is never deleted: that download would then end "done"
-  with wrong content, and nobody would know.
+  in the same folder is not deleted while its file stands beside it: that
+  download would else end "done" with wrong content, and nobody would know.
 - Progress is counted in the bytes of the chosen files. A row counts peers.
 - The mark of a file from the internet goes on every file of a torrent, by
   hand or not, because a torrent brings files from strangers. A round of

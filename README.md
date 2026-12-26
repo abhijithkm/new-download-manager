@@ -768,7 +768,7 @@ you click in a browser with the extension still opens in the app.
 ### What others see
 
 Others get two things from you: parts of the torrent, until the download is done, and your PC's
-internet address, until you quit the app.
+internet address, until you quit the app and for a while after.
 
 Parts of the torrent:
 
@@ -777,7 +777,7 @@ Parts of the torrent:
 - Sending stops when the download is done. It stops too when you pause or delete the torrent or quit
   the app.
 
-Your PC's internet address is seen by these, in this order:
+Your PC's internet address is seen by these, the first three in this order:
 
 - **While the app looks for a magnet link's torrent**, before you have chosen anything: the trackers
   the link names, and PCs that have the torrent. A tracker is a server that knows who shares a
@@ -788,6 +788,9 @@ Your PC's internet address is seen by these, in this order:
   `router.bittorrent.com`, the way into the DHT, and PCs in the DHT. The DHT is a directory which
   the PCs that share torrents keep together. The app asks those PCs and answers them. To end that,
   click **Quit** in the menu of the tray icon; closing the window is not enough.
+- **Everybody who asks for the same torrent**: the trackers and the DHT pass your address on, also
+  while the app only looks for a magnet link's torrent. They can keep it for a while after you have
+  stopped.
 
 Also good to know:
 
