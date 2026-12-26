@@ -1,0 +1,405 @@
+import { mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { win32 as path } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import type { AddResult, TorrentOffer } from '../../shared/types'
+import {
+  pageAddress,
+  refererFor,
+  type NewTorrent,
+  type TorrentLayout,
+  type TorrentRow
+} from '../downloads/manager'
+import type { TorrentSearch } from '../engine/aria2/engine'
+import { withoutDirectionSigns } from '../files/names'
+import type { fetchSmall, ProbeResult } from '../net/probe'
+import { numbersOf, placesOf, selectWords, topNameOf } from './layout'
+import {
+  magnetHash,
+  magnetToAsk,
+  MAX_TORRENT_BYTES,
+  readTorrent,
+  writeTorrent,
+  type TorrentFile,
+  type TorrentMeta
+} from './meta'
+
+export type TorrentLook = { ok: true; offer: TorrentOffer } | { ok: false; message: string }
+
+export interface TorrentService {
+  /** Once, at the start: removes kept torrent files that no row needs, and whatever a search left. */
+  sweep(hashesInUse: string[]): Promise<void>
+  /** A torrent file on this computer. Never rejects. */
+  fromFile(path: string): Promise<TorrentLook>
+  /** Never rejects. A link for a torrent that is searched for already waits for the same answer. */
+  fromMagnet(link: string): Promise<TorrentLook>
+  /** Ends every search. Each answers with "Stopped looking". */
+  stopLooking(): void
+  /** For ManagerDeps.offerFor. null: the address is no torrent file. */
+  offerFor(url: string, first: ProbeResult): Promise<AddResult | null>
+  /** A download a browser offers, which by its name or type may be a torrent file. null: it is none. */
+  fromBrowser(d: {
+    url: string
+    referrer: string | null
+    cookie: string
+    userAgent: string
+  }): Promise<TorrentLook | null>
+  /** The download an offer and the numbers of the chosen files stand for. */
+  resolve(
+    offerId: number,
+    files: number[]
+  ): { ok: true; torrent: NewTorrent } | { ok: false; message: string }
+  /** For ManagerDeps.torrents. */
+  layout(row: TorrentRow): Promise<TorrentLayout>
+}
+
+const TOO_BIG = 'This torrent file is too big for this app (16 MB at most)'
+const UNREADABLE = 'Could not read the torrent file'
+const NOT_SAVED = 'Could not save the torrent file'
+const BAD_LINK = 'This magnet link cannot be used'
+const NOBODY_FOUND = 'Nobody who has this torrent could be found. Try again later.'
+const STOPPED_LOOKING = 'Stopped looking'
+const OUT_OF_DATE = 'That list is out of date. Add the torrent again.'
+const CHOOSE = 'Choose at least one file'
+const FILE_GONE = "This torrent's file is missing. Add the torrent again, then retry this download."
+
+const LOOK_MS = 120_000
+const BROWSER_FETCH_MS = 3000
+/** An offer can be chosen from for this long. */
+const OFFER_LIFE_MS = 30 * 60_000
+const OFFERS_KEPT = 20
+const MAX_SHOWN_NAME = 300
+/** Windows does not replace a file while it is read, by the engine or by a virus scanner. */
+const REPLACE_TRIES = 20
+const REPLACE_WAIT_MS = 50
+
+const TORRENT_TYPE = 'application/x-bittorrent'
+const TORRENT_NAME = /\.torrent$/i
+const KEPT_NAME = /^([0-9a-f]{40})\.torrent$/i
+
+/** What of a torrent a choice of its files needs later. */
+interface Remembered {
+  offer: TorrentOffer
+  hash: string
+  /** topNameOf */
+  name: string
+  single: boolean
+  at: number
+}
+
+/** A search for the torrent of a magnet link. */
+interface Search {
+  answer: Promise<TorrentLook>
+  /** Ends it at once with this answer. */
+  end(message: string): void
+}
+
+function refusal(err: unknown): { ok: false; message: string } {
+  return { ok: false, message: err instanceof Error && err.message ? err.message : UNREADABLE }
+}
+
+function bytesOf(files: { bytes: number }[]): number {
+  return files.reduce((sum, file) => sum + file.bytes, 0)
+}
+
+/**
+ * A torrent file's bytes. Rejects with an Error for the owner. One that is too big is not
+ * read, also when it grows only while it is read.
+ */
+async function readFromDisk(file: string): Promise<Buffer> {
+  const parts: Buffer[] = []
+  let size = 0
+  try {
+    const handle = await open(file, 'r')
+    try {
+      const about = await handle.stat()
+      // A folder can be opened too, and a device can be read for ever.
+      if (!about.isFile()) throw new Error('not a file')
+      size = about.size
+      if (size <= MAX_TORRENT_BYTES) {
+        size = 0
+        // end is the last byte it reads: one more than a torrent file may have.
+        const stream = handle.createReadStream({ end: MAX_TORRENT_BYTES, autoClose: false })
+        for await (const part of stream) {
+          parts.push(part)
+          size += part.length
+        }
+      }
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    throw new Error(UNREADABLE)
+  }
+  if (size > MAX_TORRENT_BYTES) throw new Error(TOO_BIG)
+  return Buffer.concat(parts)
+}
+
+/** Puts a file in the place of another, or where there is none. */
+async function replace(file: string, by: string): Promise<void> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await rename(by, file)
+    } catch (err) {
+      if (tries === REPLACE_TRIES) throw err
+      await sleep(REPLACE_WAIT_MS, undefined, { ref: false })
+    }
+  }
+}
+
+function shownName(meta: TorrentMeta): string {
+  return (
+    withoutDirectionSigns(meta.name)
+      .slice(0, MAX_SHOWN_NAME)
+      // The first half of a character whose second half is cut off.
+      .replace(/[\ud800-\udbff]$/, '')
+  )
+}
+
+/**
+ * Reads torrents from files, magnet links and web addresses, keeps the torrent file of each
+ * in the app's own folder, and remembers what it read as offers with a number each, so that
+ * files can be chosen from one later.
+ */
+export function createTorrentService(deps: {
+  /** <userData>\torrents */
+  folder: string
+  lookUp(link: string): TorrentSearch
+  fetch: typeof fetchSmall
+  /** isPublic, or isThisPc for tests and rehearsals: which addresses a torrent may name. */
+  keep(address: string): boolean
+  now(): Date
+  /** How long a magnet link is searched for. Without it, 120000. */
+  lookMs?: number
+}): TorrentService {
+  /** What is in there is swept away at the next start: also a file the app was cut off at. */
+  const incoming = path.join(deps.folder, 'incoming')
+  /** Oldest first. */
+  let offers: Remembered[] = []
+  let lastId = 0
+  /** By the hash of the torrent. */
+  const searches = new Map<string, Search>()
+  /** The torrents whose files this service has written. */
+  const written = new Set<string>()
+  /** The last piece of work on the kept files. */
+  let lastWork: Promise<void> = Promise.resolve()
+
+  /**
+   * Does one piece of work on the kept files after the other: a file is not replaced while
+   * it is read here, and not swept away just as it is written.
+   */
+  function inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const next = lastWork.then(work)
+    // Without what it gave: that can be 16 MB, and would stay until the next one.
+    lastWork = next.then(
+      () => {},
+      () => {}
+    )
+    return next
+  }
+
+  function keptPath(hash: string): string {
+    return path.join(deps.folder, `${hash}.torrent`)
+  }
+
+  /** Writes a torrent's file, over whatever is there. Rejects with an Error for the owner. */
+  function keepFile(meta: TorrentMeta): Promise<void> {
+    return inTurn(async () => {
+      // Under its own name the file is whole or not there, wherever the app is cut off.
+      const beside = path.join(incoming, `${meta.hash}.torrent`)
+      try {
+        await mkdir(incoming, { recursive: true })
+        await writeFile(beside, writeTorrent(meta, deps.keep), { flush: true })
+        await replace(keptPath(meta.hash), beside)
+        written.add(meta.hash)
+      } catch {
+        await rm(beside, { force: true }).catch(() => {})
+        throw new Error(NOT_SAVED)
+      }
+    })
+  }
+
+  /** The kept torrent with this hash. null: its file is not there, damaged, or another's. */
+  async function keptTorrent(hash: string): Promise<TorrentMeta | null> {
+    try {
+      const meta = readTorrent(await inTurn(() => readFromDisk(keptPath(hash))))
+      return meta.hash === hash ? meta : null
+    } catch {
+      return null
+    }
+  }
+
+  function offerOf(meta: TorrentMeta): TorrentLook {
+    const files = meta.files.flatMap(({ parts, bytes, padding }, at) =>
+      padding ? [] : [{ n: at + 1, path: withoutDirectionSigns(parts.join('/')), bytes }]
+    )
+    const offer: TorrentOffer = { id: ++lastId, name: shownName(meta), files }
+    offers = [
+      ...offers,
+      {
+        offer,
+        hash: meta.hash,
+        name: topNameOf(meta),
+        single: meta.single,
+        at: deps.now().getTime()
+      }
+    ].slice(-OFFERS_KEPT)
+    return { ok: true, offer }
+  }
+
+  /** From a torrent file's bytes to an offer. Rejects when there is something wrong with them. */
+  async function lookAt(bytes: Buffer): Promise<TorrentLook> {
+    const meta = readTorrent(bytes)
+    await keepFile(meta)
+    return offerOf(meta)
+  }
+
+  /** What an address gives, when that is a torrent. null: it is something else, or cannot be had. */
+  async function lookAtAnswer(body: Promise<Buffer | null>): Promise<TorrentOffer | null> {
+    try {
+      const bytes = await body
+      const look = bytes && (await lookAt(bytes))
+      return look?.ok ? look.offer : null
+    } catch {
+      return null
+    }
+  }
+
+  /** link: what magnetToAsk made. */
+  function lookFor(hash: string, link: string): Search {
+    /** Only ever rejects: with why the search is over before its time. */
+    const cut = Promise.withResolvers<never>()
+    let isCut = false
+    let search: TorrentSearch | null = null
+    let timer: NodeJS.Timeout | undefined
+
+    function end(message: string): void {
+      isCut = true
+      cut.reject(new Error(message))
+      clearTimeout(timer)
+      search?.cancel()
+    }
+
+    async function ask(): Promise<TorrentMeta> {
+      // Told to stop while the kept file was looked at: nobody is asked.
+      if (isCut) return cut.promise
+      search = deps.lookUp(link)
+      timer = setTimeout(() => end(NOBODY_FOUND), deps.lookMs ?? LOOK_MS).unref()
+      try {
+        const meta = readTorrent(await search.torrent)
+        if (meta.hash !== hash) throw new Error(BAD_LINK)
+        return meta
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+
+    async function find(): Promise<TorrentMeta> {
+      const meta = (await keptTorrent(hash)) ?? (await ask())
+      // Told to stop just as it was found: then nothing is kept.
+      if (isCut) return cut.promise
+      await keepFile(meta)
+      return meta
+    }
+
+    // An offer is made only of what was found in time: nobody would see another.
+    return { answer: Promise.race([cut.promise, find()]).then(offerOf).catch(refusal), end }
+  }
+
+  return {
+    async sweep(hashesInUse) {
+      const inUse = new Set(hashesInUse)
+      const none = (): [] => []
+      // A folder that is not there has nothing in it. What cannot be deleted now is deleted at
+      // the next start.
+      for (const entry of await readdir(deps.folder, { withFileTypes: true }).catch(none)) {
+        const hash = KEPT_NAME.exec(entry.name)?.[1].toLowerCase()
+        if (entry.isDirectory() && entry.name === 'incoming') {
+          await inTurn(async () => {
+            for (const name of await readdir(incoming).catch(none)) {
+              await rm(path.join(incoming, name), { recursive: true, force: true }).catch(() => {})
+            }
+          })
+        } else if (entry.isFile() && hash !== undefined && !inUse.has(hash)) {
+          await inTurn(async () => {
+            if (!written.has(hash)) await rm(keptPath(hash), { force: true }).catch(() => {})
+          })
+        }
+      }
+    },
+
+    fromFile: (file) => readFromDisk(file).then(lookAt).catch(refusal),
+
+    async fromMagnet(link) {
+      const hash = magnetHash(link)
+      const asked = magnetToAsk(link, deps.keep)
+      if (hash === null || asked === null) return { ok: false, message: BAD_LINK }
+      const running = searches.get(hash)
+      if (running) return running.answer
+      const search = lookFor(hash, asked)
+      searches.set(hash, search)
+      const answer = await search.answer
+      // One that was stopped can have given its place to another by now.
+      if (searches.get(hash) === search) searches.delete(hash)
+      return answer
+    },
+
+    stopLooking() {
+      for (const search of searches.values()) search.end(STOPPED_LOOKING)
+      searches.clear()
+    },
+
+    async offerFor(url, first) {
+      if (!first.ok || (first.totalBytes ?? 0) > MAX_TORRENT_BYTES) return null
+      if (first.mimeType !== TORRENT_TYPE && !TORRENT_NAME.test(first.fileName)) return null
+      const torrent = await lookAtAnswer(deps.fetch(url, {}, MAX_TORRENT_BYTES))
+      return torrent && { ok: false, message: '', torrent }
+    },
+
+    async fromBrowser(d) {
+      const target = pageAddress(d.url)
+      if (target === null) return null
+      const referer = refererFor(pageAddress(d.referrer), target)
+      const headers = {
+        ...(referer !== null && { Referer: referer }),
+        ...(d.userAgent !== '' && { 'User-Agent': d.userAgent }),
+        ...(d.cookie !== '' && { Cookie: d.cookie })
+      }
+      const offer = await lookAtAnswer(
+        deps.fetch(d.url, headers, MAX_TORRENT_BYTES, BROWSER_FETCH_MS)
+      )
+      return offer && { ok: true, offer }
+    },
+
+    resolve(offerId, files) {
+      const item = offers.find(({ offer }) => offer.id === offerId)
+      if (!item || deps.now().getTime() - item.at > OFFER_LIFE_MS) {
+        return { ok: false, message: OUT_OF_DATE }
+      }
+      const numbers = new Set(files)
+      const chosen = item.offer.files.filter(({ n }) => numbers.has(n))
+      // Fewer than were asked for, when a number came twice or is none of the offer's. No offer
+      // has more than 5000 files.
+      if (files.length === 0 || chosen.length !== files.length) {
+        return { ok: false, message: CHOOSE }
+      }
+      const { hash, name, single } = item
+      const torrent = { hash, name, single, select: selectWords(files), bytes: bytesOf(chosen) }
+      return { ok: true, torrent }
+    },
+
+    async layout(row) {
+      const { torrentHash: hash, torrentFiles: select } = row
+      const meta = await keptTorrent(hash)
+      const numbers = numbersOf(select)
+      const isThere = (file: TorrentFile | undefined): boolean => file?.padding === false
+      if (!meta || !numbers?.every((n) => isThere(meta.files[n - 1]))) throw new Error(FILE_GONE)
+      const places = placesOf(meta, path.join(row.folder, row.fileName))
+      const bytes = bytesOf(numbers.map((n) => meta.files[n - 1]))
+      return {
+        job: { file: keptPath(hash), hash, single: meta.single, select, places, bytes },
+        all: places,
+        chosen: numbers.map((n) => places[n - 1])
+      }
+    }
+  }
+}

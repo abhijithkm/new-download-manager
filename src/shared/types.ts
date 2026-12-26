@@ -98,9 +98,24 @@ export interface VideoOffer {
   preferred: number
 }
 
+/** A torrent's files, as the Add dialog shows them. */
+export interface TorrentOffer {
+  id: number
+  name: string
+  /** Without the fillers. */
+  files: {
+    /** Its number in the torrent; 1 is the first file. */
+    n: number
+    /** "Season 1/e01.mkv" */
+    path: string
+    bytes: number
+  }[]
+}
+
 /** What adding a download answers: the new row's id, or a message to show. */
 export type AddResult =
-  { ok: true; id: number } | { ok: false; message: string; video?: VideoOffer }
+  | { ok: true; id: number }
+  | { ok: false; message: string; video?: VideoOffer; torrent?: TorrentOffer }
 
 export interface VideoEngineStatus {
   state: 'ready' | 'updating' | 'down'
