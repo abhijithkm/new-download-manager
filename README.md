@@ -748,9 +748,9 @@ In the list:
   and an unfinished torrent carries on after a restart of the app. The speed limit holds for all
   file and torrent downloads together.
 - When half an hour passes without a byte while the PC is awake, the row fails with "Nobody is
-  sharing this torrent right now. Try again later." **Retry** carries on with what is there. With a
-  speed limit of about 50 KB/s or less and another download beside it, this can happen to a torrent
-  that others do share: the other download then gets everything.
+  sharing this torrent right now. Try again later." **Retry** carries on with what is there.
+- With a speed limit of about 50 KB/s or less, a torrent beside another download can get nothing
+  until that one is done: the first one takes the whole limit. It waits and does not fail.
 - **Delete** leaves the files on the disk unless you tick **Also delete the files from disk**. With
   the tick the torrent's own files go, and its folders when they are empty. A file of yours in such
   a folder stays, and the folder with it. Without the tick, what an unfinished torrent leaves can

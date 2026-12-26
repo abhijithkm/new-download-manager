@@ -644,6 +644,12 @@ As built for torrents (calls). The code that knows torrents is in
   got nothing. At 1800 it takes the torrent out of `aria2` and reports it as
   failed. A byte, a pause and a check of what is on the disk set the count
   back. A PC that sleeps asks nothing, so sleep does not count.
+- The count goes back to none too while a speed limit is on, the torrent has a
+  peer, and the other jobs of `aria2` use 80 % of the limit or more: then it
+  gets nothing for want of speed, and not of somebody who shares it. In that
+  state the others never used less than 85 % (measured at 10 to 100 KB/s). The
+  peer goes away for some polls now and then, so to leave those polls out
+  would not do.
 - When `aria2` ends, a running torrent starts again with the engine, like
   any job. One whose job is lost twice running, without coming past the
   bytes it had, fails with "This torrent cannot be downloaded": it may be
@@ -1598,9 +1604,8 @@ Known limits of torrents, beside the ones above:
 
 - At a low speed limit `aria2` gives everything to the download that came
   first. Beside one plain file, a torrent with a peer got no byte in 494 polls
-  at 20 and at 50 KB/s (measured); after 1800 it fails as one nobody shares.
-  At 100 KB/s the longest gap was 20 polls. Nothing is lost, and Retry carries
-  on.
+  at 20 and at 50 KB/s (measured). At 100 KB/s the longest gap was 21 polls.
+  The torrent waits until the other one is done.
 - With the first torrent or magnet link the app joins the DHT and stays in it
   until it quits. `aria2` has no switch for that while it runs; to start it
   anew after the last torrent would mend it.

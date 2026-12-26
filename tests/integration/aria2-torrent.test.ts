@@ -745,19 +745,33 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
       vi.useRealTimers()
     })
 
-    /** The engine asks once. aria2's answer is made up: this one job, with these values. */
-    async function poll(over: Record<string, string> = {}): Promise<void> {
+    /**
+     * The engine asks once. aria2's answer is made up: this one job, with these values, and one
+     * more for each speed of another download.
+     */
+    async function poll(over: Record<string, string> = {}, others: number[] = []): Promise<void> {
       const quiet = { completedLength: '0', totalLength: '100000', downloadSpeed: '0' }
+      const beside = others.map((speed, at) => ({
+        gid: `other${at}`,
+        connections: '8',
+        completedLength: '1',
+        totalLength: '100000',
+        downloadSpeed: String(speed)
+      }))
       wire.before = (method) =>
         method === 'aria2.tellActive'
-          ? Promise.resolve([{ gid: id, connections: '0', ...quiet, ...over }])
+          ? Promise.resolve([...beside, { gid: id, connections: '0', ...quiet, ...over }])
           : undefined
       vi.advanceTimersByTime(1000)
       await pause(0)
     }
 
-    async function pollTimes(times: number, over?: Record<string, string>): Promise<void> {
-      for (let n = 0; n < times; n++) await poll(over)
+    async function pollTimes(
+      times: number,
+      over?: Record<string, string>,
+      others?: number[]
+    ): Promise<void> {
+      for (let n = 0; n < times; n++) await poll(over, others)
     }
 
     /** aria2 needs a moment to let a job go: about 20 ms. */
@@ -837,6 +851,76 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
       await poll()
       await expectToBeOver()
     })
+
+    it('is not taken out when it has just been paused', async () => {
+      await pollTimes(3)
+      const paused = engine.pause(id)
+      // aria2 can still name it as running, with the poll that would be one too many.
+      await poll()
+      await paused
+      await engine.resume(id)
+      await pollTimes(3)
+      await expectToGoOn()
+      expect(wire.calls.map(({ method }) => method)).not.toContain('aria2.forceRemove')
+    })
+
+    describe('while a speed limit is on', () => {
+      beforeEach(async () => {
+        await engine.setSpeedLimit(50000)
+      })
+
+      it('does not count while the others use the limit up, and begins anew then', async () => {
+        await pollTimes(3)
+        await pollTimes(5, { connections: '1' }, [30000, 10000])
+        await pollTimes(3)
+        await expectToGoOn()
+        await poll()
+        await expectToBeOver()
+      })
+
+      it.each([
+        ['nobody who has it is there', { connections: '0' }, [50000]],
+        ['the others leave enough of the limit', { connections: '1' }, [30000, 9000]],
+        ['there is no other download', { connections: '1' }, []]
+      ])('counts when %s', async (_, own, others) => {
+        await pollTimes(3, own, others)
+        await expectToGoOn()
+        await poll(own, others)
+        await expectToBeOver()
+      })
+
+      it('counts beside a fast download once the limit is off', async () => {
+        await engine.setSpeedLimit(null)
+        await pollTimes(4, { connections: '1' }, [50000])
+        await expectToBeOver()
+      })
+    })
+  })
+
+  it('goes on beside a download that takes the whole of a low speed limit', async () => {
+    await engine.dispose()
+    await launch({ stopAfterPolls: 6 })
+    const [made] = await share(FILM)
+    const server = await startRangeServer({ '/big.zip': { body: randomBytes(3000000) } })
+    stops.push(server.close)
+    await engine.setSpeedLimit(20 * 1024)
+    const first = await engine.start({
+      ...film(made),
+      url: server.url('/big.zip'),
+      fileName: 'big.zip',
+      torrent: undefined
+    })
+    await eventOf('progress', first)
+    const id = await engine.start(film(made))
+    // It has no peer in the first polls, and then one that may send it nothing.
+    await vi.waitFor(() => {
+      expect(allOf('progress').filter((e) => e.jobId === id).length).toBeGreaterThan(10)
+    }, PATIENCE)
+    expect(allOf('failed')).toEqual([])
+    // With the other one gone the limit is the torrent's.
+    await engine.cancel(first)
+    await engine.setSpeedLimit(null)
+    expect((await eventOf('done', id)).doneBytes).toBe(FILM.files.length)
   })
 
   it('says the same when a server the torrent names does not have the file either', async () => {
