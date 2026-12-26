@@ -3,7 +3,7 @@ import { magnetHash } from '../torrent/meta'
 import type { TorrentLook } from '../torrent/service'
 
 const MAX_ADDRESS_LENGTH = 8192
-/** The longest path Windows opens without a special form. */
+/** Windows' usual limit for a path. */
 const MAX_PATH_LENGTH = 260
 const WEB_ADDRESS = /^(https?|ftp):\/\/[^/\s]/i
 const MAGNET = /^magnet:/i
@@ -202,6 +202,16 @@ export function announceOutside(
  */
 export function startsHidden(argv: string[]): boolean {
   return argumentsOf(argv).before.includes('--hidden')
+}
+
+/**
+ * Does the window open at the start of the app? Not when Windows started it at
+ * sign-in, and not by itself when something was handed over. torrentWaits: a
+ * torrent arrived while the engine came up. There was no window to bring
+ * forward then, so it opens now, whatever the arguments say.
+ */
+export function opensWindow(argv: string[], handedOver: boolean, torrentWaits: boolean): boolean {
+  return torrentWaits || (!startsHidden(argv) && !handedOver)
 }
 
 /**

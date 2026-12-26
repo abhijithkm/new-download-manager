@@ -48,8 +48,8 @@ import {
   createOutsideAdd,
   handoverFrom,
   onScreenOrTaskbar,
+  opensWindow,
   sendToTaskbar,
-  startsHidden,
   type Handover
 } from './shell/outside'
 import { openStore } from './store/store'
@@ -556,10 +556,7 @@ async function startApp(): Promise<void> {
   const first = handoverFrom(process.argv)
   started = true
   createTray()
-  // Started by Windows at sign-in, or with something handed over: no window by itself. While the
-  // engine came up there was no window to bring forward: a torrent that arrived then does it now.
-  const torrentWaits = waitingTorrents.first() !== null
-  createWindow(torrentWaits || (!startsHidden(process.argv) && !first))
+  createWindow(opensWindow(process.argv, first !== null, waitingTorrents.first() !== null))
   for (const handover of [...(first ? [first] : []), ...waitingHandovers.splice(0)]) {
     addFromOutside(handover)
   }

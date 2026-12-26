@@ -4,6 +4,7 @@ import {
   createOutsideAdd,
   handoverFrom,
   onScreenOrTaskbar,
+  opensWindow,
   sendToTaskbar,
   startsHidden,
   windowAction,
@@ -173,6 +174,20 @@ describe('startsHidden', () => {
   it('looks only at what stands before a "--"', () => {
     expect(startsHidden(['app.exe', '--', 'x', '--hidden'])).toBe(false)
     expect(startsHidden(['app.exe', '--hidden', '--', 'x'])).toBe(true)
+  })
+})
+
+describe('opensWindow', () => {
+  const ADDRESS = 'https://a.example/f.zip'
+  it.each([
+    ['a plain start', [], false, false, true],
+    ['a start by Windows at sign-in', ['--hidden'], false, false, false],
+    ['an address handed over', [ADDRESS], true, false, false],
+    ['a torrent that waits', [], false, true, true],
+    ['a torrent that waits, started by Windows', ['--hidden'], false, true, true],
+    ['a torrent that waits beside an address', [ADDRESS], true, true, true]
+  ])('%s: %j', (_name, args, handedOver, torrentWaits, opens) => {
+    expect(opensWindow(['app.exe', ...args], handedOver, torrentWaits)).toBe(opens)
   })
 })
 
