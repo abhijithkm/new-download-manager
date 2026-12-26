@@ -100,25 +100,36 @@ and press Enter. The address of a page with a video offers a list of qualities f
 
 ## Settings
 
-The **Settings** button is in the header. A change is saved when you leave the field or press
-Enter; tick boxes save at once. A value the app cannot use is refused with the reason under the
-field.
+The **Settings** button is in the header. While Settings is open, the button is called **Downloads**
+and leads back to your downloads. The list on the left has eight sections, in the order of a
+download, and one section is open at a time: Browser after a start of the app, later the one you had
+open last. With each name the list says how that section is set now, for example "3 at once, no
+limit" for Speed.
 
-| Group           | What it sets                                                                                                                                                                                                                                                 |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Appearance      | **Theme**: System, Light or Dark. System is the default and follows Windows, also when Windows changes while the app runs.                                                                                                                                   |
-| Downloads       | Connections per download (1 to 16), downloads at the same time (1 to 10), the download folder, and what the window does when a download starts from outside it: show, minimize, or stay in the system tray. A torrent from outside always brings it forward. |
-| Speed limit     | A limit in KB/s for all file and torrent downloads together. Each video gets the whole limit to itself, from its start; see [Video](#video).                                                                                                                 |
-| Schedule        | The days and hours in which downloads marked "Download later" run, shut down Windows when downloads are done, and start with Windows.                                                                                                                        |
-| Capture         | Browser capture on or off, the file endings the browser keeps, a smallest size, and the sites where capture is off. See [Browser capture](#browser-capture).                                                                                                 |
-| Browser link    | Whether Chrome, Edge and Brave are connected, **Repair browser link** and **Show extension folder**.                                                                                                                                                         |
-| Video           | **Preferred quality**, the quality chosen first when a video offers several (1080p unless you change it), the video engine's version and the day it was last checked, and **Update video engine**. See [Video](#video).                                      |
-| Torrents        | **Open magnet links and .torrent files with this app**, on unless you switch it off, and whether another program opens them on this PC. See [Torrents](#torrents).                                                                                           |
-| Folders by type | Which file endings count as Video, Music and so on, and a folder of its own for each kind.                                                                                                                                                                   |
-| Updates         | The installed version, **Check now**, and **Update automatically**.                                                                                                                                                                                          |
+Switches save at once. What you type is saved when you leave the field or press Enter. A value the
+app cannot use is refused with the reason at the field. If you have gone to another section by then,
+the section with the field opens again.
 
-Notes on the schedule group:
+| Section   | What it sets                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Browser   | **Capture downloads from the browser**, the file endings the browser keeps, a smallest size, and the sites where capture is off. Also whether Chrome, Edge and Brave are connected, the extension folder, **Repair browser link** and **Show extension folder**. See [Browser capture](#browser-capture).                                                                                                                           |
+| Video     | **Preferred quality**, the quality chosen first when a video offers several (1080p unless you change it), the video engine's version and the day it was last checked, and **Update video engine**. See [Video](#video).                                                                                                                                                                                                             |
+| Torrents  | **Open magnet links and .torrent files with this app**, on unless you switch it off, and whether another program opens them on this PC. See [Torrents](#torrents).                                                                                                                                                                                                                                                                  |
+| Schedule  | **Use the schedule**, the days and hours in which downloads marked "Download later" run, and a drawing of the week.                                                                                                                                                                                                                                                                                                                 |
+| Speed     | Downloads at the same time (1 to 10), connections per download (1 to 16), and **Limit download speed**: a limit in KB/s for all file and torrent downloads together. Each video gets the whole limit to itself, from its start; see [Video](#video).                                                                                                                                                                                |
+| Folders   | The download folder. Below it, under **Folders by type**, which file endings count as Video, Music and so on, and a folder of its own for each kind.                                                                                                                                                                                                                                                                                |
+| Shut down | **Shut down Windows when downloads are done**.                                                                                                                                                                                                                                                                                                                                                                                      |
+| App       | **Theme**: System, Light or Dark. System is the default and follows Windows, also when Windows changes while the app runs. **When a download starts** is what the window does when one starts from outside it: show, minimize, or stay in the system tray. A torrent from outside always brings it forward. Also **Start with Windows**, the installed version, **Check now**, **Restart and update** and **Update automatically**. |
 
+Good to know:
+
+- **Blocked file types** and **Sites where capture is off** hold a tag for each ending or site. The
+  cross on a tag takes it away, and a field adds more. A list with commas, typed or pasted there,
+  becomes several tags.
+- The number of downloads at the same time and the number of connections have minus and plus beside
+  them. You can still type them.
+- The fields for the speed limit and for the size of small files show only while their switch is
+  on. For the limit there are four ready values too: 512 KB/s, 1, 2 and 5 MB/s.
 - Only downloads marked "Download later" follow the schedule. Every other download starts right
   away. The schedule works while the app is running, so leave it in the tray.
 - A stop time earlier than the start time means the hours run past midnight.
@@ -148,14 +159,14 @@ the one exception to "never none": if the app ends before you have chosen, nobod
 
 Install the app and start it once. Then, in each browser you use:
 
-1. In the app, open **Settings**, go to **Browser link** and click **Show extension folder**.
+1. In the app, open **Settings**, choose **Browser** and click **Show extension folder**.
    The folder is `%APPDATA%\download-manager\extension`.
 2. In the browser, open the Extensions page: `chrome://extensions`, `edge://extensions` or
    `brave://extensions`.
 3. Switch on **Developer mode**.
 4. Click **Load unpacked** and pick that folder. Windows hides the folder `AppData` it is in, so
    copy the address from the window that step 1 opened and paste it into the box **Folder**.
-5. Back in the app, **Browser link** says **Connected** for that browser. If it says
+5. Back in the app, the section **Browser** says **Connected** for that browser. If it says
    **Not connected**, restart the browser. If it says **Not linked**, click
    **Repair browser link**.
 6. Reload the pages that were already open. The **Download video** button comes only to pages
@@ -486,7 +497,7 @@ this list once in each browser:
 8. Right-click a download link and choose **Download later**. The file appears in the app,
    marked "Download later".
 9. Press Ctrl+S on a page ("Save page as"). The browser saves the page.
-10. In the app, **Settings** > **Browser link** says **Connected** for this browser.
+10. In the app, **Settings** > **Browser** says **Connected** for this browser.
 11. Right-click a zip file or a program the app took from the browser and open **Properties**.
     The General tab says the file came from another computer, and offers **Unblock**.
 
@@ -554,8 +565,8 @@ the address, and **Download later** works as for any download. A list can be cho
 minutes; after that the dialog says "That list is out of date. Add the address again."
 
 The video arrives as one MP4 file, named after its title, in the Video folder (the folder for
-files ending in `mp4` under **Folders by type**). Picture and sound that the site sends apart are
-joined into that file. A title is cut to 120 characters, and a title with nothing usable in it
+files ending in `mp4` under **Settings** > **Folders**). Picture and sound that the site sends apart
+are joined into that file. A title is cut to 120 characters, and a title with nothing usable in it
 gives `video.mp4`. In the list a video is a download like any other: the queue, pause, resume,
 **Restart**, **Delete** and the schedule work as for a file.
 
@@ -834,7 +845,7 @@ What is refused, and the words for it:
   cannot use". One that has both formats works.
 - names the app cannot make a file of: "This torrent has file names this app cannot use", or "The
   path of the Torrents folder is too long for this torrent". For the second one, choose a folder
-  with a shorter path under **Folders by type**.
+  with a shorter path under **Settings** > **Folders**.
 - a magnet link without a torrent in it, or with one of the newer format alone: "This magnet link
   cannot be used"
 - a torrent that is in the list and not done: "This torrent is already in the list"
@@ -914,8 +925,8 @@ The installed app updates itself from this repository's releases.
 - With it off, the app does not look by itself. **Check now** in Settings says whether a newer
   version exists. Nothing is downloaded or installed until you click **Download** and then
   **Restart and update**.
-- An update that is ready is not installed on the quit that follows "Shut down when done". It
-  is installed the next time you quit the app.
+- An update that is ready is not installed on the quit that follows **Shut down Windows when
+  downloads are done**. It is installed the next time you quit the app.
 - While an update is being installed, the browsers cannot reach the app: each open browser runs
   a small helper from the app's own files, and the app holds those helpers back until it has
   started again. The extension finds the app again within a minute after that, or with the next

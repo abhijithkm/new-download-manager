@@ -872,12 +872,9 @@ h1 span:last-child {
   max-width: 460px;
 }
 
-.pic-link {
-  max-width: 646px;
-}
-
+.pic-link,
 .pic-connected {
-  max-width: 522px;
+  max-width: 454px;
 }
 
 /* ---- Sections ------------------------------------------------------------- */
@@ -1247,10 +1244,10 @@ aside.side {
 /* Where step 1 is in the picture. */
 .pin {
   position: absolute;
-  top: 73.2%;
-  left: 27.35%;
-  width: 27.7%;
-  height: 19.3%;
+  top: 62.4%;
+  left: 3.65%;
+  width: 39.5%;
+  height: 21.2%;
   border: 2px solid var(--primary-hover);
   border-radius: 9px;
   box-shadow: 0 0 0 4px rgb(47 111 237 / 22%);
@@ -1258,8 +1255,8 @@ aside.side {
 
 .pin .mark {
   position: absolute;
-  top: calc(50% - 11px);
-  right: -32px;
+  top: calc(100% + 2px);
+  left: calc(50% - 11px);
 }
 
 /* The Extensions page, drawn. */
@@ -1598,29 +1595,10 @@ aside.side {
     mask-image: linear-gradient(to right, #000000 88%, transparent);
   }
 
-  .pic-row img,
-  .pic-link img,
-  .pic-connected img {
+  .pic-row img {
     height: 100%;
     object-fit: cover;
     object-position: left;
-  }
-
-  .pic-link {
-    aspect-ratio: 395 / 218;
-  }
-
-  .pic-connected {
-    aspect-ratio: 352 / 118;
-  }
-
-  .pin {
-    left: 44.6%;
-    width: 45.2%;
-  }
-
-  .pin .mark {
-    right: -30px;
   }
 
   .qa {
