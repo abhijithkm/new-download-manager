@@ -254,7 +254,8 @@ function maybeTorrent(o: OfferMessage): boolean {
  * and holds its own copy until it hears "accepted"; the app says so only once the
  * download is in its list, or once it has read the torrent file whose files the
  * window shows. When in doubt the browser keeps its copy: two copies can happen,
- * none cannot.
+ * none cannot. The one exception is a torrent file whose files are shown: if the app
+ * ends before the owner has chosen, that small file has to be fetched again.
  */
 export function createCapture(deps: CaptureDeps): Capture {
   /** Offers that are open or can still be taken back, by browser and offer id. */
