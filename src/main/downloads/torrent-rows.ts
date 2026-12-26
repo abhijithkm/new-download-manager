@@ -96,6 +96,7 @@ export interface TorrentRows {
   /**
    * Deletes what the row's engine keeps, the row's own files, and the folders that are empty
    * then. own: of a finished torrent only the chosen files are. all: every place the torrent has.
+   * With nothing left there the row counts as never started.
    */
   deleteFiles(row: DownloadRow, which: 'own' | 'all'): Promise<void>
   /** The row has left the list. */
@@ -281,6 +282,8 @@ export function createTorrentRows(host: TorrentHost): TorrentRows {
       }
       await pruneFolder(row, layout)
       if (problems.length > 0) throw problems[0]
+      // The row may wait long for its new start. What comes to its place until then is not its own.
+      if (which === 'all' && !somethingAtPlace(row)) host.save(row, { torrentStarted: false })
     },
 
     forget(id) {

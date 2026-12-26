@@ -159,6 +159,9 @@ export const LINK_EXPIRED = 'Link expired'
 const REFUSED = 'Enter a web address that starts with http, https or ftp, or a magnet link'
 const VIDEO_REFUSED = 'Enter a web address that starts with http or https'
 const TORRENT_LISTED = 'This torrent is already in the list'
+const TORRENT_RUNS = 'This torrent is already downloading'
+const FILE_KEPT = 'Could not delete the old file. Close it and try again.'
+const FILES_KEPT = 'Could not delete the old files. Close them and try again.'
 const NO_QUALITY = 'Choose a quality'
 const UNUSABLE = 'The browser sent an address this app cannot use'
 const DIFFERENT_FILE = 'Server answered with a different file'
@@ -462,12 +465,18 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
 
   async function discardPartial(row: DownloadRow): Promise<void> {
     await cancelJob(row)
-    if (isTorrent(row)) {
-      await torrentRows.deleteFiles(row, 'all')
-      finishedFiles.delete(row.id)
-    } else {
-      await deleteOwnFile(row)
-      await discardLeftovers(row)
+    try {
+      if (isTorrent(row)) {
+        await torrentRows.deleteFiles(row, 'all')
+        finishedFiles.delete(row.id)
+      } else {
+        await deleteOwnFile(row)
+        await discardLeftovers(row)
+      }
+    } catch (err) {
+      // Only what Windows says of a file has such a code. The rest is in words for the owner.
+      if (typeof (err as NodeJS.ErrnoException).code !== 'string') throw err
+      throw new Error(isTorrent(row) ? FILES_KEPT : FILE_KEPT, { cause: err })
     }
     saveQuietly(row, { engineJobId: null })
   }
@@ -964,9 +973,14 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     return { ok: true, id }
   }
 
-  /** Whether a torrent is in the list and not done. One that is on its way out does not count. */
-  function isListed(hash: string): boolean {
-    return visible().some((row) => row.torrentHash === hash && row.status !== 'done')
+  /**
+   * Whether a torrent is in the list and not done, other than as this row. One that is on its
+   * way out does not count.
+   */
+  function isListed(hash: string, besides?: number): boolean {
+    return visible().some(
+      (row) => row.torrentHash === hash && row.status !== 'done' && row.id !== besides
+    )
   }
 
   /** Starts a download from a browser whose address has just answered with its file. */
@@ -1305,7 +1319,13 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     },
 
     async restart(ids) {
+      let refused = false
       for (const row of selected(ids)) {
+        if (row.torrentHash !== null && isListed(row.torrentHash, row.id)) {
+          // The engine runs no torrent twice: its files would be gone, and nothing would start.
+          refused = true
+          continue
+        }
         save(
           row,
           {
@@ -1336,6 +1356,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         })
       }
       await finish(ids)
+      if (refused) throw new Error(TORRENT_RUNS)
     },
 
     remove: removeRows,

@@ -671,7 +671,8 @@ As built for torrents (calls). The code that knows torrents is in
   has written nothing: when something stands at its place by then, it takes
   a free name, and nothing of what is there is marked, deleted or written
   over. One that was started never takes another name, because what is at its
-  place is its own.
+  place is its own. After a "Restart" that left nothing there it counts as
+  never started again: it may wait long for its turn.
 - Progress is counted in the bytes of the chosen files, not in `aria2`'s
   whole pieces.
 - When a torrent is done, what is left of the files nobody chose is removed,
@@ -1756,7 +1757,12 @@ As built for torrents (calls):
   the torrent, reads it as another, or ends twice running while it runs it
   (section 7.3). It is not started again by itself.
 - "This torrent is already downloading" is `aria2`'s answer to a torrent it
-  runs already. The app refuses such a torrent before that.
+  runs already. The app refuses such a torrent before that. "Restart" of a
+  done torrent says it too, while another row has the same torrent and is not
+  done: nothing is deleted, and the row stays as it is.
+- When "Restart" cannot delete what is there, the row fails with "Could not
+  delete the old file. Close it and try again.", and for a torrent with
+  "Could not delete the old files. Close them and try again."
 
 ## 10. Testing
 

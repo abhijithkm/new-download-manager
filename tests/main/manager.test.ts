@@ -21,6 +21,8 @@ import { sample } from '../helpers/sample'
 
 const base = 'C:\\dl-base'
 const REFUSAL = 'Enter a web address that starts with http, https or ftp, or a magnet link'
+const FILE_KEPT = 'Could not delete the old file. Close it and try again.'
+const FILES_KEPT = 'Could not delete the old files. Close them and try again.'
 
 type ProbeMock = ReturnType<typeof vi.fn<typeof probeUrl>>
 type MarkFromInternet = NonNullable<ManagerDeps['files']['markFromInternet']>
@@ -57,6 +59,12 @@ function okProbe(url: string, over: Partial<Extract<ProbeResult, { ok: true }>> 
     validator: '"v1"',
     ...over
   }
+}
+
+/** What Node says of a file that another program has open. */
+function inUse(): Error {
+  const code = 'EBUSY'
+  return Object.assign(new Error(`${code}: resource busy or locked, unlink 'x'`), { code })
 }
 
 /** Lets work started by an engine event (which nobody awaits) run to its end. */
@@ -1720,6 +1728,14 @@ describe('resume, restart and relaunch', () => {
     expect(m.list()[0]).toMatchObject({ doneBytes: 0, status: 'running' })
     expect(engine.started).toHaveLength(2)
   })
+
+  it('says in plain words that a restart could not delete the old file', async () => {
+    await m.addUrl('https://h/a.zip')
+    files.remove.mockRejectedValueOnce(inUse())
+    await m.restart([m.list()[0].id])
+    expect(m.list()[0]).toMatchObject({ status: 'failed', error: FILE_KEPT })
+    expect(engine.started).toHaveLength(1)
+  })
 })
 
 describe('removing', () => {
@@ -2100,9 +2116,9 @@ describe('one engine per kind', () => {
 
     it('goes with a finished video at the next restart when it could not be deleted', async () => {
       const rig = await withFile(sample({ ...VIDEO, status: 'done', doneBytes: 1000 }))
-      rig.files.remove.mockRejectedValueOnce(new Error('EBUSY'))
+      rig.files.remove.mockRejectedValueOnce(inUse())
       await rig.m.restart([rig.id])
-      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: 'EBUSY' })
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: FILE_KEPT })
       await rig.m.restart([rig.id])
       expect(rig.onDisk.has(videoFile)).toBe(false)
     })
@@ -2426,6 +2442,7 @@ describe('torrents', () => {
   const FROM = { url: LINK, page: null }
   const REFUSED = 'This torrent cannot be downloaded'
   const LISTED = 'This torrent is already in the list'
+  const RUNS_ALREADY = 'This torrent is already downloading'
   const GONE = "This torrent's file is missing. Add the torrent again, then retry this download."
   const HARBOUR: NewTorrent = {
     hash: H,
@@ -2961,11 +2978,8 @@ describe('torrents', () => {
       await rig.m.restart(rig.m.list().map((row) => row.id))
       for (const { mock } of [asked, discarded]) {
         // The two rows start again side by side, in no fixed order.
-        const named = mock.calls.map(([file]) => [file.fileName, file.torrentHash]).sort()
-        expect(named).toEqual([
-          ['Harbour', H],
-          ['a.zip', null]
-        ])
+        const named = new Set(mock.calls.map(([file]) => `${file.fileName}: ${file.torrentHash}`))
+        expect([...named].sort()).toEqual([`Harbour: ${H}`, 'a.zip: null'])
       }
     })
 
@@ -3221,7 +3235,11 @@ describe('torrents', () => {
         const row = pick(m.list())
         if (!row) return
         const what = pick<Click>(['pause', 'pause', 'resume', 'resume', 'retry', 'restart'])
-        calls.push(m[what]([row.id]))
+        const refused = (err: Error): void => {
+          // Another row downloads the same torrent.
+          if (what !== 'restart' || err.message !== RUNS_ALREADY) throw err
+        }
+        calls.push(m[what]([row.id]).catch(refused))
         // A double click on the button that pauses and resumes.
         if (what === 'pause' && random() < 0.4) calls.push(m.resume([row.id]))
       }
@@ -3685,10 +3703,10 @@ describe('torrents', () => {
     it('deletes no file when the control files cannot be deleted', async () => {
       const rig = await running()
       rig.engine.discard = async () => {
-        throw new Error('EBUSY')
+        throw inUse()
       }
       await rig.m.restart([rig.id])
-      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: 'EBUSY' })
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: FILES_KEPT })
       await expect(rig.m.remove([rig.id], true)).rejects.toThrow('Could not delete Harbour')
       expect(rig.files.remove).not.toHaveBeenCalled()
     })
@@ -3799,19 +3817,110 @@ describe('torrents', () => {
 
     it('fails a restart that cannot delete a file, and marks what is left', async () => {
       const rig = await running()
-      rig.files.remove.mockRejectedValueOnce(new Error('EBUSY'))
+      rig.files.remove.mockRejectedValueOnce(inUse())
       await rig.m.restart([rig.id])
-      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: 'EBUSY' })
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: FILES_KEPT })
       expect(rig.engine.started).toHaveLength(1)
       expect(marked(rig)).toEqual(ALL)
+    })
+
+    it('says why the layout cannot be had when a restart needs it', async () => {
+      const rig = await running()
+      rig.layout.mockRejectedValue(new Error(GONE))
+      await rig.m.restart([rig.id])
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: GONE })
+      expect(rig.files.remove).not.toHaveBeenCalled()
+    })
+
+    describe('restarted while the queue is full', () => {
+      /** The torrent was restarted, and waits behind a plain download that runs as job-1. */
+      async function restarted(inFolder: string[]): Promise<TorrentRig> {
+        const first = await setup()
+        first.store.setSetting('maxSimultaneous', 1)
+        first.store.insertDownload(sample({ fileName: 'a.zip', folder, status: 'queued' }))
+        first.store.insertDownload(stored({ status: 'paused', queuePosition: 2, doneBytes: 1000 }))
+        const onDisk = new Set([place, ...inFolder])
+        const rig = await torrentRig({ store: first.store }, onDisk)
+        // As Windows does it: a folder with something in it stays.
+        rig.files.prune?.mockImplementation(async (p) => {
+          if (![...onDisk].some((file) => file.startsWith(`${p}\\`))) onDisk.delete(p)
+        })
+        await rig.m.restart([rig.m.list()[1].id])
+        expect(rig.m.list()[1]).toMatchObject({ status: 'queued', doneBytes: 0 })
+        return rig
+      }
+
+      async function letItStart(rig: TorrentRig): Promise<void> {
+        rig.log.length = 0
+        rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+        await settle()
+        expect(rig.engine.started).toHaveLength(2)
+      }
+
+      it('leaves alone what comes to its emptied place', async () => {
+        const rig = await restarted(ALL)
+        expect(rig.m.list()[1].torrentStarted).toBe(false)
+        rig.onDisk.add(place)
+        await letItStart(rig)
+        expect(rig.engine.started[1]).toMatchObject({
+          fileName: 'Harbour (1)',
+          continuePartial: false
+        })
+        expect(rig.m.list()[1].torrentStarted).toBe(true)
+      })
+
+      it('keeps its place when a file of the owner has kept the folder there', async () => {
+        const rig = await restarted([...ALL, `${place}\\notes.txt`])
+        expect(rig.m.list()[1].torrentStarted).toBe(true)
+        await letItStart(rig)
+        expect(rig.engine.started[1].fileName).toBe('Harbour')
+      })
+    })
+
+    describe('while another row downloads the same torrent', () => {
+      /** The torrent is done, and has been added once more: that row runs as job-2. */
+      async function twice(): Promise<TorrentRig & { id: number }> {
+        const rig = await running()
+        await finishJob(rig, 'job-1')
+        await rig.m.addTorrent(HARBOUR)
+        expect(rig.m.list().map((row) => row.status)).toEqual(['done', 'running'])
+        rig.log.length = 0
+        return rig
+      }
+
+      it.each(['running', 'paused'])('refuses a restart, the other being %s', async (status) => {
+        const rig = await twice()
+        if (status === 'paused') await rig.m.pause([rig.m.list()[1].id])
+        rig.log.length = 0
+        const before = rig.m.list()[0]
+        await expect(rig.m.restart([rig.id])).rejects.toThrow(RUNS_ALREADY)
+        expect(rig.log).toEqual([])
+        expect(rig.m.list()[0]).toEqual(before)
+      })
+
+      it('restarts it once the other is done, and then not the other', async () => {
+        const rig = await twice()
+        await finishJob(rig, 'job-2')
+        const [one, other] = rig.m.list().map((row) => row.id)
+        await expect(rig.m.restart([one, other])).rejects.toThrow(RUNS_ALREADY)
+        expect(rig.m.list().map((row) => row.status)).toEqual(['running', 'done'])
+        expect(rig.engine.started).toHaveLength(3)
+      })
+
+      it('restarts the row that downloads it', async () => {
+        const rig = await twice()
+        await rig.m.restart([rig.m.list()[1].id])
+        expect(rig.m.list().map((row) => row.status)).toEqual(['done', 'running'])
+        expect(rig.engine.started).toHaveLength(3)
+      })
     })
 
     it('counts every file of a done torrent as its own again once a new job runs', async () => {
       const rig = await running()
       await finishJob(rig, 'job-1')
-      rig.files.remove.mockRejectedValueOnce(new Error('EBUSY'))
+      rig.files.remove.mockRejectedValueOnce(inUse())
       await rig.m.restart([rig.id])
-      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: 'EBUSY' })
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: FILES_KEPT })
       await rig.m.retry([rig.id])
       expect(rig.engine.started).toHaveLength(2)
       rig.log.length = 0
