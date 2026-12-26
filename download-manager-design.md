@@ -411,7 +411,9 @@ As built (calls, but for the first line of this list):
   "Retry" carries on with what is there.
 - "Copy address" gives a magnet link made of the torrent's hash and name.
 - "Download later" on a link to a `.torrent` file in the browser saves that
-  file, as before.
+  file, as before. On a magnet link it adds nothing: the notification
+  "Download not added" says "Click the magnet link itself to choose its
+  files".
 - Left out: choosing files again after the start; seeding, ratios and an
   upload limit; a list of peers or trackers; looking for others in the home
   network (local peer discovery), and DHT over IPv6; opening a port in the

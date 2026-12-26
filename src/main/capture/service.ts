@@ -5,7 +5,7 @@ import { captureRules } from '../settings/settings'
 import { MAX_TORRENT_BYTES } from '../torrent/meta'
 import type { TorrentLook, TorrentService } from '../torrent/service'
 import type { TabAsk, TabOffer, TabPick } from '../video/tab'
-import { askOf, offerIdOf, parseMessage, type Peer } from './messages'
+import { askOf, laterAddressOf, offerIdOf, parseMessage, type Peer } from './messages'
 
 export interface CaptureDeps {
   settings(): Settings
@@ -60,6 +60,8 @@ const NO_ENGINE = 'Video engine could not start'
 const NO_VIDEO = 'No video found on this page'
 const OUT_OF_DATE = 'That list is out of date. Press the button again.'
 const UNUSABLE = 'The browser sent something this app cannot use'
+/** For "Download later" on a magnet link: nothing of a torrent starts before its files are chosen. */
+const CLICK_IT = 'Click the magnet link itself to choose its files'
 const NOT_ADDED = 'Could not add the download'
 
 type OfferMessage = Extract<ExtensionMessage, { type: 'offer' }>
@@ -436,10 +438,12 @@ export function createCapture(deps: CaptureDeps): Capture {
     for (const peer of deps.peers()) tell(peer, message)
   })
 
-  /** A browser that waits for an answer gets one, also to what cannot be used. */
+  /** A browser that waits for an answer gets one, also to what cannot be used. So does the owner. */
   function refuse(peer: Peer, raw: unknown): void {
     const offerId = offerIdOf(raw)
     if (offerId !== null) return tell(peer, { type: 'declined', offerId })
+    const address = laterAddressOf(raw)
+    if (address !== null) return deps.refused(/^magnet:/i.test(address) ? CLICK_IT : UNUSABLE)
     const about = askOf(raw)
     if (about === null) return
     const { type, askId } = about

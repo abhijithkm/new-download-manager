@@ -42,6 +42,7 @@ const LATER = {
 
 const ADDED: CapturedResult = { ok: true, id: 7 }
 const NOT_ADDED: CapturedResult = { ok: false, message: 'Server answered 403' }
+const UNUSABLE = 'The browser sent something this app cannot use'
 
 const LOGIN = {
   domain: 'video.test',
@@ -699,6 +700,29 @@ describe('"Download later"', () => {
     expect(r.log).toEqual(['stopCountdown', 'addCaptured', 'refused https://cdn.test/files/a.zip'])
   })
 
+  it.each([
+    [
+      'a magnet link',
+      { url: `magnet:?xt=urn:btih:${'a'.repeat(40)}` },
+      'Click the magnet link itself to choose its files'
+    ],
+    [
+      'a magnet link in capitals',
+      { url: `MAGNET:?xt=urn:btih:${'a'.repeat(40)}` },
+      'Click the magnet link itself to choose its files'
+    ],
+    ['another address', { url: 'mailto:me@page.test' }, UNUSABLE],
+    ['no address', { url: undefined }, UNUSABLE],
+    ['a cookie with a line break', { cookie: 'a\nb' }, UNUSABLE]
+  ])('says why when the app cannot take it: %s', async (_name, over, reason) => {
+    const r = rig()
+    const p = peer(1)
+    r.capture.message(p, { ...LATER, ...over })
+    await flush()
+    expect(r.log).toEqual([`refused ${reason}`])
+    expect(p.sent).toEqual([])
+  })
+
   it('is taken whatever the capture rules say: it was asked for by hand', () => {
     const r = rig({ captureOn: false, blockedTypes: ['zip'], captureOffSites: ['page.test'] })
     r.engineUp = false
@@ -781,7 +805,6 @@ function notAdded(message: string, askId = 7): AppMessage {
 }
 
 const OUT_OF_DATE = 'That list is out of date. Press the button again.'
-const UNUSABLE = 'The browser sent something this app cannot use'
 const MINUTE = 60000
 
 /** The browser asks and gets this list. What it heard until then is forgotten. */
@@ -1383,7 +1406,6 @@ describe('what is not a message', () => {
     ['an unknown type', { type: 'shutdown' }],
     ['a withdraw without an id', { type: 'withdraw' }],
     ['a site with a bad name', { type: 'site', host: 'a b', capture: false }],
-    ['a "Download later" with a line break in its cookie', { ...LATER, cookie: 'a\nb' }],
     ['an offer whose id cannot be read', { ...OFFER, offerId: 'x' }],
     ["a question about a tab's video without a number", { type: 'video' }],
     ['a chosen row whose number cannot be read', { type: 'videoPick', askId: 'x', choice: 0 }],

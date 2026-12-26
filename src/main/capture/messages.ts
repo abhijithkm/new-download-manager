@@ -235,6 +235,16 @@ export function offerIdOf(raw: unknown): number | null {
 }
 
 /**
+ * The address in a "Download later", also in one parseMessage refuses: '' when there is none to
+ * read. The owner chose it by hand, so a refused one is not passed over without a word.
+ */
+export function laterAddressOf(raw: unknown): string | null {
+  const m = fieldsOf(raw)
+  if (m === null || m.type !== 'later') return null
+  return typeof m.url === 'string' ? m.url : ''
+}
+
+/**
  * What a message about a tab's video was about, also one parseMessage refuses. The
  * browser waits for an answer to it, so a refused one is answered too.
  */
