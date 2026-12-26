@@ -1,9 +1,10 @@
 import { once } from 'node:events'
+import { readdirSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join, relative } from 'node:path'
 import { createAria2Process } from '../../src/main/engine/aria2/process'
 import { connectAria2Rpc, type Aria2Rpc } from '../../src/main/engine/aria2/rpc'
 import { bencode, makeTorrent, type MadeTorrent } from '../helpers/torrent'
@@ -11,7 +12,18 @@ import { pause } from '../helpers/wait'
 
 export const ARIA2 = 'resources/bin/aria2c.exe'
 
+/** How long a test waits for something to happen. Only a busy computer needs all of it. */
+export const PATIENCE = { timeout: 25000, interval: 20 }
+
 const SEED_WAIT_MS = 10000
+
+/** The files below a folder, by their way from there. */
+export function filesIn(folder: string): string[] {
+  return readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(folder, join(entry.parentPath, entry.name)))
+    .sort()
+}
 
 /**
  * A tracker on 127.0.0.1. Whoever asks about a torrent hears of everybody who asked before,
@@ -56,25 +68,22 @@ export interface Seeder {
   stop(): Promise<void>
 }
 
-/** Writes the files of a torrent where aria2 looks for them, given this folder. */
-async function writeFiles(folder: string, { name, files }: Shared): Promise<void> {
-  const all = Buffer.isBuffer(files) ? [{ parts: [], data: files }] : files
-  for (const { parts, data } of all) {
-    const file = join(folder, name, ...parts)
-    await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, data)
-  }
-}
-
-/** Adds a torrent whose files are all there, and waits until aria2 has checked and shares them. */
+/**
+ * Adds a torrent whose files are all there, and waits until aria2 has checked and shares them.
+ * The files are called by their numbers: a torrent's own names can be too long for a path.
+ */
 async function seed(
   rpc: Aria2Rpc,
   folder: string,
   made: MadeTorrent,
-  limit?: string
+  { files, limit }: Shared
 ): Promise<void> {
+  const all = Buffer.isBuffer(files) ? [files] : files.map(({ data }) => data)
+  await mkdir(folder)
+  await Promise.all(all.map((data, at) => writeFile(join(folder, String(at + 1)), data)))
   const gid = await rpc.call<string>('aria2.addTorrent', made.bytes.toString('base64'), [], {
     dir: folder,
+    'index-out': all.map((_, at) => `${at + 1}=${at + 1}`),
     'seed-time': '999',
     'seed-ratio': '0.0',
     'check-integrity': 'true',
@@ -111,10 +120,7 @@ export async function startSeeder(
     )
     const rpc = await connectAria2Rpc(await proc.start())
     for (const [at, torrent] of torrents.entries()) {
-      // A folder for each: two torrents may have files of one name.
-      const own = join(folder, String(at))
-      await writeFiles(own, torrent)
-      await seed(rpc, own, made[at], torrent.limit)
+      await seed(rpc, join(folder, String(at)), made[at], torrent)
     }
     rpc.close()
     return { torrents: made, stop }

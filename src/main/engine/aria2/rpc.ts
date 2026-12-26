@@ -19,6 +19,15 @@ interface AnsweredError {
   message: string
 }
 
+/** A call that never went out: the connection was closed before. aria2 knows nothing of it. */
+export class NeverSent extends Error {}
+
+/**
+ * The code of the answer to a call aria2 could not read. It does not say which call that was,
+ * so every call that waits fails with it, also those that aria2 read and carried out.
+ */
+export const UNREADABLE = -32700
+
 function errorFrom({ code, message }: AnsweredError): Error {
   return Object.assign(new Error(message), { code })
 }
@@ -40,7 +49,7 @@ export function connectAria2Rpc(endpoint: Aria2Endpoint): Promise<Aria2Rpc> {
       call<T>(method: string, ...params: unknown[]): Promise<T> {
         return new Promise<T>((resolve, reject) => {
           if (socket.readyState !== WebSocket.OPEN) {
-            reject(new Error('aria2 connection closed'))
+            reject(new NeverSent('aria2 connection closed'))
             return
           }
           const id = nextId++

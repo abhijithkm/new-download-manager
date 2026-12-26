@@ -50,6 +50,12 @@ export interface EngineJobSpec {
 export interface JobFile {
   folder: string
   fileName: string
+  /**
+   * The torrent's hash, as in TorrentJob, when it is a torrent. Only then does an engine look
+   * into a folder of this name, and by the hash it knows what in there is this torrent's:
+   * another download may keep something in that folder too.
+   */
+  torrentHash?: string | null
 }
 
 export type EngineEvent =
@@ -103,7 +109,8 @@ export interface Engine {
   hasLeftovers(file: JobFile): boolean
   /**
    * Removes what an unfinished job for this file keeps to carry on from, beside the file or,
-   * for a torrent of several files, in their folder. Never what was downloaded.
+   * for a torrent of several files, in their folder. Never what was downloaded, nor what
+   * another download keeps in that folder.
    */
   discard(file: JobFile): Promise<void>
   on(cb: (e: EngineEvent) => void): () => void

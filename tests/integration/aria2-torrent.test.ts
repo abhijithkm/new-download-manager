@@ -24,7 +24,7 @@ import {
 import { startRangeServer } from '../helpers/range-server'
 import { makeTorrent, type MadeTorrent } from '../helpers/torrent'
 import { pause } from '../helpers/wait'
-import { ARIA2, startSeeder, startTracker, type Shared } from './torrent-lab'
+import { ARIA2, filesIn, PATIENCE, startSeeder, startTracker, type Shared } from './torrent-lab'
 
 /** The connections to an aria2, of the engine and of the lab. A test can listen in, and answer itself. */
 const wire = vi.hoisted(() => ({
@@ -57,9 +57,6 @@ const CANNOT = 'This torrent cannot be downloaded'
 const NOT_RUNNING = 'Download engine is not running'
 const NOBODY = 'cd'.repeat(20)
 
-/** How long a test waits for something to happen. Only a busy computer needs all of it. */
-const PATIENCE = { timeout: 25000, interval: 20 }
-
 const HARBOUR = {
   name: 'Harbour',
   files: [
@@ -73,14 +70,6 @@ const HARBOUR = {
 const NAMES = ['...readme.txt', 'a film.mkv', 'sub\\x, y=z.srt', 'sample.mkv']
 
 const FILM = { name: 'theirs.mkv', files: randomBytes(100000) }
-
-/** The files below a folder, by their way from there. */
-function filesIn(folder: string): string[] {
-  return readdirSync(folder, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => path.relative(folder, path.join(entry.parentPath, entry.name)))
-    .sort()
-}
 
 /** The hash of a torrent file in which nothing follows the info part, as aria2 writes one. */
 function hashOf(torrent: Buffer): string {
@@ -368,7 +357,7 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
 
   it('discard takes the control file and nothing else', async () => {
     const [made] = await share({ ...HARBOUR, limit: '400K' })
-    const file = { folder: downloads, fileName: 'Harbour' }
+    const file = { folder: downloads, fileName: 'Harbour', torrentHash: made.hash }
     const id = await engine.start(harbour(made))
     await eventOf('progress', id)
     await engine.pause(id)
@@ -506,6 +495,23 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     expect(refusal).not.toBeInstanceOf(JobRefused)
     await eventOf('restarted')
   })
+
+  it.each([
+    ['blames no torrent that aria2 never got', 'aria2.addTorrent', NOT_RUNNING, false],
+    ['refuses for good one that aria2 had got', 'aria2.tellStatus', CANNOT, true]
+  ])(
+    '%s when the connection closes, and nobody has noticed yet',
+    async (_, step, words, forGood) => {
+      const line: Aria2Rpc = await vi.mocked(connectAria2Rpc).mock.results.at(-1)!.value
+      wire.before = (method) => {
+        if (method === step) line.close()
+      }
+      const refusal = await errorOf(engine.start(film(makeTorrent(FILM.name, FILM.files))))
+      expect(engine.status()).toBe('ready')
+      expect(refusal.message).toBe(words)
+      expect(refusal instanceof JobRefused).toBe(forGood)
+    }
+  )
 
   it.each([
     ['a file that is no torrent', 'aria2.addTorrent', null, CANNOT],
@@ -686,8 +692,9 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     const search = engine.fetchTorrent(linkFor(NOBODY))
     search.cancel()
     await expect(search.torrent).rejects.toThrow('Stopped looking')
-    expect(await ask('aria2.tellActive', ['gid'])).toEqual([])
-    expect(existsSync(incoming) ? readdirSync(incoming) : []).toEqual([])
+    // Heard of it, aria2 would ask the link's trackers at once.
+    expect(wire.calls.map(({ method }) => method)).not.toContain('aria2.addUri')
+    expect(readdirSync(incoming)).toEqual([])
   })
 
   it('ends a search when aria2 ends', async () => {
@@ -784,6 +791,12 @@ it('looks for nothing before it has started', async () => {
 
 describe('what aria2 keeps to carry on with a torrent', () => {
   const engine = createAria2Engine('C:\\nope\\aria2c.exe')
+  const torrentHash = 'ab'.repeat(20)
+  /** The head of a control file of this torrent, as aria2 writes it. */
+  const OURS = headOf(torrentHash)
+  const ANOTHER = headOf(NOBODY)
+  /** That of a plain download: no hash, then the length of its pieces, and more. */
+  const PLAIN = Buffer.from(`0001${'0'.repeat(16)}${'00100000'.repeat(9)}`, 'hex')
   let folder: string
 
   beforeEach(() => {
@@ -792,10 +805,14 @@ describe('what aria2 keeps to carry on with a torrent', () => {
 
   afterEach(() => rm(folder, { recursive: true, force: true }))
 
-  function put(...names: string[]): void {
+  function headOf(hash: string): Buffer {
+    return Buffer.from(`00010000000100000014${hash}${'0'.repeat(40)}`, 'hex')
+  }
+
+  function put(names: string[], content: string | Buffer = 'x'): void {
     for (const name of names) {
       mkdirSync(path.dirname(path.join(folder, name)), { recursive: true })
-      writeFileSync(path.join(folder, name), 'x')
+      writeFileSync(path.join(folder, name), content)
     }
   }
 
@@ -809,8 +826,34 @@ describe('what aria2 keeps to carry on with a torrent', () => {
     ['a folder with such an ending', ['Harbour\\film.aria2\\a.txt'], false],
     ['a control file of another download', ['Harbour 2.aria2', 'Harbour 2\\Harbour.aria2'], false]
   ])('finds it with %s: %j %s', (_, names, found) => {
-    put(...names)
-    expect(engine.hasLeftovers({ folder, fileName: 'Harbour' })).toBe(found)
+    put(names)
+    expect(engine.hasLeftovers({ folder, fileName: 'Harbour', torrentHash })).toBe(found)
+  })
+
+  it.each([
+    ['of a plain download', PLAIN, false],
+    ['of another torrent', ANOTHER, false],
+    ['that cannot be told', OURS.subarray(0, 29), false],
+    // The torrent has a file of its own name.
+    ['of the torrent itself', OURS, true]
+  ])('knows a control file beside its file, one %s', async (_, content, own) => {
+    put(['Harbour\\Film.mkv'])
+    put(['Harbour\\film.mkv.aria2'], content)
+    const file = { folder, fileName: 'Harbour', torrentHash }
+    expect(engine.hasLeftovers(file)).toBe(own)
+    await engine.discard(file)
+    const left = own ? [] : ['Harbour\\film.mkv.aria2']
+    expect(filesIn(folder)).toEqual(['Harbour\\Film.mkv', ...left])
+  })
+
+  it.each([undefined, null])('looks into no folder for a plain download: %s', async (noTorrent) => {
+    const file = { folder, fileName: 'Harbour', torrentHash: noTorrent }
+    put(['Harbour\\Harbour.aria2'], OURS)
+    expect(engine.hasLeftovers(file)).toBe(false)
+    put(['Harbour.aria2'], PLAIN)
+    expect(engine.hasLeftovers(file)).toBe(true)
+    await engine.discard(file)
+    expect(filesIn(folder)).toEqual(['Harbour\\Harbour.aria2'])
   })
 
   it('takes its control files away, and never a folder or another file', async () => {
@@ -821,16 +864,16 @@ describe('what aria2 keeps to carry on with a torrent', () => {
       'Harbour\\film.mkv',
       'Harbour\\sub\\film.aria2'
     ]
-    put('Harbour.aria2', 'Harbour\\Harbour.aria2', 'Harbour\\x.aria2', ...others)
-    await engine.discard({ folder, fileName: 'Harbour' })
+    put(['Harbour.aria2', 'Harbour\\Harbour.aria2', 'Harbour\\x.aria2', ...others])
+    await engine.discard({ folder, fileName: 'Harbour', torrentHash })
     expect(filesIn(folder)).toEqual(others.toSorted())
-    expect(engine.hasLeftovers({ folder, fileName: 'Harbour' })).toBe(false)
+    expect(engine.hasLeftovers({ folder, fileName: 'Harbour', torrentHash })).toBe(false)
   })
 
   it('leaves the folder of a torrent when nothing else is in it', async () => {
-    put('Harbour\\Harbour.aria2')
-    await engine.discard({ folder, fileName: 'Harbour' })
+    put(['Harbour\\Harbour.aria2'])
+    await engine.discard({ folder, fileName: 'Harbour', torrentHash })
     expect(readdirSync(folder, { recursive: true })).toEqual(['Harbour'])
-    await engine.discard({ folder, fileName: 'Not there' })
+    await engine.discard({ folder, fileName: 'Not there', torrentHash })
   })
 })

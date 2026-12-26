@@ -1,7 +1,28 @@
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { WebSocketServer } from 'ws'
-import { connectAria2Rpc } from '../../src/main/engine/aria2/rpc'
+import { connectAria2Rpc, NeverSent } from '../../src/main/engine/aria2/rpc'
+
+it('tells a call that never went out from one that got no answer', async () => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+  await once(server, 'listening')
+  const { port } = server.address() as AddressInfo
+  const rpc = await connectAria2Rpc({ port, secret: 's' })
+  try {
+    const sent = rpc.call('aria2.addTorrent', 'x').catch((err: unknown) => err)
+    rpc.close()
+    // The closing takes a moment. What is asked in it does not go out any more.
+    const tooLate = await rpc.call('aria2.addTorrent', 'x').catch((err: unknown) => err)
+    expect(tooLate).toBeInstanceOf(NeverSent)
+    expect(await sent).toBeInstanceOf(Error)
+    expect(await sent).not.toBeInstanceOf(NeverSent)
+    const afterwards = await rpc.call('aria2.addTorrent', 'x').catch((err: unknown) => err)
+    expect(afterwards).toBeInstanceOf(NeverSent)
+  } finally {
+    rpc.close()
+    server.close()
+  }
+})
 
 /** What aria2 answers to a request it cannot read, such as one that is too big for it. */
 const PARSE_ERROR = '{"id":null,"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error."}}'
