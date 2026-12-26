@@ -69,11 +69,11 @@ interface Bench {
   share(torrent: Shared): Promise<MadeTorrent>
   /** Starts a plain download, film.mkv in downloads unless told otherwise. */
   startPlain(over?: Partial<EngineJobSpec>): Promise<string>
-  /** A job for the first file of a torrent. */
+  /** A job for the first file of a torrent, unless told otherwise. */
   torrentJob(
     fileName: string,
     made: MadeTorrent,
-    torrent: Pick<TorrentJob, 'single' | 'places' | 'bytes'>
+    torrent: Pick<TorrentJob, 'single' | 'places' | 'bytes'> & { select?: string }
   ): EngineJobSpec
   /** How the job ended, once it has. */
   ended(id: string): Promise<EngineEvent>
@@ -227,6 +227,65 @@ describe.skipIf(!existsSync(ARIA2)).concurrent('a paused torrent', () => {
     expect(await bench.ended(id)).toMatchObject({ type: 'done', doneBytes: BIG.length })
     expect(filesIn(downloads)).toEqual(['Pier\\ours.bin'])
     expect(readFileSync(path.join(downloads, 'Pier', 'ours.bin')).equals(BIG)).toBe(true)
+  })
+
+  describe('of which two files were chosen', () => {
+    /** The second is empty, and nobody chose the third. */
+    const three = [files[0], { parts: ['empty.txt'], data: Buffer.alloc(0) }, files[1]]
+    const names = ['Pier\\ours.bin', 'Pier\\empty.txt', 'Pier\\other.bin']
+
+    function twoOf({ downloads, torrentJob }: Bench, made: MadeTorrent): EngineJobSpec {
+      const places = names.map((name) => path.join(downloads, name))
+      return torrentJob('Pier', made, { single: false, select: '1-2', places, bytes: BIG.length })
+    }
+
+    /** What aria2 was told of a check at each resume. */
+    function checks(id: string): unknown[] {
+      return callsFor(id, 'aria2.changeOption').map(({ params }) => params[1])
+    }
+
+    it('is not checked when it goes on with both, whether or not the third is there', async ({
+      onTestFinished
+    }) => {
+      const bench = await openBench(onTestFinished)
+      const { engine, downloads } = bench
+      const id = await engine.start(twoOf(bench, makeTorrent('Slow', three)))
+      await vi.waitFor(() => expect(controlFilesIn(downloads)).toHaveLength(1), PATIENCE)
+      await engine.pause(id)
+      await engine.resume(id)
+      await engine.pause(id)
+      await rm(path.join(downloads, names[2]), { force: true })
+      await engine.resume(id)
+      expect(checks(id)).toEqual([{ 'check-integrity': 'false' }, { 'check-integrity': 'false' }])
+    })
+
+    it('is checked when one of them has gone', async ({ onTestFinished }) => {
+      const bench = await openBench(onTestFinished)
+      const { engine, downloads } = bench
+      const made = await bench.share({ name: 'Slow', files: three, limit })
+      const id = await engine.start(twoOf(bench, made))
+      await bench.passed(id, 600000)
+      await engine.pause(id)
+      expect(controlFilesIn(downloads)).toEqual(['Pier\\Slow.aria2'])
+      await rm(path.join(downloads, names[0]))
+
+      /**
+       * aria2 makes the file anew, empty, before it checks. Were the check cut off then, the old
+       * control file would be believed the next time.
+       */
+      let kept: string[] | undefined
+      function look(method: string, params: unknown[]): void {
+        if (method === 'aria2.unpause' && params[0] === id) kept = controlFilesIn(downloads)
+      }
+      wire.before.add(look)
+      onTestFinished(() => void wire.before.delete(look))
+      await engine.resume(id)
+      expect(await bench.ended(id)).toMatchObject({ type: 'done', doneBytes: BIG.length })
+      expect(readFileSync(path.join(downloads, names[0])).equals(BIG)).toBe(true)
+      expect(filesIn(downloads)).toEqual([names[1], names[0]])
+      expect(checks(id)).toEqual([{ 'check-integrity': 'true' }])
+      expect(kept).toEqual([])
+    })
   })
 
   it('goes when it is cancelled right behind a resume', async ({ onTestFinished }) => {

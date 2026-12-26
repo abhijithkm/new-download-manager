@@ -1,7 +1,8 @@
-import { closeSync, existsSync, openSync, readdirSync, readSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readdirSync, readSync, rmSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { win32 as path } from 'node:path'
 import type { EngineStatus } from '../../../shared/types'
+import { numbersOf } from '../../torrent/layout'
 import { MAX_TORRENT_BYTES } from '../../torrent/meta'
 import {
   controlFileFor,
@@ -224,12 +225,52 @@ function controlFilesOf(filePath: string, torrent?: OwnTorrent): string[] {
 }
 
 /**
- * Whether aria2 finds a control file for this torrent, without which it does not carry on with
- * what is there unless it checks it. One that names another torrent or none is no help to it,
- * even if it is left over and may be taken away with the torrent.
+ * Whether all these files are there. Each folder is read once: to ask for 5000 files one by
+ * one takes most of a second.
  */
-function hasControlFile(filePath: string, torrent: TorrentJob): boolean {
-  return controlFilesOf(filePath, torrent).some((file) => torrentOf(file) === torrent.hash)
+function areThere(files: string[]): boolean {
+  const namesIn = new Map<string, Set<string>>()
+  return files.every((file) => {
+    const folder = path.dirname(file)
+    let names = namesIn.get(folder)
+    if (names === undefined) {
+      try {
+        names = new Set(readdirSync(folder).map((name) => name.toLowerCase()))
+      } catch {
+        return false
+      }
+      namesIn.set(folder, names)
+    }
+    return names.has(path.basename(file).toLowerCase())
+  })
+}
+
+/**
+ * Whether aria2 must look through what is on the disk before it carries on with this torrent.
+ * It need not when it finds a control file for the torrent, and every chosen file with it. One
+ * that names another torrent or none is no help to it, even if it is left over and may be taken
+ * away with the torrent. And a control file counts a file that has gone meanwhile as there: the
+ * torrent would end as done, with holes. aria2 makes every chosen file as soon as a torrent
+ * runs, also an empty one, so after an ordinary pause all of them are there. Of a file nobody
+ * chose that is not certain, and it does not matter.
+ *
+ * A control file that is not to be believed goes. aria2 makes the missing files before it
+ * checks: were it cut off then, nothing would tell the next time that they had been gone.
+ */
+function mustCheck(filePath: string, torrent: TorrentJob): boolean {
+  const controls = controlFilesOf(filePath, torrent).filter(
+    (file) => torrentOf(file) === torrent.hash
+  )
+  const chosen = (numbersOf(torrent.select) ?? []).map((n) => torrent.places[n - 1])
+  if (controls.length > 0 && areThere(chosen)) return false
+  for (const file of controls) {
+    try {
+      rmSync(file, { force: true })
+    } catch {
+      // The check goes on beside it.
+    }
+  }
+  return true
 }
 
 async function removeControlFiles(filePath: string, torrent?: OwnTorrent): Promise<void> {
@@ -486,8 +527,7 @@ export function createAria2Engine(
       'index-out': indexOut(dir, filePath, torrent),
       'select-file': torrent.select,
       pause: 'true',
-      ...(spec.continuePartial &&
-        !hasControlFile(filePath, torrent) && { 'check-integrity': 'true' })
+      ...(spec.continuePartial && mustCheck(filePath, torrent) && { 'check-integrity': 'true' })
     }
     let file: Buffer
     try {
@@ -638,8 +678,8 @@ export function createAria2Engine(
       if (job?.torrent) {
         // A paused torrent may have no control file: aria2 cannot write one at a very long path,
         // and writes none while it checks. It then goes on only if it checks what is there. With
-        // one it need not, not even if it had to at the start.
-        const check = !hasControlFile(job.filePath, job.torrent)
+        // one, and all its files, it need not, not even if it had to at the start.
+        const check = mustCheck(job.filePath, job.torrent)
         calls.push(current.call('aria2.changeOption', jobId, { 'check-integrity': String(check) }))
       }
       // Both go out at once, and aria2 takes them in turn: nothing comes between them.

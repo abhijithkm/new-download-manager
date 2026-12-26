@@ -319,6 +319,10 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
 
     async function expectTheRest(id: string): Promise<void> {
       expect((await eventOf('progress', id)).doneBytes).toBeGreaterThan(0)
+      await expectAllOfIt(id)
+    }
+
+    async function expectAllOfIt(id: string): Promise<void> {
       expect((await eventOf('done', id)).doneBytes).toBe(3000000)
       expect(filesIn(downloads)).toEqual(['Pier\\ours.bin'])
       const [big] = BIG.files
@@ -335,6 +339,12 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
       const id = await stopAndCarryOn(() => rm(path.join(downloads, CONTROL_FILE)))
       expect(lastOptions()).toHaveProperty('check-integrity', 'true')
       await expectTheRest(id)
+    })
+
+    it('checks what is on disk when its file is gone, and its control file is not', async () => {
+      const id = await stopAndCarryOn(() => rm(path.join(downloads, 'Pier\\ours.bin')))
+      await expectAllOfIt(id)
+      expect(lastOptions()).toHaveProperty('check-integrity', 'true')
     })
   })
 

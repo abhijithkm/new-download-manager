@@ -815,7 +815,8 @@ Also good to know:
   because its list is 30 minutes old, a notification says "That list is out of date. Add the torrent
   again."
 - For a torrent of several files with a very long name aria2 cannot note how far it is. When such a
-  torrent carries on, what is on the disk is checked first.
+  torrent carries on, what is on the disk is checked first. So it is when one of the chosen files
+  has gone since the pause: the check finds what is missing, and it is downloaded again.
 
 What is refused, and the words for it:
 

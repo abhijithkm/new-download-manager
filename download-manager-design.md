@@ -649,7 +649,12 @@ As built for torrents (calls). The code that knows torrents is in
   (`check-integrity`), which takes as long as reading it. That holds for a
   new job and for the resume of a paused one alike. It is what happens after
   a crash before the first save, and for a torrent whose name is so long
-  that `aria2` writes no control file. While it checks, `aria2` counts
+  that `aria2` writes no control file. It is also what happens when one of
+  the chosen files has gone meanwhile, because the control file still counts
+  that file as there; the control file is then deleted first, so that a check
+  that is cut off begins again. `aria2` makes every chosen file as soon as a
+  torrent runs, so an ordinary pause leads to no check. A file that is there
+  but was cut short is not noticed. While it checks, `aria2` counts
   nothing as there. The row then keeps the count it had, and "Restart", which
   deletes what is on the disk, asks first for every torrent that was ever
   started, whatever the count says.
@@ -2354,8 +2359,8 @@ The rest are calls:
   the way into the DHT.
 - Half an hour without a byte ends a torrent; so does a job that is lost
   twice running with `aria2`, without coming past the bytes it had.
-- Carrying on goes from the control file, else from a check of what is on the
-  disk, at a new job and at a resume alike. Another download's control file
+- Carrying on goes from the control file when every chosen file is there, else
+  from a check of what is on the disk, at a new job and at a resume alike. Another download's control file
   in the same folder is not deleted while its file stands beside it: that
   download would else end "done" with wrong content, and nobody would know.
 - Progress is counted in the bytes of the chosen files. A row counts peers.
