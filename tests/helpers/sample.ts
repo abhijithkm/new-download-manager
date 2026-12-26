@@ -24,6 +24,7 @@ export function sample(over: Partial<NewDownload> = {}): NewDownload {
     videoFormat: null,
     torrentHash: null,
     torrentFiles: null,
+    torrentStarted: false,
     addedAt: '2026-12-22T00:00:00.000Z',
     finishedAt: null,
     ...over

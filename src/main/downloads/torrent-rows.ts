@@ -48,7 +48,8 @@ export interface TorrentHost {
   }
   /** Runs work for a row once the work it already waits for is through. */
   enqueue(id: number, task: () => Promise<void>): void
-  rename(row: DownloadRow, fileName: string): void
+  /** Changes the row in the list and in the store. */
+  save(row: DownloadRow, patch: { fileName: string } | { torrentStarted: boolean }): void
   isTaken(candidate: string): boolean
   /** Whether the row's engine has something to carry on from. */
   hasLeftovers(row: DownloadRow): boolean
@@ -60,16 +61,22 @@ export interface TorrentHost {
   runs(row: DownloadRow, jobId: string): boolean
 }
 
-/** What is special about a row that downloads a torrent: many files, and an engine it can end. */
+/**
+ * What is special about a row that downloads a torrent: many files, and an engine it can end.
+ * A row that was never started (torrentStarted) has written nothing. What stands at its place
+ * is not its own: nothing of that is marked, deleted or written over.
+ */
 export interface TorrentRows {
-  /** A torrent was just added as this row. Until its first job it has written nothing. */
-  added(id: number, d: Pick<NewTorrent, 'name' | 'single'>): void
   /**
    * What a new engine job for the row needs. A row that was never started takes a free name
    * first when something stands at its place. Rejects with a JobRefused.
    */
   prepare(row: DownloadRow): Promise<{ torrent: TorrentJob; continuePartial: boolean }>
-  jobStarted(id: number): void
+  /**
+   * Has the engine start a job for the row. The row is kept as started before the engine hears
+   * of it. A first start that comes to nothing, and leaves nothing on the disk, was none.
+   */
+  start(row: DownloadRow, startJob: () => Promise<string>): Promise<string>
   progress(row: DownloadRow, jobId: string, doneBytes: number): void
   /** The row's job was lost with its engine. True when the row must not be started again. */
   givesUp(row: DownloadRow): boolean
@@ -82,8 +89,8 @@ export interface TorrentRows {
   /** The last work of a row that leaves the list without its files. */
   leaveFiles(row: DownloadRow): Promise<void>
   /**
-   * Deletes the row's own files, what its engine keeps, and the folders that are empty then.
-   * own: of a finished torrent only the chosen files are. all: every place the torrent has.
+   * Deletes what the row's engine keeps, the row's own files, and the folders that are empty
+   * then. own: of a finished torrent only the chosen files are. all: every place the torrent has.
    */
   deleteFiles(row: DownloadRow, which: 'own' | 'all'): Promise<void>
   /** The row has left the list. */
@@ -109,11 +116,6 @@ export function freePlace(
 
 export function createTorrentRows(host: TorrentHost): TorrentRows {
   const { files } = host
-  /**
-   * Rows that were added since the app started and have had no job yet, with the name each was
-   * added under. What stands at the place of such a row is not its own.
-   */
-  const untouched = new Map<number, Pick<NewTorrent, 'name' | 'single'>>()
   /** Rows whose job was lost with its engine, with the bytes each had the first time. */
   const lostAt = new Map<number, number>()
   /** Rows with a job that has shown no progress yet. */
@@ -123,6 +125,10 @@ export function createTorrentRows(host: TorrentHost): TorrentRows {
     return path.join(row.folder, row.fileName)
   }
 
+  function somethingAtPlace(row: DownloadRow): boolean {
+    return host.hasLeftovers(row) || files.exists(place(row))
+  }
+
   async function layoutOf(row: DownloadRow): Promise<TorrentLayout> {
     return host.layout({
       torrentHash: row.torrentHash ?? '',
@@ -130,6 +136,15 @@ export function createTorrentRows(host: TorrentHost): TorrentRows {
       folder: row.folder,
       fileName: row.fileName
     })
+  }
+
+  /** The layout for a start. Asked again by itself, it would answer the same. */
+  async function layoutToStart(row: DownloadRow): Promise<TorrentLayout> {
+    try {
+      return await layoutOf(row)
+    } catch (err) {
+      throw new JobRefused(err instanceof Error && err.message ? err.message : TORRENT_REFUSED)
+    }
   }
 
   /** The layout for work nobody waits for: null when it cannot be had. */
@@ -153,7 +168,7 @@ export function createTorrentRows(host: TorrentHost): TorrentRows {
   }
 
   async function markAll(row: DownloadRow, goOn?: () => boolean): Promise<void> {
-    if (!files.markFromInternet || untouched.has(row.id)) return
+    if (!files.markFromInternet || !row.torrentStarted) return
     const layout = await layoutOrNull(row)
     if (layout) await putMarks(row, host.isFinished(row) ? layout.chosen : layout.all, goOn)
   }
@@ -164,28 +179,30 @@ export function createTorrentRows(host: TorrentHost): TorrentRows {
   }
 
   return {
-    added(id, { name, single }) {
-      untouched.set(id, { name, single })
-    },
-
     async prepare(row) {
-      const added = untouched.get(row.id)
-      const somethingThere = host.hasLeftovers(row) || files.exists(place(row))
-      if (added && somethingThere) {
-        host.rename(row, path.basename(freePlace(row.folder, added, host.isTaken)))
+      let { job } = await layoutToStart(row)
+      while (!row.torrentStarted && somethingAtPlace(row)) {
+        const taken = { name: row.fileName, single: job.single }
+        const target = freePlace(row.folder, taken, host.isTaken)
+        host.save(row, { fileName: path.basename(target) })
+        ;({ job } = await layoutToStart(row))
       }
-      try {
-        const { job } = await layoutOf(row)
-        return { torrent: job, continuePartial: !added && (row.doneBytes > 0 || somethingThere) }
-      } catch (err) {
-        // Asked again by itself, it would answer the same.
-        throw new JobRefused(err instanceof Error && err.message ? err.message : TORRENT_REFUSED)
-      }
+      const continuePartial = row.torrentStarted && (row.doneBytes > 0 || somethingAtPlace(row))
+      return { torrent: job, continuePartial }
     },
 
-    jobStarted(id) {
-      untouched.delete(id)
-      awaitsProgress.add(id)
+    async start(row, startJob) {
+      const isFirst = !row.torrentStarted
+      if (isFirst) host.save(row, { torrentStarted: true })
+      try {
+        const jobId = await startJob()
+        awaitsProgress.add(row.id)
+        return jobId
+      } catch (err) {
+        // Nothing stood there before the start: what does now was written by the engine.
+        if (isFirst && !somethingAtPlace(row)) host.save(row, { torrentStarted: false })
+        throw err
+      }
     },
 
     progress(row, jobId, doneBytes) {
@@ -227,14 +244,17 @@ export function createTorrentRows(host: TorrentHost): TorrentRows {
     },
 
     async leaveFiles(row) {
-      if (untouched.has(row.id)) return
+      if (!row.torrentStarted) return
       await markAll(row)
       if (row.status !== 'done') await host.discard(row)
     },
 
     async deleteFiles(row, which) {
-      if (untouched.has(row.id)) return
+      if (!row.torrentStarted) return
       const layout = await layoutOf(row)
+      // First of all: left there, it would count files that are gone as there, should the app
+      // end in the middle or one of them stay. Without it the engine checks what it finds.
+      await host.discard(row)
       const own = which === 'own' && host.isFinished(row) ? layout.chosen : layout.all
       const problems: unknown[] = []
       for (const file of own) {
@@ -244,14 +264,11 @@ export function createTorrentRows(host: TorrentHost): TorrentRows {
           problems.push(err)
         }
       }
-      // Also when a file stayed: what the engine keeps counts the files that are gone as there.
-      await host.discard(row)
       await pruneFolder(row, layout)
       if (problems.length > 0) throw problems[0]
     },
 
     forget(id) {
-      untouched.delete(id)
       lostAt.delete(id)
       awaitsProgress.delete(id)
     }

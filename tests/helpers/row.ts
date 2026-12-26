@@ -25,6 +25,7 @@ export function row(over: Partial<DownloadRow> = {}): DownloadRow {
     videoFormat: null,
     torrentHash: null,
     torrentFiles: null,
+    torrentStarted: false,
     queuePosition: 0,
     addedAt: '',
     finishedAt: null,

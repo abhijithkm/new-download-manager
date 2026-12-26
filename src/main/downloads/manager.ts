@@ -13,6 +13,7 @@ import {
   JobRefused,
   type Engine,
   type EngineEvent,
+  type EngineJobSpec,
   type JobFile,
   type TorrentJob
 } from '../engine/engine'
@@ -339,7 +340,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     },
     files,
     enqueue,
-    rename: (row, fileName) => save(row, { fileName }),
+    save: (row, patch) => save(row, patch),
     isTaken,
     hasLeftovers: (row) => engines.get(row.engine)?.hasLeftovers(jobFile(row)) === true,
     discard: (row) => discardLeftovers(row),
@@ -639,7 +640,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         }
         await files.mkdir(row.folder)
         const cookies = logins.get(id)
-        const jobId = await engine.start({
+        const spec: EngineJobSpec = {
           url: row.url,
           folder: row.folder,
           fileName: row.fileName,
@@ -649,14 +650,13 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           videoFormat: row.videoFormat,
           ...(cookies && { cookies }),
           ...(torrent && { torrent })
-        })
+        }
+        const startJob = (): Promise<string> => engine.start(spec)
+        const jobId = await (torrent ? torrentRows.start(row, startJob) : startJob())
         if (continuePartial) fromZero.delete(id)
         else fromZero.add(id)
-        if (torrent) {
-          torrentRows.jobStarted(id)
-          // The new job writes at every place of the torrent, also where a restart left a file.
-          finishedFiles.delete(id)
-        }
+        // A torrent's new job writes at every place of it, also where a restart left a file.
+        if (torrent) finishedFiles.delete(id)
         saveQuietly(row, { engineJobId: jobId })
       }
     } catch (err) {
@@ -954,7 +954,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       mimeType: d.mimeType,
       videoFormat: d.video?.format ?? null,
       torrentHash: null,
-      torrentFiles: null
+      torrentFiles: null,
+      torrentStarted: false
     })
     if (d.video?.cookies?.length) logins.set(id, d.video.cookies)
     // The address of a download from a browser has answered with its file a moment ago.
@@ -1154,9 +1155,9 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         mimeType: null,
         videoFormat: null,
         torrentHash: d.hash,
-        torrentFiles: d.select
+        torrentFiles: d.select,
+        torrentStarted: false
       })
-      torrentRows.added(id, d)
       await finish([id])
       return { ok: true, id }
     },

@@ -42,6 +42,7 @@ const COLUMNS: Record<Field, string> = {
   videoFormat: 'video_format',
   torrentHash: 'torrent_hash',
   torrentFiles: 'torrent_files',
+  torrentStarted: 'torrent_started',
   queuePosition: 'queue_position',
   addedAt: 'added_at',
   finishedAt: 'finished_at'
@@ -75,7 +76,8 @@ const SCHEMA = `
     mime_type text,
     video_format text,
     torrent_hash text,
-    torrent_files text
+    torrent_files text,
+    torrent_started integer not null default 0
   );
   create table if not exists settings (
     key text primary key,
@@ -93,17 +95,19 @@ const LATER_COLUMNS: Record<string, string> = {
   mime_type: 'alter table downloads add column mime_type text',
   video_format: 'alter table downloads add column video_format text',
   torrent_hash: 'alter table downloads add column torrent_hash text',
-  torrent_files: 'alter table downloads add column torrent_files text'
+  torrent_files: 'alter table downloads add column torrent_files text',
+  torrent_started: 'alter table downloads add column torrent_started integer not null default 0'
 }
 /**
  * 1: version 0.1.0. 2: the "later" column. 3: what browser capture keeps about a
  * download: the "source_page", "captured" and "mime_type" columns. 4: the "video_format"
- * column, the quality a video download was asked for. 5: which torrent a download is, and
- * the files chosen from it: the "torrent_hash" and "torrent_files" columns.
+ * column, the quality a video download was asked for. 5: which torrent a download is, the
+ * files chosen from it, and whether it was ever started: the "torrent_hash",
+ * "torrent_files" and "torrent_started" columns.
  */
 const SCHEMA_VERSION = 5
 /** Fields kept as 0 or 1. */
-const YES_OR_NO: ReadonlySet<Field> = new Set<Field>(['later', 'captured'])
+const YES_OR_NO: ReadonlySet<Field> = new Set<Field>(['later', 'captured', 'torrentStarted'])
 
 function toSql(field: Field, value: unknown): SqlValue {
   if (field === 'headers') return JSON.stringify(value ?? {})

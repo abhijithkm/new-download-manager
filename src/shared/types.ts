@@ -45,6 +45,11 @@ export interface DownloadRecord {
   torrentHash: string | null
   /** aria2's words for the files chosen from it, "1-3,7". It stays in the main process. */
   torrentFiles: string | null
+  /**
+   * Whether a job was ever started for this torrent: what stands at its place is then its
+   * own. False for every other download.
+   */
+  torrentStarted: boolean
   queuePosition: number
   /** ISO 8601 UTC. */
   addedAt: string

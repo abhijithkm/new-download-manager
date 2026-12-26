@@ -329,7 +329,18 @@ it("keeps a torrent's hash and its chosen files", () => {
   ])
 })
 
-it('a database of version 4 gets the two columns and keeps its rows', () => {
+it('keeps whether a job was ever started for a torrent', () => {
+  const a = store.insertDownload(sample({ torrentStarted: true }))
+  const b = store.insertDownload(sample())
+  expect([a.torrentStarted, b.torrentStarted]).toEqual([true, false])
+  expect(store.updateDownload(b.id, { torrentStarted: true }).torrentStarted).toBe(true)
+  expect(store.updateDownload(a.id, { torrentStarted: false }).torrentStarted).toBe(false)
+  store.close()
+  store = openStore(file, defaults)
+  expect(store.listDownloads().map((r) => r.torrentStarted)).toEqual([false, true])
+})
+
+it('a database of version 4 gets the columns for torrents and keeps its rows', () => {
   store.close()
   const old = join(dir, 'before-torrents.db')
   const db = new DatabaseSync(old)
@@ -355,9 +366,10 @@ it('a database of version 4 gets the two columns and keeps its rows', () => {
   db.close()
 
   store = openStore(old, defaults)
+  const none = { torrentHash: null, torrentFiles: null, torrentStarted: false }
   expect(store.listDownloads()).toMatchObject([
-    { fileName: 'a.zip', status: 'paused', doneBytes: 400, torrentHash: null, torrentFiles: null },
-    { fileName: 'v.mp4', videoFormat: '137+140', torrentHash: null, torrentFiles: null }
+    { fileName: 'a.zip', status: 'paused', doneBytes: 400, ...none },
+    { fileName: 'v.mp4', videoFormat: '137+140', ...none }
   ])
   store.close()
   const now = new DatabaseSync(old)

@@ -2489,7 +2489,7 @@ describe('torrents', () => {
     return { ...rig, onDisk, layout, log }
   }
 
-  /** The torrent as a row that was in the store before the manager was made. */
+  /** The torrent as a row that was in the store before the manager was made. It has had a job. */
   function stored(over: Partial<NewDownload> = {}): NewDownload {
     return sample({
       url: LINK,
@@ -2500,6 +2500,7 @@ describe('torrents', () => {
       resumable: true,
       torrentHash: H,
       torrentFiles: '2-3',
+      torrentStarted: true,
       ...over
     })
   }
@@ -2830,15 +2831,66 @@ describe('torrents', () => {
       })
     })
 
-    it('still takes a free name after a first start that was refused', async () => {
+    it('still takes a free name when it was never started before the app was closed', async () => {
+      const record = stored({ torrentStarted: false, later: true, status: 'paused' })
+      const rig = await rigWith(record, new Set([place]))
+      await rig.m.resume([rig.m.list()[0].id])
+      expect(rig.m.list()[0]).toMatchObject({ status: 'running', fileName: 'Harbour (1)' })
+      expect(rig.engine.started[0]).toMatchObject({
+        fileName: 'Harbour (1)',
+        continuePartial: false
+      })
+      expect(rig.engine.started[0].torrent?.places[0]).toBe(`${place} (1)\\read me.txt`)
+    })
+
+    it('numbers one file before its ending also after the app was closed', async () => {
+      const record = stored({ torrentStarted: false, torrentHash: OTHER, fileName: 'film.mkv' })
+      const rig = await rigWith(record, new Set([`${folder}\\film.mkv`]))
+      expect(rig.engine.started[0]).toMatchObject({
+        fileName: 'film (1).mkv',
+        continuePartial: false
+      })
+    })
+
+    it('is kept as started before the engine hears of it', async () => {
       const rig = await waiting()
-      const start = rig.engine.start
+      expect(rig.store.getDownload(rig.id)?.torrentStarted).toBe(false)
+      const { start } = rig.engine
+      const seen: unknown[] = []
+      rig.engine.start = (spec) => {
+        seen.push(rig.store.getDownload(rig.id)?.torrentStarted)
+        return start(spec)
+      }
+      rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+      await settle()
+      expect(seen).toEqual([true])
+      expect(rig.m.list().map((r) => r.torrentStarted)).toEqual([false, true])
+    })
+
+    it('is not kept as started when it is paused before the engine hears of it', async () => {
+      const rig = await waiting()
+      rig.layout.mockImplementationOnce(async (row) => {
+        void rig.m.pause([rig.id])
+        return layoutFor(row)
+      })
+      rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
+      await settle()
+      expect(rig.m.list()[1]).toMatchObject({ status: 'paused', torrentStarted: false })
+    })
+
+    it.each<[string, Error]>([
+      ['refused', new JobRefused(REFUSED)],
+      ['cut off', new Error('Download engine is not running')]
+    ])('still takes a free name after a first start that was %s', async (_name, error) => {
+      const rig = await waiting()
+      const { start } = rig.engine
       rig.engine.start = async () => {
-        throw new JobRefused(REFUSED)
+        throw error
       }
       rig.engine.emit({ type: 'done', jobId: 'job-1', filePath: 'x' })
       await settle()
       expect(rig.m.list()[1]).toMatchObject({ status: 'failed', fileName: 'Harbour' })
+      expect(rig.store.getDownload(rig.id)?.torrentStarted).toBe(false)
       rig.engine.start = start
       rig.onDisk.add(place)
       await rig.m.retry([rig.id])
@@ -2846,6 +2898,58 @@ describe('torrents', () => {
         fileName: 'Harbour (1)',
         continuePartial: false
       })
+    })
+
+    it.each<[string, (rig: TorrentRig) => void]>([
+      ['files', (rig) => void rig.onDisk.add(place)],
+      ['a control file', (rig) => void rig.engine.leftovers.add(place)]
+    ])('owns %s that a first start left although it was refused', async (_name, write) => {
+      const rig = await torrentRig()
+      const { start } = rig.engine
+      rig.engine.start = async () => {
+        write(rig)
+        throw new JobRefused(REFUSED)
+      }
+      await rig.m.addTorrent(HARBOUR)
+      const { id } = rig.m.list()[0]
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', torrentStarted: true })
+      expect(marked(rig)).toEqual(ALL)
+      rig.engine.start = start
+      await rig.m.retry([id])
+      expect(rig.engine.started).toHaveLength(1)
+      expect(rig.engine.started[0]).toMatchObject({ fileName: 'Harbour', continuePartial: true })
+      rig.log.length = 0
+      await rig.m.remove([id], true)
+      expect(rig.log.filter((c) => c.startsWith('remove:'))).toEqual(each('remove', ALL))
+    })
+
+    it('stays started when a later start is refused, though nothing is on the disk', async () => {
+      const rig = await running()
+      rig.engine.emit({ type: 'failed', jobId: 'job-1', reason: 'Network problem' })
+      rig.engine.start = async () => {
+        throw new JobRefused(REFUSED)
+      }
+      await rig.m.retry([rig.id])
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', torrentStarted: true })
+    })
+
+    it('starts a row with a hash and no chosen files as a torrent, never as its link', async () => {
+      const rig = await rigWith(stored({ torrentFiles: null }))
+      expect(rig.layout.mock.lastCall?.[0]).toEqual({
+        torrentHash: H,
+        torrentFiles: '',
+        folder,
+        fileName: 'Harbour'
+      })
+      expect(rig.engine.started).toHaveLength(1)
+      expect(rig.engine.started[0].torrent).toMatchObject({ hash: H, select: '' })
+
+      const first = await setup()
+      first.store.insertDownload(stored({ torrentFiles: null }))
+      const layout = vi.fn<Layout>().mockRejectedValue(new Error(REFUSED))
+      const refused = await torrentRig({ store: first.store, torrents: { layout } })
+      expect(refused.engine.started).toEqual([])
+      expect(refused.m.list()[0]).toMatchObject({ status: 'failed', error: REFUSED })
     })
 
     it('asks for the layout when it starts a job, not when it resumes one', async () => {
@@ -3247,12 +3351,12 @@ describe('torrents', () => {
       it('nor does a restart', async () => {
         const rig = await atSecondMark((r, id) => void r.m.restart([id]))
         expect(rig.log.slice(0, 4)).toEqual([...firstTwo, 'cancel:job-1'])
-        expect(rig.log.slice(4, 5004)).toEqual(each('remove', many))
+        expect(rig.log.slice(4, 5005)).toEqual([`discard:${place}`, ...each('remove', many)])
       })
 
       it('nor a removal', async () => {
         const rig = await atSecondMark((r, id) => void r.m.remove([id], true))
-        expect(rig.log.slice(0, 5)).toEqual([...firstTwo, 'cancel:job-1', `remove:${many[0]}`])
+        expect(rig.log.slice(0, 5)).toEqual([...firstTwo, 'cancel:job-1', `discard:${place}`])
       })
 
       it('nor the end of the download', async () => {
@@ -3339,14 +3443,15 @@ describe('torrents', () => {
   })
 
   describe('deleting and restarting', () => {
-    it('deletes what the torrent wrote, then the control files, then the empty folders', async () => {
+    // Were the app to end in the middle, a control file left there would count deleted files as there.
+    it('deletes the control files, then what the torrent wrote, then the empty folders', async () => {
       const rig = await running()
       await rig.m.remove([rig.id], true)
       expect(rig.log).toEqual([
         'start:job-1',
         'cancel:job-1',
-        ...each('remove', ALL),
         `discard:${place}`,
+        ...each('remove', ALL),
         `prune:${place}`
       ])
       expect(rig.m.list()).toEqual([])
@@ -3356,7 +3461,18 @@ describe('torrents', () => {
       await finishJob(done, 'job-1')
       done.log.length = 0
       await done.m.remove([done.id], true)
-      expect(done.log).toEqual([...each('remove', CHOSEN), `discard:${place}`, `prune:${place}`])
+      expect(done.log).toEqual([`discard:${place}`, ...each('remove', CHOSEN), `prune:${place}`])
+    })
+
+    it('deletes no file when the control files cannot be deleted', async () => {
+      const rig = await running()
+      rig.engine.discard = async () => {
+        throw new Error('EBUSY')
+      }
+      await rig.m.restart([rig.id])
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: 'EBUSY' })
+      await expect(rig.m.remove([rig.id], true)).rejects.toThrow('Could not delete Harbour')
+      expect(rig.files.remove).not.toHaveBeenCalled()
     })
 
     it('deletes the chosen files of a torrent that ends while its removal waits', async () => {
@@ -3372,7 +3488,7 @@ describe('torrents', () => {
       await rig.m.addTorrent(FILM)
       await rig.m.remove([rig.m.list()[0].id], true)
       const file = `${folder}\\film.mkv`
-      expect(rig.log).toEqual(['start:job-1', 'cancel:job-1', `remove:${file}`, `discard:${file}`])
+      expect(rig.log).toEqual(['start:job-1', 'cancel:job-1', `discard:${file}`, `remove:${file}`])
     })
 
     it('deletes the other files when one cannot be deleted, and says so', async () => {
@@ -3380,8 +3496,7 @@ describe('torrents', () => {
       rig.files.remove.mockRejectedValueOnce(new Error('EBUSY'))
       await expect(rig.m.remove([rig.id], true)).rejects.toThrow('Could not delete Harbour')
       expect(rig.files.remove.mock.calls.map(([file]) => file)).toEqual(ALL)
-      // Without them nothing takes the files that are gone for a part that is there.
-      expect(rig.log).toContain(`discard:${place}`)
+      expect(rig.log.at(-1)).toBe(`prune:${place}`)
       expect(rig.m.list()).toEqual([])
     })
 
@@ -3401,6 +3516,21 @@ describe('torrents', () => {
       await rig.m.remove([rig.id], true)
       expect(rig.log).toEqual(['start:job-1'])
       expect(rig.m.list()).toHaveLength(1)
+    })
+
+    it('neither deletes nor marks what stands at the place of a torrent never started', async () => {
+      const record = stored({ torrentStarted: false, later: true, status: 'paused' })
+      for (const withFiles of [true, false]) {
+        const rig = await rigWith(record, new Set([place]))
+        await rig.m.remove([rig.m.list()[0].id], withFiles)
+        expect(rig.log).toEqual([])
+        expect(rig.layout).not.toHaveBeenCalled()
+        expect(rig.m.list()).toEqual([])
+      }
+      const rig = await rigWith(record, new Set([place]))
+      await rig.m.restart([rig.m.list()[0].id])
+      expect(rig.log).toEqual(['start:job-1'])
+      expect(rig.engine.started[0].fileName).toBe('Harbour (1)')
     })
 
     it('deletes nothing when a torrent that was never started is restarted', async () => {
@@ -3428,8 +3558,8 @@ describe('torrents', () => {
         await rig.m.restart([rig.id])
         expect(rig.log).toEqual([
           ...(status === 'done' ? [] : ['cancel:job-1']),
-          ...each('remove', ALL),
           `discard:${place}`,
+          ...each('remove', ALL),
           `prune:${place}`,
           'start:job-2'
         ])
