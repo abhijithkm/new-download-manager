@@ -728,12 +728,13 @@ export function createAria2Engine(
         calls.push(current.call('aria2.changeOption', jobId, { 'check-integrity': String(check) }))
       }
       // Both go out at once, and aria2 takes them in turn: nothing comes between them.
-      await Promise.all([...calls, current.call('aria2.unpause', jobId)]).catch(async () => {
+      const goesOn = current.call('aria2.unpause', jobId).catch(async () => {
         // aria2 pauses a torrent whose check waits for that of another only when its turn comes,
         // perhaps minutes later. Until then it refuses to go on with the torrent, and to take it
         // anew. As long as it knows the job, goOnAfterPause() has it go on then.
         await current.call('aria2.tellStatus', jobId, ['status'])
       })
+      await Promise.all([...calls, goesOn])
     },
 
     async cancel(jobId) {

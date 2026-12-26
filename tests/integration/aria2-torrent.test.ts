@@ -400,6 +400,12 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
       expect((await eventOf('progress', id)).doneBytes).toBe(15 * PIECE)
     })
 
+    it('is not resumed when aria2 cannot be told whether to check it', async () => {
+      wire.before = (method) =>
+        method === 'aria2.changeOption' ? Promise.reject(new Error('no such option')) : undefined
+      await expect(engine.resume(id)).rejects.toThrow('no such option')
+    })
+
     it('stays paused when it is paused once more', async () => {
       await engine.resume(id)
       await engine.pause(id).catch(() => {})
