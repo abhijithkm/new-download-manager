@@ -227,6 +227,17 @@ it('gives the window rows without their request headers, and with their source p
   expect(captured.headers).toHaveProperty('Cookie', 'sealed')
 })
 
+it('tells nobody which files were chosen', async () => {
+  const hash = 'd25e996ea688498df5ab6958152c1deeb0fc824c'
+  const torrent = row({ id: 6, category: 'torrents', torrentHash: hash, torrentFiles: '1-3,7' })
+  manager.list.mockReturnValue([torrent])
+  expect(await invoke(CHANNELS.list)).toEqual([{ ...torrent, torrentFiles: null }])
+  manager.emitChanged([torrent])
+  expect(send).toHaveBeenCalledWith(CHANNELS.changed, [{ ...torrent, torrentFiles: null }])
+  // The row the manager holds keeps them: they say what a new start is to fetch.
+  expect(torrent.torrentFiles).toBe('1-3,7')
+})
+
 describe('the page a download came from', () => {
   it('is opened in the browser', async () => {
     manager.list.mockReturnValue([row({ id: 2, sourcePage: 'https://page.test/dl?x=1' })])

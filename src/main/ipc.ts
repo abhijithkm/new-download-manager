@@ -54,9 +54,12 @@ function fileOf(row: DownloadRow): string {
   return path.join(row.folder, row.fileName)
 }
 
-/** A row as the window gets it. What a request carries, a cookie too, stays in this process. */
+/**
+ * A row as the window gets it. What a request carries, a cookie too, and which files of a
+ * torrent were chosen stay in this process.
+ */
 function forWindow(row: DownloadRow): DownloadRow {
-  return { ...row, headers: {} }
+  return { ...row, headers: {}, torrentFiles: null }
 }
 
 /** The page a download came from, if it is one a browser can be sent to. */

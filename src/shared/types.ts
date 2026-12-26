@@ -41,6 +41,10 @@ export interface DownloadRecord {
   mimeType: string | null
   /** The video engine's own words for the quality asked for. Null for a download that is not a video. */
   videoFormat: string | null
+  /** The torrent this row downloads: 40 small hex characters. Null for every other download. */
+  torrentHash: string | null
+  /** aria2's words for the files chosen from it, "1-3,7". It stays in the main process. */
+  torrentFiles: string | null
   queuePosition: number
   /** ISO 8601 UTC. */
   addedAt: string

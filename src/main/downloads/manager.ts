@@ -827,6 +827,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       captured: d.captured,
       mimeType: d.mimeType,
       videoFormat: d.video?.format ?? null,
+      torrentHash: null,
+      torrentFiles: null,
       addedAt: now().toISOString(),
       finishedAt: null
     })
