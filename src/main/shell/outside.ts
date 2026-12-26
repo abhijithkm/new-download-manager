@@ -1,18 +1,77 @@
-import type { AddResult, StartBehaviour } from '../../shared/types'
+import type { AddResult, OutsideTorrent, StartBehaviour } from '../../shared/types'
+import { magnetHash } from '../torrent/meta'
+import type { TorrentLook } from '../torrent/service'
 
 const MAX_ADDRESS_LENGTH = 8192
+/** The longest path Windows opens without a special form. */
+const MAX_PATH_LENGTH = 260
 const WEB_ADDRESS = /^(https?|ftp):\/\/[^/\s]/i
+const MAGNET = /^magnet:/i
+const TORRENT_FILE = /\.torrent$/i
+// A path on a drive. A second colon would name a stream of the file, not the file.
+// Control characters are among what this pattern keeps out.
+// eslint-disable-next-line no-control-regex
+const PATH_ON_A_DRIVE = /^[a-z]:\\[^:<>"|?*\u0000-\u001f\u007f]*$/i
+
+const NOT_ADDED = 'Download not added'
+const NO_MAGNET = 'This magnet link cannot be used'
+const NOT_ON_A_DRIVE = 'This torrent file is not on a drive of this PC'
+
+/** What the app was handed on its command line. */
+export type Handover =
+  | { kind: 'address' | 'magnet' | 'torrentFile'; text: string }
+  /**
+   * It looks like a magnet link or a torrent file, and the app cannot take it. reason is for
+   * the owner.
+   */
+  | { kind: 'refused'; text: string; reason: string }
+
+/** The arguments before a "--" and those after it, without the program. after: null without one. */
+function argumentsOf(argv: string[]): { before: string[]; after: string[] | null } {
+  const all = argv.slice(1)
+  const end = all.indexOf('--')
+  return end < 0
+    ? { before: all, after: null }
+    : { before: all.slice(0, end), after: all.slice(end + 1) }
+}
+
+/** What one argument hands over. null: a switch, the path of any other file, any other address. */
+function handoverOf(text: string): Handover | null {
+  if (text.length <= MAX_ADDRESS_LENGTH && WEB_ADDRESS.test(text)) return { kind: 'address', text }
+  if (MAGNET.test(text)) {
+    return magnetHash(text) === null
+      ? { kind: 'refused', text, reason: NO_MAGNET }
+      : { kind: 'magnet', text }
+  }
+  if (!TORRENT_FILE.test(text)) return null
+  // A path to another computer is not even looked at: Windows would greet that computer
+  // with the owner's name and a proof of the password.
+  return text.length <= MAX_PATH_LENGTH && PATH_ON_A_DRIVE.test(text)
+    ? { kind: 'torrentFile', text }
+    : { kind: 'refused', text, reason: NOT_ON_A_DRIVE }
+}
 
 /**
- * The first web address among the arguments the app was started with. The
- * program itself is skipped. Only http, https and ftp count: a file path, a
- * switch or any other kind of address is never taken for a download.
+ * What the app was handed among the arguments it was started with. The program
+ * itself is skipped.
+ *
+ * Windows hands a link or a file over as the one argument after a "--". A link
+ * can hold a quote, which makes several arguments of it: none of them is what
+ * was clicked, so none is taken. Without a "--" the first argument counts that
+ * is something for the app.
  */
-export function addressFrom(argv: string[]): string | null {
-  for (const argument of argv.slice(1)) {
-    if (argument.length <= MAX_ADDRESS_LENGTH && WEB_ADDRESS.test(argument)) return argument
+export function handoverFrom(argv: string[]): Handover | null {
+  const { before, after } = argumentsOf(argv)
+  if (after === null) {
+    for (const argument of before) {
+      const handover = handoverOf(argument)
+      if (handover) return handover
+    }
+    return null
   }
-  return null
+  if (after.length === 0) return null
+  if (after.length === 1) return handoverOf(after[0])
+  return MAGNET.test(after[0]) ? { kind: 'refused', text: after[0], reason: NO_MAGNET } : null
 }
 
 /** The few things asked of the app window here. Electron's BrowserWindow has them. */
@@ -53,34 +112,62 @@ export interface OutsideAddDeps {
   /** The file name the download got, if it is in the list. */
   fileNameOf(id: number): string | undefined
   notify(title: string, body: string): void
+  torrents: {
+    fromFile(path: string): Promise<TorrentLook>
+    /** Brings the window forward and hands it the torrent. */
+    show(what: OutsideTorrent): void
+  }
+}
+
+function addAddress(deps: OutsideAddDeps, address: string): void {
+  void deps
+    .addUrl(address)
+    .then((result) => {
+      // A page with a video in it: the quality that is preferred is added.
+      const offer = result.ok ? undefined : result.video
+      if (offer && offer.choices.length > 0) {
+        return deps.addVideo(offer.id, offer.choices[offer.preferred].format)
+      }
+      return result
+    })
+    .then((result) => {
+      if (result.ok) return announceOutside(deps, result.id, address, 'Download started')
+      if (result.torrent) return deps.torrents.show({ offer: result.torrent })
+      deps.notify(NOT_ADDED, result.message)
+    })
+    .catch(() => deps.notify(NOT_ADDED, address))
+}
+
+async function openTorrentFile(deps: OutsideAddDeps, path: string): Promise<void> {
+  const look = await deps.torrents.fromFile(path)
+  if (look.ok) deps.torrents.show({ offer: look.offer })
+  else deps.notify(NOT_ADDED, look.message)
 }
 
 /**
- * Adds a download that starts from outside the window: today an address given
- * to the exe. The window then does what Settings says.
+ * Takes what was handed over from outside the window: an address, a magnet link
+ * or a torrent file given to the exe. For a download that starts the window then
+ * does what Settings says. A torrent never starts by itself: whatever Settings
+ * says, the window comes forward and the owner chooses its files.
  *
  * New work stops a shut-down countdown, and it does so at once: the row only
  * appears after the server has been asked about the file, which can take
  * longer than the countdown has left.
  */
-export function createOutsideAdd(deps: OutsideAddDeps): (address: string) => void {
-  return (address) => {
+export function createOutsideAdd(deps: OutsideAddDeps): (handover: Handover) => void {
+  return (handover) => {
     deps.stopCountdown()
-    void deps
-      .addUrl(address)
-      .then((result) => {
-        // A page with a video in it: the quality that is preferred is added.
-        const offer = result.ok ? undefined : result.video
-        if (offer && offer.choices.length > 0) {
-          return deps.addVideo(offer.id, offer.choices[offer.preferred].format)
-        }
-        return result
-      })
-      .then((result) => {
-        if (!result.ok) return deps.notify('Download not added', result.message)
-        announceOutside(deps, result.id, address, 'Download started')
-      })
-      .catch(() => deps.notify('Download not added', address))
+    switch (handover.kind) {
+      case 'address':
+        return addAddress(deps, handover.text)
+      case 'magnet':
+        return deps.torrents.show({ magnet: handover.text })
+      case 'torrentFile':
+        return void openTorrentFile(deps, handover.text)
+      case 'refused':
+        // Without the link or the path: anybody can have written it.
+        return deps.notify(NOT_ADDED, handover.reason)
+    }
   }
 }
 
@@ -109,9 +196,12 @@ export function announceOutside(
   deps.notify(title, deps.fileNameOf(id) ?? fallbackName)
 }
 
-/** Started by Windows at sign-in: straight to the tray, no window. */
+/**
+ * Started by Windows at sign-in: straight to the tray, no window. What stands
+ * after a "--" was handed over from outside and is no switch.
+ */
 export function startsHidden(argv: string[]): boolean {
-  return argv.includes('--hidden')
+  return argumentsOf(argv).before.includes('--hidden')
 }
 
 /**

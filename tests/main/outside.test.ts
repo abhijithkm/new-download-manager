@@ -1,13 +1,15 @@
-import type { AddResult, StartBehaviour } from '../../src/shared/types'
+import type { AddResult, OutsideTorrent, StartBehaviour } from '../../src/shared/types'
 import {
-  addressFrom,
   announceOutside,
   createOutsideAdd,
+  handoverFrom,
   onScreenOrTaskbar,
   sendToTaskbar,
   startsHidden,
-  windowAction
+  windowAction,
+  type Handover
 } from '../../src/main/shell/outside'
+import type { TorrentLook } from '../../src/main/torrent/service'
 
 type WindowStart = 'hidden' | 'on screen' | 'minimised'
 
@@ -47,45 +49,117 @@ function fakeWindow(start: WindowStart): FakeWindow {
   return win
 }
 
-describe('addressFrom', () => {
+const H = '0123456789abcdef0123456789abcdef01234567'
+const MAGNET = `magnet:?xt=urn:btih:${H}`
+const NO_MAGNET = 'This magnet link cannot be used'
+const NOT_ON_A_DRIVE = 'This torrent file is not on a drive of this PC'
+
+/** The path of a torrent file, this many characters long. */
+function pathOf(length: number): string {
+  return `C:\\${'x'.repeat(length - 'C:\\.torrent'.length)}.torrent`
+}
+
+describe('handoverFrom', () => {
   it('finds the web address among the arguments', () => {
-    expect(addressFrom(['app.exe', '--flag', 'https://a.example/f.zip'])).toBe(
-      'https://a.example/f.zip'
-    )
+    expect(handoverFrom(['app.exe', '--flag', 'https://a.example/f.zip'])).toEqual({
+      kind: 'address',
+      text: 'https://a.example/f.zip'
+    })
   })
 
   it.each(['http://a.example/f.zip', 'HTTPS://A.example/f.zip', 'ftp://a.example/pub/f.iso'])(
     'accepts %s',
     (address) => {
-      expect(addressFrom(['app.exe', address])).toBe(address)
+      expect(handoverFrom(['app.exe', address])).toEqual({ kind: 'address', text: address })
     }
   )
 
   it.each([
     'file:///c:/x',
     'javascript:1',
-    'magnet:?xt=urn:btih:abc',
     'C:\\Users\\me\\file.zip',
+    'C:\\a\\x.torrent.exe',
     '--url=https://a.example/f.zip',
+    '--hidden',
     'https://',
     ''
   ])('does not take %j', (argument) => {
-    expect(addressFrom(['app.exe', argument])).toBeNull()
+    expect(handoverFrom(['app.exe', argument])).toBeNull()
+    expect(handoverFrom(['app.exe', '--', argument])).toBeNull()
   })
 
-  it('takes the first of several', () => {
-    expect(addressFrom(['app.exe', 'https://a.example/1', 'https://a.example/2'])).toBe(
-      'https://a.example/1'
-    )
+  it.each([
+    [['https://a.example/1', 'https://a.example/2'], 'address', 'https://a.example/1'],
+    [[MAGNET, 'C:\\a\\x.torrent'], 'magnet', MAGNET],
+    [['--flag', 'C:\\a\\x.torrent', MAGNET], 'torrentFile', 'C:\\a\\x.torrent']
+  ])('takes the first of several: %j', (args, kind, text) => {
+    expect(handoverFrom(['app.exe', ...args])).toEqual({ kind, text })
   })
 
   it('skips the program itself, even when it looks like an address', () => {
-    expect(addressFrom(['https://a.example/not-an-argument'])).toBeNull()
-    expect(addressFrom([])).toBeNull()
+    expect(handoverFrom(['https://a.example/not-an-argument'])).toBeNull()
+    expect(handoverFrom([])).toBeNull()
   })
 
   it('does not take an address too long to be one', () => {
-    expect(addressFrom(['app.exe', `https://a.example/${'x'.repeat(9000)}`])).toBeNull()
+    expect(handoverFrom(['app.exe', `https://a.example/${'x'.repeat(9000)}`])).toBeNull()
+  })
+
+  it.each([
+    [['--', MAGNET], 'magnet', MAGNET],
+    [['--allow-file-access-from-files', '--', MAGNET], 'magnet', MAGNET],
+    [['--', `MAGNET:${MAGNET.slice(7)}`], 'magnet', `MAGNET:${MAGNET.slice(7)}`],
+    // Its name may end like a file's.
+    [['--', `${MAGNET}&dn=x.torrent`], 'magnet', `${MAGNET}&dn=x.torrent`],
+    [
+      ['--', 'C:\\Users\\a\\Downloads\\x.torrent'],
+      'torrentFile',
+      'C:\\Users\\a\\Downloads\\x.torrent'
+    ],
+    [
+      ['--', 'C:\\Users\\a\\Downloads\\X.TORRENT'],
+      'torrentFile',
+      'C:\\Users\\a\\Downloads\\X.TORRENT'
+    ],
+    [['--', pathOf(260)], 'torrentFile', pathOf(260)],
+    [['--', 'https://a.example/x.torrent'], 'address', 'https://a.example/x.torrent']
+  ])('takes what stands after a "--": %j', (args, kind, text) => {
+    expect(handoverFrom(['app.exe', ...args])).toEqual({ kind, text })
+  })
+
+  it.each([
+    ['no hash', ['--', 'magnet:?dn=x']],
+    ['half a hash', ['--', 'magnet:?xt=urn:btih:abc']],
+    ['no "--" before it', ['magnet:?xt=urn:btih:abc']],
+    ['a space in it', ['--', `${MAGNET}&dn=a b`]],
+    ['a quote in it, which made several of it', ['--', MAGNET, '--hidden', 'y']],
+    ['large letters, in pieces', ['--', 'MAGNET:?dn=a', 'https://a.example/f.zip']]
+  ])('refuses a magnet link with %s', (_name, args) => {
+    expect(handoverFrom(['app.exe', ...args])).toMatchObject({ kind: 'refused', reason: NO_MAGNET })
+  })
+
+  it.each([
+    '\\\\server\\share\\x.torrent',
+    '\\\\?\\C:\\a\\x.torrent',
+    'x.torrent',
+    'C:x.torrent',
+    'C:/a/x.torrent',
+    'C:\\a\\x"y.torrent',
+    'C:\\a\\b.txt:x.torrent',
+    'C:\\a\\x\ny.torrent',
+    pathOf(261)
+  ])('refuses a torrent file at %j', (path) => {
+    const refused = { kind: 'refused', text: path, reason: NOT_ON_A_DRIVE }
+    expect(handoverFrom(['app.exe', '--', path])).toEqual(refused)
+    expect(handoverFrom(['app.exe', path])).toEqual(refused)
+  })
+
+  it.each([
+    ['nothing stands after the "--"', ['https://a.example/f.zip', '--']],
+    ['more than one path stands after it', ['--', 'C:\\a\\x.torrent', 'y']],
+    ['an address is not alone after it', ['--', 'https://a.example/f.zip', MAGNET]]
+  ])('finds nothing when %s', (_name, args) => {
+    expect(handoverFrom(['app.exe', ...args])).toBeNull()
   })
 })
 
@@ -94,6 +168,11 @@ describe('startsHidden', () => {
     expect(startsHidden(['app.exe', '--hidden'])).toBe(true)
     expect(startsHidden(['app.exe'])).toBe(false)
     expect(startsHidden(['app.exe', '--hidden-thing', 'hidden'])).toBe(false)
+  })
+
+  it('looks only at what stands before a "--"', () => {
+    expect(startsHidden(['app.exe', '--', 'x', '--hidden'])).toBe(false)
+    expect(startsHidden(['app.exe', '--hidden', '--', 'x'])).toBe(true)
   })
 })
 
@@ -110,13 +189,23 @@ describe('windowAction', () => {
   })
 })
 
+const TORRENT = {
+  id: 2,
+  name: 'Harbour',
+  files: [{ n: 1, path: 'readme.txt', bytes: 1000 }]
+}
+
 describe('adding from outside the window', () => {
   interface Rig {
+    handOver(handover: Handover | null): void
+    /** Hands over an address. */
     add(address: string): void
-    /** 'stopCountdown' and 'addUrl', in the order they happened. */
+    /** 'stopCountdown', 'addUrl' and 'fromFile', in the order they happened. */
     order: string[]
     /** What the window did and what the notifications said. */
     seen: string[]
+    /** The torrents the window was handed. */
+    shown: OutsideTorrent[]
     /** Lets the add go through: until then the server has not answered. */
     answer(): Promise<void>
   }
@@ -127,13 +216,15 @@ describe('adding from outside the window', () => {
       windowThere?: boolean
       result?: AddResult | Error
       video?: AddResult | Error
+      look?: TorrentLook
     } = {}
   ): Rig {
     const order: string[] = []
     const seen: string[] = []
+    const shown: OutsideTorrent[] = []
     let release!: () => void
     const answered = new Promise<void>((resolve) => (release = resolve))
-    const add = createOutsideAdd({
+    const handOver = createOutsideAdd({
       addUrl: async () => {
         order.push('addUrl')
         await answered
@@ -153,12 +244,25 @@ describe('adding from outside the window', () => {
       showWindow: () => seen.push('show window'),
       windowToTaskbar: () => seen.push('window to taskbar'),
       fileNameOf: (id) => (id === 7 ? 'a.zip' : undefined),
-      notify: (title, body) => seen.push(`${title}: ${body}`)
+      notify: (title, body) => seen.push(`${title}: ${body}`),
+      torrents: {
+        fromFile: async (path) => {
+          order.push(`fromFile ${path}`)
+          await answered
+          return over.look ?? { ok: true, offer: TORRENT }
+        },
+        show: (what) => shown.push(what)
+      }
     })
     return {
-      add,
+      handOver(handover) {
+        if (handover === null) throw new Error('nothing was handed over')
+        handOver(handover)
+      },
+      add: (address) => handOver({ kind: 'address', text: address }),
       order,
       seen,
+      shown,
       answer: async () => {
         release()
         await new Promise((resolve) => setImmediate(resolve))
@@ -271,6 +375,56 @@ describe('adding from outside the window', () => {
     r.add('https://h/a.zip')
     await r.answer()
     expect(r.seen).toEqual(['Download not added: https://h/a.zip'])
+  })
+
+  // The window comes forward on a torrent whatever Settings says: "show" does that by itself.
+  it('a magnet link stops the countdown and opens the window on it', async () => {
+    const r = rig()
+    r.handOver({ kind: 'magnet', text: MAGNET })
+    await r.answer()
+    expect(r.shown).toEqual([{ magnet: MAGNET }])
+    expect(r.order).toEqual(['stopCountdown'])
+    expect(r.seen).toEqual([])
+  })
+
+  it('a torrent file is read and shown', async () => {
+    const r = rig()
+    r.handOver({ kind: 'torrentFile', text: 'C:\\a\\x.torrent' })
+    expect(r.order).toEqual(['stopCountdown', 'fromFile C:\\a\\x.torrent'])
+    expect(r.shown).toEqual([])
+    await r.answer()
+    expect(r.shown).toEqual([{ offer: TORRENT }])
+    expect(r.seen).toEqual([])
+  })
+
+  it('says why a torrent file was not opened', async () => {
+    const r = rig({ look: { ok: false, message: 'This is not a torrent file' } })
+    r.handOver({ kind: 'torrentFile', text: 'C:\\a\\x.torrent' })
+    await r.answer()
+    expect(r.seen).toEqual(['Download not added: This is not a torrent file'])
+    expect(r.shown).toEqual([])
+  })
+
+  it.each([
+    ['a path on a share', ['\\\\server\\share\\x.torrent'], NOT_ON_A_DRIVE],
+    ['a link in pieces', [MAGNET, 'y'], NO_MAGNET]
+  ])('says why a handover was refused: %s', async (_name, args, reason) => {
+    const r = rig()
+    r.handOver(handoverFrom(['app.exe', '--', ...args]))
+    await r.answer()
+    expect(r.seen).toEqual([`Download not added: ${reason}`])
+    // Nothing was read, asked or shown.
+    expect(r.order).toEqual(['stopCountdown'])
+    expect(r.shown).toEqual([])
+  })
+
+  it('shows the files when an address answers with a torrent', async () => {
+    const r = rig({ result: { ok: false, message: '', torrent: TORRENT } })
+    r.add('https://h/x.torrent')
+    await r.answer()
+    expect(r.shown).toEqual([{ offer: TORRENT }])
+    expect(r.order).toEqual(['stopCountdown', 'addUrl'])
+    expect(r.seen).toEqual([])
   })
 })
 

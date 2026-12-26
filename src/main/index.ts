@@ -19,6 +19,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import { CHANNELS } from '../shared/api'
+import type { OutsideTorrent } from '../shared/types'
 import { syncExtension } from './capture/extension-files'
 import { createBrowserLink } from './capture/link'
 import { createRegistration, createRelayHold } from './capture/register'
@@ -43,12 +44,13 @@ import { applySettings } from './settings/apply'
 import { createSettings, defaultSettings } from './settings/settings'
 import { TITLE_BAR } from './shell/chrome'
 import {
-  addressFrom,
   announceOutside,
   createOutsideAdd,
+  handoverFrom,
   onScreenOrTaskbar,
   sendToTaskbar,
-  startsHidden
+  startsHidden,
+  type Handover
 } from './shell/outside'
 import { openStore } from './store/store'
 import { isPublic, isThisPc } from './torrent/addresses'
@@ -83,10 +85,10 @@ const liveNotes = new Set<Notification>()
 let started = false
 /** True once the app is really quitting. Until then closing the window only hides it. */
 let quitting = false
-/** Takes a web address handed over from outside the window. Set once the app's parts are up. */
-let addFromOutside: ((address: string) => void) | null = null
-/** Addresses that arrived before that. */
-const waitingAddresses: string[] = []
+/** Takes what is handed over from outside the window. Set once the app's parts are up. */
+let addFromOutside: ((handover: Handover) => void) | null = null
+/** What was handed over before that. */
+const waitingHandovers: Handover[] = []
 
 /** Full path of a bundled tool such as aria2c.exe. */
 export function toolPath(name: string): string {
@@ -419,6 +421,13 @@ async function startApp(): Promise<void> {
     fileNameOf: (id: number) => manager.list().find((row) => row.id === id)?.fileName,
     notify
   }
+  // A torrent from outside waits until the window asks for it, and brings the window forward
+  // whatever Settings says. A window that is still loading asks once it is ready.
+  const showTorrent = (what: OutsideTorrent): void => {
+    waitingTorrents.add(what)
+    showWindow()
+    sendToWindow(CHANNELS.outsideArrived, null)
+  }
   addFromOutside = createOutsideAdd({
     addUrl: (address) => manager.addUrl(address),
     addVideo: async (offerId, format) => {
@@ -426,6 +435,7 @@ async function startApp(): Promise<void> {
       return found.ok ? manager.addVideo(found.video) : { ok: false, message: found.message }
     },
     stopCountdown: () => shutdown.cancel(),
+    torrents: { fromFile: (path) => torrents.fromFile(path), show: showTorrent },
     ...outside
   })
 
@@ -458,7 +468,8 @@ async function startApp(): Promise<void> {
     video: {
       find: (ask) => tabSearch.find(ask),
       addVideo: (video) => manager.addVideo(video)
-    }
+    },
+    torrent: { fromBrowser: (d) => torrents.fromBrowser(d), show: showTorrent }
   })
   const registration = createRegistration({
     dir: linkFolder,
@@ -542,13 +553,15 @@ async function startApp(): Promise<void> {
   void (ownsLink ? registration.repair() : registration.writeFiles()).catch(() => {})
   void syncExtension(join(__dirname, '../extension'), extensionFolder).catch(() => {})
 
-  const first = addressFrom(process.argv)
+  const first = handoverFrom(process.argv)
   started = true
   createTray()
-  // Started by Windows at sign-in, or with an address to download: no window by itself.
-  createWindow(!startsHidden(process.argv) && !first)
-  for (const address of [...(first ? [first] : []), ...waitingAddresses.splice(0)]) {
-    addFromOutside(address)
+  // Started by Windows at sign-in, or with something handed over: no window by itself. While the
+  // engine came up there was no window to bring forward: a torrent that arrived then does it now.
+  const torrentWaits = waitingTorrents.first() !== null
+  createWindow(torrentWaits || (!startsHidden(process.argv) && !first))
+  for (const handover of [...(first ? [first] : []), ...waitingHandovers.splice(0)]) {
+    addFromOutside(handover)
   }
 }
 
@@ -557,10 +570,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', (_event, argv) => {
-    const address = addressFrom(argv)
-    if (!address) return showWindow()
-    if (addFromOutside) addFromOutside(address)
-    else waitingAddresses.push(address)
+    const handover = handoverFrom(argv)
+    if (!handover) return showWindow()
+    if (addFromOutside) addFromOutside(handover)
+    else waitingHandovers.push(handover)
   })
 
   app.on('before-quit', () => {
