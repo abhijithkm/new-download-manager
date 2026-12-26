@@ -560,8 +560,9 @@ What it gained with torrents (calls):
   the control file beside it, and those directly in the torrent's folder. A
   control file that belongs to another download is never taken for the
   torrent's: `X.aria2` is left alone when `X` stands beside it and is none
-  of the torrent's places. For a plain file only its own `<file>.aria2`
-  counts.
+  of the torrent's places. The hash that `aria2` writes at the head of a
+  torrent's control file tells whose it is. For a plain file only its own
+  `<file>.aria2` counts.
 - The `aria2` engine also searches: `fetchTorrent(link)` gives the torrent
   file a magnet link names, or the reason why not. Only the torrent service
   (section 7.3) uses it.
