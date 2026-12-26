@@ -1596,6 +1596,11 @@ Torrents, as built (calls):
 
 Known limits of torrents, beside the ones above:
 
+- At a low speed limit `aria2` gives everything to the download that came
+  first. Beside one plain file, a torrent with a peer got no byte in 494 polls
+  at 20 and at 50 KB/s (measured); after 1800 it fails as one nobody shares.
+  At 100 KB/s the longest gap was 20 polls. Nothing is lost, and Retry carries
+  on.
 - With the first torrent or magnet link the app joins the DHT and stays in it
   until it quits. `aria2` has no switch for that while it runs; to start it
   anew after the last torrent would mend it.
