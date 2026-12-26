@@ -184,18 +184,32 @@ function controlFilesOf(filePath: string, torrent?: OwnTorrent): string[] {
   try {
     inside = readdirSync(filePath, { withFileTypes: true })
       .filter((entry) => entry.isFile())
-      .map((entry) => path.join(filePath, entry.name))
+      .map((entry) => entry.name)
   } catch {
     // It is no folder, or not there yet.
   }
-  const files = new Set(inside.map((file) => file.toLowerCase()))
+  // The folder can hold very many files, and mostly no control file: then this is all.
+  const controls = inside.filter((name) => name.endsWith(CONTROL_ENDING))
+  if (controls.length === 0) return found
+  const files = new Set(inside.map((name) => name.toLowerCase()))
   const places = new Set(torrent.places?.map((place) => place.toLowerCase()))
-  const own = inside.filter((file) => {
-    if (!file.endsWith(CONTROL_ENDING)) return false
-    const its = file.slice(0, -CONTROL_ENDING.length).toLowerCase()
-    return !files.has(its) || places.has(its) || torrentOf(file) === torrent.hash
-  })
+  const own = controls
+    .filter((name) => {
+      const its = name.slice(0, -CONTROL_ENDING.length).toLowerCase()
+      if (!files.has(its) || places.has(path.join(filePath, its).toLowerCase())) return true
+      return torrentOf(path.join(filePath, name)) === torrent.hash
+    })
+    .map((name) => path.join(filePath, name))
   return [...found, ...own]
+}
+
+/**
+ * Whether aria2 finds a control file for this torrent, without which it does not carry on with
+ * what is there unless it checks it. One that names another torrent or none is no help to it,
+ * even if it is left over and may be taken away with the torrent.
+ */
+function hasControlFile(filePath: string, torrent: TorrentJob): boolean {
+  return controlFilesOf(filePath, torrent).some((file) => torrentOf(file) === torrent.hash)
 }
 
 async function removeControlFiles(filePath: string, torrent?: OwnTorrent): Promise<void> {
@@ -450,9 +464,8 @@ export function createAria2Engine(
       'index-out': indexOut(dir, filePath, torrent),
       'select-file': torrent.select,
       pause: 'true',
-      // Without its control file aria2 does not carry on with what is there, unless it checks it.
       ...(spec.continuePartial &&
-        controlFilesOf(filePath, torrent).length === 0 && { 'check-integrity': 'true' })
+        !hasControlFile(filePath, torrent) && { 'check-integrity': 'true' })
     }
     let file: Buffer
     try {
@@ -604,7 +617,7 @@ export function createAria2Engine(
         // A paused torrent may have no control file: aria2 cannot write one at a very long path,
         // and writes none while it checks. It then goes on only if it checks what is there. With
         // one it need not, not even if it had to at the start.
-        const check = controlFilesOf(job.filePath, job.torrent).length === 0
+        const check = !hasControlFile(job.filePath, job.torrent)
         calls.push(current.call('aria2.changeOption', jobId, { 'check-integrity': String(check) }))
       }
       // Both go out at once, and aria2 takes them in turn: nothing comes between them.

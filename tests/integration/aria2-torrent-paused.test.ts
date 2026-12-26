@@ -152,6 +152,37 @@ describe.skipIf(!existsSync(ARIA2)).concurrent('a paused torrent', () => {
     return filesIn(folder).filter((name) => name.endsWith('.aria2'))
   }
 
+  it('carries on when the only control file there is for something else', async ({
+    onTestFinished
+  }) => {
+    const bench = await openBench(onTestFinished)
+    const { engine, downloads } = bench
+    const made = await bench.share({ name: 'Slow', files, limit })
+    mkdirSync(path.join(downloads, 'Pier'))
+    writeFileSync(path.join(downloads, 'Pier', 'ours.bin'), BIG.subarray(0, 1000000))
+    // Of a download whose file the owner has deleted.
+    writeFileSync(path.join(downloads, 'Pier', 'old.mkv.aria2'), 'x')
+    const id = await engine.start({ ...pier(bench, made), continuePartial: true })
+    expect(await bench.ended(id)).toMatchObject({ type: 'done', doneBytes: BIG.length })
+    expect(readFileSync(path.join(downloads, 'Pier', 'ours.bin')).equals(BIG)).toBe(true)
+  })
+
+  it('goes on when the only control file there is for something else', async ({
+    onTestFinished
+  }) => {
+    const bench = await openBench(onTestFinished)
+    const { engine, downloads } = bench
+    const made = await bench.share({ name: 'Slow', files, limit })
+    const id = await engine.start(pier(bench, made))
+    await bench.passed(id, 400000)
+    await engine.pause(id)
+    await rm(path.join(downloads, 'Pier', 'Slow.aria2'))
+    writeFileSync(path.join(downloads, 'Pier', 'old.mkv.aria2'), 'x')
+    await engine.resume(id)
+    expect(await bench.ended(id)).toMatchObject({ type: 'done', doneBytes: BIG.length })
+    expect(readFileSync(path.join(downloads, 'Pier', 'ours.bin')).equals(BIG)).toBe(true)
+  })
+
   it.for([
     ['is gone', 'Slow'],
     // aria2 writes no control file at a path as long as this one gets.
