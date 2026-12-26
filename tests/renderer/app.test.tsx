@@ -271,7 +271,7 @@ describe('what the window shows', () => {
   it('shows the empty state', async () => {
     renderApp([])
     expect(await screen.findByText('No downloads yet')).toBeVisible()
-    expect(screen.getByText('Add a web address to start one.')).toBeVisible()
+    expect(screen.getByText('Add a web address or magnet link to start one.')).toBeVisible()
   })
 
   // Review Focus 5

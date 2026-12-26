@@ -283,7 +283,7 @@ function App(): React.JSX.Element {
 
   const empty =
     all.length === 0
-      ? { title: 'No downloads yet', line: 'Add a web address to start one.' }
+      ? { title: 'No downloads yet', line: 'Add a web address or magnet link to start one.' }
       : { title: `No downloads in ${filter === 'all' ? 'All' : CATEGORY_LABELS[filter]}` }
 
   return (
