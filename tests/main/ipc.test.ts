@@ -211,6 +211,28 @@ describe('adding a torrent', () => {
     expect(manager.addUrl).not.toHaveBeenCalled()
   })
 
+  /** A magnet link that is this long. */
+  function magnetOf(length: number): string {
+    return `magnet:?xt=urn:btih:${H}&dn=`.padEnd(length, 'x')
+  }
+
+  it.each([
+    ['', magnetOf(8193)],
+    [' with spaces around it', `  ${magnetOf(8193)} `]
+  ])('says of a magnet link that is too long%s that it cannot be used', async (_name, text) => {
+    expect(await invoke(CHANNELS.add, text)).toEqual({
+      ok: false,
+      message: 'This magnet link cannot be used'
+    })
+    expect(torrents.fromMagnet).not.toHaveBeenCalled()
+    expect(manager.addUrl).not.toHaveBeenCalled()
+  })
+
+  it('takes a magnet link of 8192 characters, the spaces around it not counted', async () => {
+    await invoke(CHANNELS.add, `  ${magnetOf(8192)} `)
+    expect(torrents.fromMagnet).toHaveBeenCalledWith(magnetOf(8192))
+  })
+
   it('checks the "later" flag beside a magnet link too', async () => {
     await expect(invoke(CHANNELS.add, `magnet:?xt=urn:btih:${H}`, 'yes')).rejects.toThrow(
       'Invalid request'

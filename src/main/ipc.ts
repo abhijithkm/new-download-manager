@@ -113,12 +113,17 @@ export function registerIpc(deps: IpcDeps): void {
 
   handle(CHANNELS.list, () => manager.list().map(forWindow))
   handle(CHANNELS.add, async (url, later) => {
-    const text = asAddress(url)
     const keepForLater = later === undefined ? false : asFlag(later)
-    // The files of a magnet link's torrent are chosen first: "later" comes again with the choice.
-    const link = text.trim()
-    if (/^magnet:/i.test(link)) return answerOf(await torrents.fromMagnet(link))
-    return manager.addUrl(text, { later: keepForLater })
+    const link = typeof url === 'string' ? url.trim() : invalid()
+    if (/^magnet:/i.test(link)) {
+      // Anybody can paste one that is too long, so it gets a reason, as every unusable one does.
+      if (link.length > MAX_ADDRESS_LENGTH) {
+        return { ok: false, message: 'This magnet link cannot be used' }
+      }
+      // The files of its torrent are chosen first: "later" comes again with the choice.
+      return answerOf(await torrents.fromMagnet(link))
+    }
+    return manager.addUrl(asAddress(url), { later: keepForLater })
   })
   handle(CHANNELS.addVideo, (offerId, format, later) => {
     const id = asId(offerId)
