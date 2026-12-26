@@ -77,6 +77,8 @@ interface Job {
   quiet?: { bytes: string; polls: number }
   /** The engine takes the torrent out of aria2, because it got no byte for too long. */
   givenUp?: boolean
+  /** What was asked for last: a pause (true) or a resume (false). */
+  paused?: boolean
 }
 
 /** A search for the torrent file a magnet link names. */
@@ -481,6 +483,11 @@ export function createAria2Engine(
     }
   }
 
+  /** aria2 is through with a pause. The job goes on if it was resumed before that. */
+  function goOnAfterPause(gid: string): void {
+    if (jobs.get(gid)?.paused === false) rpc?.call('aria2.unpause', gid).catch(() => {})
+  }
+
   /** Every search ends: the aria2 that ran them is gone. */
   function endSearches(): void {
     for (const search of searches.keys()) search.end(new Error(NOT_RUNNING))
@@ -513,6 +520,7 @@ export function createAria2Engine(
     }
     rpc.onNotification((method, gid) => {
       if (ENDINGS.has(method)) void settle(gid)
+      if (method === 'aria2.onDownloadPause') goOnAfterPause(gid)
     })
     pollTimer = setInterval(() => void poll(), POLL_MS)
   }
@@ -694,6 +702,8 @@ export function createAria2Engine(
 
     async pause(jobId) {
       const current = connected()
+      const job = jobs.get(jobId)
+      if (job) job.paused = true
       await current.call('aria2.forcePause', jobId)
       await waitUntilStopped(current, jobId)
     },
@@ -701,6 +711,7 @@ export function createAria2Engine(
     async resume(jobId) {
       const current = connected()
       const job = jobs.get(jobId)
+      if (job) job.paused = false
       const calls: Promise<unknown>[] = []
       if (job?.torrent) {
         // A paused torrent may have no control file: aria2 cannot write one at a very long path,
@@ -711,7 +722,12 @@ export function createAria2Engine(
         calls.push(current.call('aria2.changeOption', jobId, { 'check-integrity': String(check) }))
       }
       // Both go out at once, and aria2 takes them in turn: nothing comes between them.
-      await Promise.all([...calls, current.call('aria2.unpause', jobId)])
+      await Promise.all([...calls, current.call('aria2.unpause', jobId)]).catch(async () => {
+        // aria2 pauses a torrent whose check waits for that of another only when its turn comes,
+        // perhaps minutes later. Until then it refuses to go on with the torrent, and to take it
+        // anew. As long as it knows the job, goOnAfterPause() has it go on then.
+        await current.call('aria2.tellStatus', jobId, ['status'])
+      })
     },
 
     async cancel(jobId) {

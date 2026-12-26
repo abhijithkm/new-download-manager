@@ -663,7 +663,10 @@ As built for torrents (calls). The code that knows torrents is in
   but was cut short is not noticed. While it checks, `aria2` counts
   nothing as there. The row then keeps the count it had, and "Restart", which
   deletes what is on the disk, asks first for every torrent that was ever
-  started, whatever the count says.
+  started, whatever the count says. `aria2` checks one torrent at a time. One
+  that waits its turn it pauses only when that comes, perhaps minutes later,
+  and until then it refuses to go on with it. A resume before that is no
+  failure: the torrent goes on as soon as `aria2` is through with the pause.
 - Whether a torrent was ever started is kept on its row. One that never was
   has written nothing: when something stands at its place by then, it takes
   a free name, and nothing of what is there is marked, deleted or written

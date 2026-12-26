@@ -358,32 +358,76 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     })
   })
 
-  it('counts nothing until what is on disk has been checked', async () => {
-    const pieceBytes = 4194304
-    const bytes = 16 * pieceBytes
-    // A file of zeros, all of which fits but for the last piece.
-    const zeros = createHash('sha1').update(Buffer.alloc(pieceBytes)).digest()
-    const pieces = Buffer.concat([...Array<Buffer>(15).fill(zeros), Buffer.alloc(20)])
-    const made = makeTorrent('big.bin', Buffer.alloc(1), {
-      info: { length: bytes, 'piece length': pieceBytes, pieces }
-    })
-    const job = film(made, { bytes })
-    writeFileSync(path.join(downloads, job.fileName), '')
-    await truncate(path.join(downloads, job.fileName), bytes)
+  const PIECE = 4194304
 
+  /**
+   * A job that carries on with a file of zeros, as many pieces long. aria2 has to check it, and
+   * finds that all of it fits but for the last piece.
+   */
+  async function zeros(fileName: string, count: number): Promise<EngineJobSpec> {
+    const fits = createHash('sha1').update(Buffer.alloc(PIECE)).digest()
+    const pieces = Buffer.concat([...Array<Buffer>(count - 1).fill(fits), Buffer.alloc(20)])
+    const bytes = count * PIECE
+    const made = makeTorrent(fileName, Buffer.alloc(1), {
+      info: { length: bytes, 'piece length': PIECE, pieces }
+    })
+    const places = [path.join(downloads, fileName)]
+    writeFileSync(places[0], '')
+    await truncate(places[0], bytes)
+    const job = { file: keep(made.bytes), hash: made.hash, single: true, select: '1' }
+    return { ...spec(fileName, { ...job, places, bytes }), continuePartial: true }
+  }
+
+  describe('a torrent whose check waits for that of another', () => {
+    let id: string
+
+    beforeEach(async () => {
+      // A gigabyte: about two seconds.
+      await engine.start(await zeros('big.bin', 256))
+      id = await engine.start(await zeros('small.bin', 16))
+      // aria2 pauses it only when its turn comes, and until then it cannot be told to go on.
+      void engine.pause(id)
+      expect(await ask('aria2.tellStatus', id, ['status', 'verifyIntegrityPending'])).toEqual({
+        status: 'active',
+        verifyIntegrityPending: 'true'
+      })
+    })
+
+    it('goes on after a pause and a resume', async () => {
+      await engine.resume(id)
+      expect(engine.has(id)).toBe(true)
+      expect((await eventOf('progress', id)).doneBytes).toBe(15 * PIECE)
+    })
+
+    it('stays paused when it is paused once more', async () => {
+      await engine.resume(id)
+      await engine.pause(id).catch(() => {})
+      await vi.waitFor(
+        async () =>
+          expect(await ask('aria2.tellStatus', id, ['status'])).toEqual({ status: 'paused' }),
+        PATIENCE
+      )
+      await pause(1500)
+      expect(await ask('aria2.tellStatus', id, ['status'])).toEqual({ status: 'paused' })
+      expect(allOf('progress').filter(({ jobId }) => jobId === id)).toEqual([])
+    })
+  })
+
+  it('counts nothing until what is on disk has been checked', async () => {
+    const job = await zeros('big.bin', 16)
     // The engine asks how far its jobs are once a second. Here it asks as often as it can.
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     try {
       await engine.dispose()
       await launch()
-      const id = await engine.start({ ...job, continuePartial: true })
+      const id = await engine.start(job)
       wire.calls.length = 0
       const end = Date.now() + PATIENCE.timeout
       while (allOf('progress').length === 0 && Date.now() < end) {
         vi.advanceTimersByTime(1000)
         await pause(1)
       }
-      expect(allOf('progress')[0]).toMatchObject({ jobId: id, doneBytes: 15 * pieceBytes })
+      expect(allOf('progress')[0]).toMatchObject({ jobId: id, doneBytes: 15 * PIECE })
       // It did ask while the check went on.
       const asked = wire.calls.filter(({ method }) => method === 'aria2.tellActive')
       expect(asked.length).toBeGreaterThan(1)
