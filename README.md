@@ -1006,6 +1006,9 @@ npx electron-builder --win --dir --publish never "--config.productName=Download 
 .\dist\win-unpacked\download-manager.exe "--user-data-dir=$env:TEMP\download-manager-try"
 ```
 
+Without `--user-data-dir` a copy counts as the installed app: it opens your real list, and takes the
+browser link, the magnet links and the `.torrent` files for itself.
+
 Afterwards delete the shortcut **Download Manager Rehearsal** from the Start menu.
 
 If the shortcut of the installed app does open a copy, put the one from the desktop in its place, in
