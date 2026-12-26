@@ -868,6 +868,10 @@ h1 span:last-child {
   max-width: 302px;
 }
 
+.pic-dialog {
+  max-width: 460px;
+}
+
 .pic-link {
   max-width: 646px;
 }

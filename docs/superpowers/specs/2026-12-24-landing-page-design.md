@@ -43,6 +43,13 @@ Connect Chrome, Edge or Brave, with pictures
 Questions · licences of the included programs
 ```
 
+When the app learned torrents, "What it does" got one more entry, Torrents, after the video from
+web pages. It says in words what others get to see while a torrent downloads. Its picture is the
+app's own Add dialog at its step with the files: a made-up torrent of somebody's own field
+recordings, six files with their sizes, four of them ticked. It is cut to the dialog, as the other
+pictures are cut to what is spoken of, and there is one cut for all screens: a narrower one would
+lose the sizes or the buttons, and on a phone the names of the files can still be read.
+
 ## The promises
 
 - No tracking: no counters and no analytics.
@@ -52,11 +59,13 @@ Questions · licences of the included programs
 - The owner's email address is not shown, and no person is named.
 - The page says "Free for personal use". The project has no licence file, so the page does not
   call it open source. The code is public, and the page links to it.
-- The page is open about three things a reader could otherwise meet as a surprise:
+- The page is open about four things a reader could otherwise meet as a surprise:
   - The installer is not signed, so Windows shows "Windows protected your PC". The page says why
     and what to choose, and how to compare the SHA-256 of the downloaded file.
   - The extension is in no store. It is loaded by hand, with the browser's developer mode on.
   - The app updates itself unless **Update automatically** is switched off in Settings.
+  - While a torrent downloads, parts of it are sent to others, and they can see the reader's
+    internet address. That stops when the download is done.
 - The download button always gives the newest release.
 - The page uses the app's own colours, pale blue and white, and is light only.
 - The page claims nothing the README does not say. It promises no site by name, compares the app
@@ -130,4 +139,3 @@ the run of a release is on its tag, so that run does one thing: it starts the wo
 - No other systems. The app is for Windows 10 and 11, and the page says so where a phone reader
   sees it at once.
 - No analytics, so nobody will know how often the page is read.
-- Torrents. The app does not have them yet, and the page does not promise them.

@@ -316,6 +316,19 @@ function builtProblems(folder: string): string[] {
   return problems
 }
 
+/** What an element says as a reader sees it: every gap, a line break of the source too, is a space. */
+function wordsOf(element: Element | null | undefined): string {
+  return (element?.textContent ?? '').replace(/\s+/g, ' ').trim()
+}
+
+/** The pixels of a lossless WebP picture: its head holds the width and the height, less one. */
+function pixelsOf(file: string): { width: number; height: number } {
+  const head = readFileSync(file)
+  if (head.toString('latin1', 12, 16) !== 'VP8L') throw new Error(`${file} is not lossless WebP`)
+  const sizes = head.readUInt32LE(21)
+  return { width: (sizes & 0x3fff) + 1, height: ((sizes >> 14) & 0x3fff) + 1 }
+}
+
 /** A page without all that a build may change: what is left is the same before and after. */
 function unfilled(folder: string): string {
   const page = pageOf(folder)
@@ -383,6 +396,82 @@ describe('the page in website/', () => {
     expect(readFileSync(join(WEBSITE, 'assets', 'icon.svg'), 'utf8')).toBe(
       readFileSync(join(root, 'build', 'icon.svg'), 'utf8')
     )
+  })
+
+  it('gives every picture of the app two pixels for each one of the page, for sharp screens', () => {
+    const pictures = [...pageOf(WEBSITE).querySelectorAll('img[src$=".webp"]')]
+    expect(pictures.length).toBeGreaterThan(0)
+    for (const picture of pictures) {
+      const name = picture.getAttribute('src')!
+      const given = (side: string): number => 2 * Number(picture.getAttribute(side))
+      expect({ name, ...pixelsOf(join(WEBSITE, name)) }).toEqual({
+        name,
+        width: given('width'),
+        height: given('height')
+      })
+    }
+  })
+})
+
+describe('what the page in website/ says about torrents', () => {
+  const page = pageOf(WEBSITE)
+
+  /** The entry with this title, of those under "What it does". */
+  function entry(title: string): Element | undefined {
+    return [...page.querySelectorAll('.entry')].find(
+      (one) => wordsOf(one.querySelector('h3')) === title
+    )
+  }
+
+  /** The answer to one of the questions. */
+  function answer(question: string): string {
+    const asked = [...page.querySelectorAll('.qa h3')].find((one) => wordsOf(one) === question)
+    return wordsOf(asked?.nextElementSibling)
+  }
+
+  it('has an entry for them after the one for video, with what others get to see', () => {
+    expect([...page.querySelectorAll('.entry h3')].map(wordsOf)).toEqual([
+      'Faster downloads',
+      'Video from web pages',
+      'Torrents',
+      'Browser capture',
+      'Speed limit and schedule',
+      'Folders by type'
+    ])
+    expect(wordsOf(entry('Torrents')?.querySelector('p'))).toBe(
+      'Magnet links and .torrent files. Choose which files you want. Parts of a torrent are sent ' +
+        'to others while it downloads, and they can see your internet address; that stops when ' +
+        'the download is done.'
+    )
+  })
+
+  it('shows the files of a torrent to choose from', () => {
+    const picture = entry('Torrents')?.querySelector('img')
+    expect(picture?.getAttribute('src')).toBe('assets/torrent-files.webp')
+    expect(picture?.getAttribute('alt')).toMatch(/Add a download.*torrent.*files.*ticked/)
+  })
+
+  it('answers that it downloads them, and nowhere that it does not', () => {
+    expect(answer('Does it download torrents?')).toBe(
+      'Yes: magnet links and .torrent files. You choose the files. Sending to others stops when ' +
+        'the download is done.'
+    )
+    expect(wordsOf(page.body)).not.toMatch(/cannot download torrents/i)
+  })
+
+  it('names their own folder beside the folders by type', () => {
+    expect(wordsOf(entry('Folders by type')?.querySelector('p'))).toMatch(/Torrents/)
+  })
+
+  it('says what to switch off before the app is uninstalled, in the words of its Settings', () => {
+    const label = 'Open magnet links and .torrent files with this app'
+    const screen = join(root, 'src', 'renderer', 'src', 'components', 'SettingsScreen.tsx')
+    expect(readFileSync(screen, 'utf8')).toContain(`label="${label}"`)
+    const removing = answer('How do I remove it?')
+    expect(removing).toContain(label)
+    expect(removing.indexOf(label)).toBeLessThan(removing.indexOf('uninstall the app'))
+    // The browsers' three are not all that stays when the switch was left on.
+    expect(removing).not.toMatch(/three/i)
   })
 })
 

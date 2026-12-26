@@ -431,6 +431,29 @@
 
           <article class="entry">
             <div class="entry-text">
+              <h3>Torrents</h3>
+              <p>
+                Magnet links and .torrent files. Choose which files you want. Parts of a torrent are
+                sent to others while it downloads, and they can see your internet address; that
+                stops when the download is done.
+              </p>
+            </div>
+            <figure class="entry-figure">
+              <span class="pic pic-dialog">
+                <img
+                  src="assets/torrent-files.webp"
+                  alt="The app’s window Add a download, with a torrent named Field recordings, spring 2026. Its six files are listed with their sizes, and four of them are ticked: 1.2 GB. Below are a tick box, Download later, and the buttons Back and Download."
+                  width="458"
+                  height="483"
+                  loading="lazy"
+                />
+              </span>
+              <figcaption>Choosing the files of a torrent. The torrent is a sample.</figcaption>
+            </figure>
+          </article>
+
+          <article class="entry">
+            <div class="entry-text">
               <h3>Browser capture</h3>
               <p>
                 While the app runs, the downloads you start in Chrome, Edge or Brave go to it. Some
@@ -488,7 +511,7 @@
               <h3>Folders by type</h3>
               <p>
                 Finished files are sorted into Video, Music, Documents, Programs and Archives.
-                Everything else goes to Other.
+                Torrents have a folder of their own. Everything else goes to Other.
               </p>
             </div>
             <figure class="entry-figure">
@@ -857,10 +880,12 @@
           <div>
             <h3>How do I remove it?</h3>
             <p>
-              Remove the extension on each browser’s Extensions page, and uninstall the app. Your
-              settings and the list of downloads stay in <code>%APPDATA%\download-manager</code>;
-              delete that folder if you do not want them. Three small registry entries stay too, one
-              per browser. They do nothing once the app is gone, and
+              First, in the app’s Settings, switch off
+              <strong>Open magnet links and .torrent files with this app</strong>: uninstalling does
+              not do that for you. Then remove the extension on each browser’s Extensions page, and
+              uninstall the app. Your settings and the list of downloads stay in
+              <code>%APPDATA%\download-manager</code>; delete that folder if you do not want them. A
+              few small registry entries stay too, and
               <a href="https://github.com/abhijithkm/new-download-manager#remove-it"
                 >the README has the commands that remove them</a
               >.
@@ -872,7 +897,10 @@
           </div>
           <div>
             <h3>Does it download torrents?</h3>
-            <p>Not yet. The sidebar has a Torrents row, but the app cannot download torrents.</p>
+            <p>
+              Yes: magnet links and .torrent files. You choose the files. Sending to others stops
+              when the download is done.
+            </p>
           </div>
         </div>
       </section>
