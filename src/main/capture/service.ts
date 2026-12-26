@@ -1,7 +1,9 @@
 import { PROTOCOL, ruleAgainst, type AppMessage, type ExtensionMessage } from '../../shared/capture'
-import type { Settings } from '../../shared/types'
+import type { OutsideTorrent, Settings } from '../../shared/types'
 import type { AddResult, CapturedDownload, CapturedResult, NewVideo } from '../downloads/manager'
 import { captureRules } from '../settings/settings'
+import { MAX_TORRENT_BYTES } from '../torrent/meta'
+import type { TorrentLook, TorrentService } from '../torrent/service'
 import type { TabAsk, TabOffer, TabPick } from '../video/tab'
 import { askOf, offerIdOf, parseMessage, type Peer } from './messages'
 
@@ -21,6 +23,12 @@ export interface CaptureDeps {
   video?: {
     find(ask: TabAsk): Promise<TabOffer>
     addVideo(video: NewVideo): Promise<AddResult>
+  }
+  /** The torrent work. Without it a torrent file is a download like any other. */
+  torrent?: {
+    fromBrowser: TorrentService['fromBrowser']
+    /** Brings the window forward and hands it the torrent. */
+    show(what: OutsideTorrent): void
   }
 }
 
@@ -235,11 +243,18 @@ function createVideoTalk(
   }
 }
 
+/** Is it worth asking whether this is a torrent file? One of an unknown size may be. */
+function maybeTorrent(o: OfferMessage): boolean {
+  const saysSo = /\.torrent$/i.test(o.fileName) || o.mime === 'application/x-bittorrent'
+  return saysSo && (o.totalBytes === null || o.totalBytes <= MAX_TORRENT_BYTES)
+}
+
 /**
  * The app's side of the conversation with the browsers. A browser offers a download
  * and holds its own copy until it hears "accepted"; the app says so only once the
- * download is in its list. When in doubt the browser keeps its copy: two copies can
- * happen, none cannot.
+ * download is in its list, or once it has read the torrent file whose files the
+ * window shows. When in doubt the browser keeps its copy: two copies can happen,
+ * none cannot.
  */
 export function createCapture(deps: CaptureDeps): Capture {
   /** Offers that are open or can still be taken back, by browser and offer id. */
@@ -322,6 +337,40 @@ export function createCapture(deps: CaptureDeps): Capture {
     }
     const asking: Asking = { state: 'asking', withdrawn: false }
     offers.set(key, asking)
+    if (deps.torrent && maybeTorrent(o)) void lookFirst(deps.torrent, peer, o, key, asking)
+    else add(peer, o, key, asking)
+  }
+
+  /** Asks whether it is a torrent. If it is none, it goes on as any other download. */
+  async function lookFirst(
+    torrent: NonNullable<CaptureDeps['torrent']>,
+    peer: Peer,
+    o: OfferMessage,
+    key: string,
+    asking: Asking
+  ): Promise<void> {
+    let look: TorrentLook | null = null
+    try {
+      look = await torrent.fromBrowser({
+        // The cookie is the one for this address. Where the download started can be another site.
+        url: o.finalUrl,
+        referrer: o.referrer,
+        cookie: o.cookie,
+        userAgent: o.userAgent
+      })
+    } catch {
+      // Nobody knows what it is: the server is asked for it as for any other download.
+    }
+    if (!look?.ok && !asking.withdrawn) return add(peer, o, key, asking)
+    // It ends here, without a row: there is nothing to take out and nothing to take back.
+    if (offers.get(key) === asking) offers.delete(key)
+    // Withdrawn: the browser kept its copy. It is told nothing, and nothing is shown.
+    if (!look?.ok || asking.withdrawn) return
+    tell(peer, { type: 'accepted', offerId: o.offerId })
+    torrent.show({ offer: look.offer })
+  }
+
+  function add(peer: Peer, o: OfferMessage, key: string, asking: Asking): void {
     deps
       .addCaptured({
         url: o.finalUrl,

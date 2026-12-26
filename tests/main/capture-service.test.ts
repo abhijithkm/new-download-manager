@@ -7,9 +7,10 @@ import type {
   NewVideo
 } from '../../src/main/downloads/manager'
 import { defaultSettings } from '../../src/main/settings/settings'
+import type { TorrentLook, TorrentService } from '../../src/main/torrent/service'
 import type { TabAsk, TabOffer } from '../../src/main/video/tab'
 import type { AppMessage } from '../../src/shared/capture'
-import type { Settings } from '../../src/shared/types'
+import type { OutsideTorrent, Settings } from '../../src/shared/types'
 
 type FakePeer = Peer & { sent: AppMessage[] }
 
@@ -146,6 +147,10 @@ interface Rig {
   finds: Calls<TabAsk, TabOffer>
   /** The videos handed to the list of downloads. */
   videos: Calls<NewVideo, AddResult>
+  /** The looks at what may be a torrent file. */
+  looks: Calls<Parameters<TorrentService['fromBrowser']>[0], TorrentLook | null>
+  /** The torrents the window was handed. */
+  shown: OutsideTorrent[]
   /** The app's first request for the nth captured download (from 0) ends this way. */
   answer(result: CapturedResult | Error, n?: number): Promise<void>
   /** The settings change, as if through the Settings screen. */
@@ -183,6 +188,8 @@ function rig(over: Partial<Settings> = {}, deps: Partial<CaptureDeps> = {}): Rig
   const listeners = new Set<(now: Settings, changed: (keyof Settings)[]) => void>()
   const finds = calls<TabAsk, TabOffer>(() => void log.push('find'))
   const videos = calls<NewVideo, AddResult>(() => void log.push('addVideo'))
+  const looks: Rig['looks'] = calls(() => void log.push('fromBrowser'))
+  const shown: OutsideTorrent[] = []
   const r: Rig = {
     capture: undefined as unknown as Capture,
     settings: { ...defaultSettings('C:\\dl-base'), ...over },
@@ -193,6 +200,8 @@ function rig(over: Partial<Settings> = {}, deps: Partial<CaptureDeps> = {}): Rig
     engineUp: true,
     finds,
     videos,
+    looks,
+    shown,
     async answer(result, n = 0) {
       if (result instanceof Error) pending[n].reject(result)
       else pending[n].resolve(result)
@@ -223,6 +232,13 @@ function rig(over: Partial<Settings> = {}, deps: Partial<CaptureDeps> = {}): Rig
       void log.push(`announce ${id} ${fallbackName}: ${title}`),
     refused: (message) => void log.push(`refused ${message}`),
     video: { find: finds.call, addVideo: videos.call },
+    torrent: {
+      fromBrowser: looks.call,
+      show: (what) => {
+        log.push('show')
+        shown.push(what)
+      }
+    },
     ...deps
   })
   return r
@@ -368,6 +384,163 @@ describe('an offer', () => {
     r.capture.message(b, { type: 'withdraw', offerId: 1 })
     await flush()
     expect(r.log).toContain('drop 8')
+  })
+})
+
+/** A torrent file a browser is about to save. */
+const TORRENT_OFFER = {
+  ...OFFER,
+  finalUrl: 'https://cdn.test/files/x.torrent',
+  fileName: 'x.torrent',
+  mime: 'application/octet-stream'
+}
+
+const TORRENT = { id: 2, name: 'Harbour', files: [{ n: 1, path: 'readme.txt', bytes: 1000 }] }
+
+describe('an offer that looks like a torrent', () => {
+  it('opens a torrent file a browser offers, and lets the browser drop its copy', async () => {
+    vi.useFakeTimers()
+    const r = rig()
+    const p = peer(1)
+    r.capture.message(p, TORRENT_OFFER)
+    // The cookie is the one for finalUrl. Where the download started can be another site.
+    expect(r.looks.given).toEqual([
+      {
+        url: 'https://cdn.test/files/x.torrent',
+        referrer: 'https://page.test/dl',
+        cookie: 'sid=1',
+        userAgent: 'UA/1'
+      }
+    ])
+    expect(p.sent).toEqual([])
+    await r.looks.end({ ok: true, offer: TORRENT })
+    expect(p.sent).toEqual([{ type: 'accepted', offerId: 3 }])
+    expect(r.shown).toEqual([{ offer: TORRENT }])
+    // There is no row, so there is nothing to take back either.
+    r.capture.message(p, { type: 'withdraw', offerId: 3 })
+    await flush()
+    expect(r.log).toEqual(['stopCountdown', 'fromBrowser', 'show'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each<[string, TorrentLook | null | Error]>([
+    ['is none', null],
+    ['cannot be used', { ok: false, message: 'This torrent file is damaged' }],
+    ['cannot be looked at', new Error('no')]
+  ])('takes what is no torrent as a plain download: it %s', async (_name, look) => {
+    const r = rig()
+    const p = peer(1)
+    r.capture.message(p, TORRENT_OFFER)
+    await r.looks.end(look)
+    expect(p.sent).toEqual([])
+    expect(r.asked).toEqual([
+      {
+        url: 'https://cdn.test/files/x.torrent',
+        sourcePage: 'https://page.test/dl',
+        cookie: 'sid=1',
+        userAgent: 'UA/1',
+        expect: { totalBytes: 5000, mime: 'application/octet-stream', fileName: 'x.torrent' }
+      }
+    ])
+    await r.answer(ADDED)
+    expect(p.sent).toEqual([{ type: 'accepted', offerId: 3 }])
+    expect(r.log).toEqual([
+      'stopCountdown',
+      'fromBrowser',
+      'addCaptured',
+      'announce 7 x.torrent: Download started'
+    ])
+    // Its row can be taken back like any other.
+    r.capture.message(p, { type: 'withdraw', offerId: 3 })
+    await flush()
+    expect(r.log.at(-1)).toBe('drop 7')
+  })
+
+  it.each([
+    ['its name in capitals', { fileName: 'X.TORRENT' }],
+    ['its type alone', { fileName: 'get.php', mime: 'application/x-bittorrent' }],
+    ['a size that is not known', { totalBytes: null }],
+    ['16 MiB', { totalBytes: 16777216 }]
+  ])('is known by its name or its type, up to 16 MiB: %s', (_name, over) => {
+    const r = rig()
+    r.capture.message(peer(1), { ...TORRENT_OFFER, ...over })
+    expect(r.log).toEqual(['stopCountdown', 'fromBrowser'])
+  })
+
+  it.each([
+    ['film.mkv', { fileName: 'film.mkv' }],
+    ['x.torrent.exe', { fileName: 'x.torrent.exe' }],
+    ['x.torrent of 17 MiB', { totalBytes: 17 * 1024 * 1024 }],
+    ['one byte too many', { totalBytes: 16777217 }]
+  ])('asks only about what looks like a torrent, not about %s', (_name, over) => {
+    const r = rig()
+    r.capture.message(peer(1), { ...TORRENT_OFFER, ...over })
+    expect(r.log).toEqual(['stopCountdown', 'addCaptured'])
+  })
+
+  it('is a plain download for an app without torrents', () => {
+    const r = rig({}, { torrent: undefined })
+    r.capture.message(peer(1), TORRENT_OFFER)
+    expect(r.log).toEqual(['stopCountdown', 'addCaptured'])
+  })
+
+  const FOUND: TorrentLook = { ok: true, offer: TORRENT }
+  it.each<[string, TorrentLook | null, (r: Rig, p: Peer) => void]>([
+    ['a torrent', FOUND, (r, p) => r.capture.message(p, { type: 'withdraw', offerId: 3 })],
+    ['no torrent', null, (r, p) => r.capture.message(p, { type: 'withdraw', offerId: 3 })],
+    ['a torrent, the browser gone', FOUND, (r, p) => r.capture.gone(p)],
+    ['no torrent, the browser gone', null, (r, p) => r.capture.gone(p)],
+    ['a torrent, the app closing', FOUND, (r) => r.capture.stop()],
+    ['no torrent, the app closing', null, (r) => r.capture.stop()]
+  ])('shows nothing for an offer that was withdrawn meanwhile: %s', async (_name, look, end) => {
+    const r = rig()
+    const p = peer(1)
+    r.capture.message(p, TORRENT_OFFER)
+    end(r, p)
+    await r.looks.end(look)
+    expect(r.log).toEqual(['stopCountdown', 'fromBrowser'])
+    expect(p.sent).toEqual([])
+  })
+
+  it('that is withdrawn after the look, while the server is asked, is taken out again', async () => {
+    const r = rig()
+    const p = peer(1)
+    r.capture.message(p, TORRENT_OFFER)
+    await r.looks.end(null)
+    r.capture.message(p, { type: 'withdraw', offerId: 3 })
+    await r.answer(ADDED)
+    expect(r.log).toEqual(['stopCountdown', 'fromBrowser', 'addCaptured', 'drop 7'])
+    expect(p.sent).toEqual([])
+  })
+
+  it('is looked at and answered once when it is sent twice', async () => {
+    const r = rig()
+    const p = peer(1)
+    r.capture.message(p, TORRENT_OFFER)
+    r.capture.message(p, TORRENT_OFFER)
+    expect(r.looks.given).toHaveLength(1)
+    await r.looks.end(FOUND)
+    expect(p.sent).toEqual([{ type: 'accepted', offerId: 3 }])
+    expect(r.shown).toHaveLength(1)
+  })
+
+  it('can be offered again once it was answered', async () => {
+    const r = rig()
+    const p = peer(1)
+    for (const n of [0, 1]) {
+      r.capture.message(p, TORRENT_OFFER)
+      await r.looks.end(FOUND, n)
+    }
+    expect(p.sent).toHaveLength(2)
+    expect(r.shown).toHaveLength(2)
+  })
+
+  it('leaves a torrent the rules keep with the browser', () => {
+    const r = rig({ blockedTypes: ['torrent'] })
+    const p = peer(1)
+    r.capture.message(p, TORRENT_OFFER)
+    expect(p.sent).toEqual([{ type: 'declined', offerId: 3 }])
+    expect(r.log).toEqual(['stopCountdown'])
   })
 })
 
