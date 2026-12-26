@@ -11,23 +11,37 @@ export type FakeEngine = Engine & {
   calls: string[]
   /** Full paths of files an unfinished job left something on disk for. */
   leftovers: Set<string>
+  /** The jobs it knows, each with whether it runs. */
+  jobs: Map<string, 'runs' | 'paused'>
+  /** Ends by itself, as aria2 can: every job is forgotten. */
+  crash(): void
+  /** Is there again after a crash, and says so in the order the real engine does. */
+  comeBack(): void
 }
 
 /** An in-memory Engine. Jobs are named job-1, job-2, … and never finish by themselves. */
 export function createFakeEngine(kind: EngineKind = 'aria2'): FakeEngine {
   const listeners = new Set<(e: EngineEvent) => void>()
-  const live = new Set<string>()
+  const jobs: FakeEngine['jobs'] = new Map()
   const started: EngineJobSpec[] = []
   const calls: string[] = []
   const leftovers = new Set<string>()
   let status: EngineStatus = 'ready'
   let next = 1
 
+  function emit(e: EngineEvent): void {
+    if (e.type === 'status') status = e.status
+    if (e.type === 'done' || e.type === 'failed') jobs.delete(e.jobId)
+    if (e.type === 'restarted') jobs.clear()
+    for (const cb of listeners) cb(e)
+  }
+
   return {
     kind,
     started,
     calls,
     leftovers,
+    jobs,
     async init() {
       // Nothing to start: the fake is ready from the first moment.
     },
@@ -35,20 +49,22 @@ export function createFakeEngine(kind: EngineKind = 'aria2'): FakeEngine {
     async start(spec) {
       const id = `job-${next++}`
       started.push(spec)
-      live.add(id)
+      jobs.set(id, 'runs')
       calls.push(`start:${id}`)
       return id
     },
-    has: (jobId) => live.has(jobId),
+    has: (jobId) => jobs.has(jobId),
     async pause(jobId) {
       calls.push(`pause:${jobId}`)
+      if (jobs.has(jobId)) jobs.set(jobId, 'paused')
     },
     async resume(jobId) {
       calls.push(`resume:${jobId}`)
+      if (jobs.has(jobId)) jobs.set(jobId, 'runs')
     },
     async cancel(jobId) {
       calls.push(`cancel:${jobId}`)
-      live.delete(jobId)
+      jobs.delete(jobId)
     },
     async setSpeedLimit(bytesPerSecond) {
       calls.push(bytesPerSecond === null ? 'limit:off' : `limit:${bytesPerSecond}`)
@@ -66,11 +82,14 @@ export function createFakeEngine(kind: EngineKind = 'aria2'): FakeEngine {
     async dispose() {
       // Nothing to stop.
     },
-    emit(e) {
-      if (e.type === 'status') status = e.status
-      if (e.type === 'done' || e.type === 'failed') live.delete(e.jobId)
-      if (e.type === 'restarted') live.clear()
-      for (const cb of listeners) cb(e)
+    emit,
+    crash() {
+      jobs.clear()
+      emit({ type: 'status', status: 'restarting' })
+    },
+    comeBack() {
+      emit({ type: 'status', status: 'ready' })
+      emit({ type: 'restarted' })
     }
   }
 }

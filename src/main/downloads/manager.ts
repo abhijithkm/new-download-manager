@@ -292,8 +292,11 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   const removing = new Set<number>()
   const work = new Map<number, Promise<void>>()
   const progressSavedAt = new Map<number, number>()
-  /** Rows with a launch waiting its turn. A row never has two. */
-  const launching = new Set<number>()
+  /**
+   * Rows with a launch waiting its turn, and which one counts: the newest. A pause or a
+   * restart may wait between two, and would stop what the older one starts.
+   */
+  const launching = new Map<number, symbol>()
   /**
    * Rows whose engine job began with nothing on disk under their name. What is there
    * now is that job's alone, and goes with it if the job turns out to bring another file.
@@ -437,9 +440,9 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       save(row, { status: 'running' })
       running++
       const id = row.id
-      if (launching.has(id)) continue
-      launching.add(id)
-      enqueue(id, () => launch(id))
+      const turn = Symbol('launch')
+      launching.set(id, turn)
+      enqueue(id, () => launch(id, turn))
     }
   }
 
@@ -598,7 +601,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     })
   }
 
-  async function launch(id: number): Promise<void> {
+  async function launch(id: number, turn: symbol): Promise<void> {
+    if (launching.get(id) !== turn) return
     launching.delete(id)
     const row = rows.get(id)
     if (!row || removing.has(id) || row.status !== 'running') return
@@ -770,12 +774,14 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         break
       }
       case 'restarted': {
-        // The engine has forgotten its jobs. Rows being started right now have no job yet.
+        // The engine has forgotten its jobs. Rows being started right now have no job yet. One
+        // whose launch still waits was stopped and started again since: that job's end is no
+        // longer held against it.
         for (const row of rows.values()) {
           if (row.engine !== kind || !row.engineJobId || engine.has(row.engineJobId)) continue
           if (row.status !== 'running') {
             saveQuietly(row, { engineJobId: null })
-          } else if (isTorrent(row) && torrentRows.givesUp(row)) {
+          } else if (isTorrent(row) && !launching.has(row.id) && torrentRows.givesUp(row)) {
             // It may be what ended the engine, and would cut off every other download again.
             const { doneBytes } = row
             save(

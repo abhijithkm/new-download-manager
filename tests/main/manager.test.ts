@@ -2538,9 +2538,12 @@ describe('torrents', () => {
     })
   }
 
-  /** The engine of the rig has ended by itself and come back. */
-  async function crash(rig: Rig): Promise<void> {
-    rig.engine.emit({ type: 'restarted' })
+  /** The engine of the rig ends by itself and comes back. In the time between, this happens. */
+  async function crash(rig: Rig, between: () => Promise<void> = async () => {}): Promise<void> {
+    rig.engine.crash()
+    await settle()
+    await between()
+    rig.engine.comeBack()
     await settle()
   }
 
@@ -2936,6 +2939,19 @@ describe('torrents', () => {
       expect(rig.m.list()[0].status).toBe('running')
     })
 
+    it('counts anew after a pause and a resume while the engine comes back', async () => {
+      const rig = await running()
+      await crash(rig, async () => {
+        await rig.m.pause([rig.id])
+        await rig.m.resume([rig.id])
+      })
+      expect(rig.m.list()[0]).toMatchObject({ status: 'running', engineJobId: 'job-2' })
+      await crash(rig)
+      expect(rig.m.list()[0]).toMatchObject({ status: 'running', engineJobId: 'job-3' })
+      await crash(rig)
+      expect(rig.m.list()[0]).toMatchObject({ status: 'failed', error: REFUSED })
+    })
+
     it('never gives up a torrent that is paused, nor a plain download', async () => {
       const rig = await running()
       await rig.m.addUrl('https://h/a.zip')
@@ -2945,6 +2961,162 @@ describe('torrents', () => {
       await crash(rig)
       expect(rig.m.list().map((r) => r.status)).toEqual(['paused', 'running'])
     })
+  })
+
+  describe('clicks that come faster than the work behind them', () => {
+    type Click = 'pause' | 'resume' | 'retry' | 'restart'
+
+    /** What the list says of its rows and is not so in the engine. */
+    function untrue(rig: Rig): string[] {
+      const rows = rig.m.list()
+      const bad: string[] = []
+      for (const row of rows) {
+        const job = row.engineJobId === null ? undefined : rig.engine.jobs.get(row.engineJobId)
+        if ((row.status === 'running') !== (job === 'runs')) {
+          bad.push(`${row.fileName} is ${row.status}, and its job ${job ?? 'is not there'}`)
+        }
+      }
+      for (const [id, state] of rig.engine.jobs) {
+        const owned = rows.some((row) => row.engineJobId === id)
+        if (state === 'runs' && !owned) bad.push(`${id} runs for no row`)
+      }
+      const taken = rows.filter((row) => row.status === 'running').length
+      const room = taken < rig.store.getSetting('maxSimultaneous')
+      if (room && rows.some((row) => row.status === 'queued')) bad.push('a row waits for nothing')
+      return bad
+    }
+
+    /** Until the work that nobody waits for is through as well. */
+    async function quiet(): Promise<void> {
+      for (let i = 0; i < 60; i++) await settle()
+    }
+
+    const orders: Click[][] = [
+      ['pause', 'resume', 'pause', 'resume'],
+      ['pause', 'resume', 'restart'],
+      ['restart', 'restart'],
+      ['restart', 'pause', 'resume']
+    ]
+    const cases = (['torrent', 'plain'] as const).flatMap((kind) =>
+      orders.flatMap((order) =>
+        ([0, 2] as const).map((turns) => ({ kind, order, turns, name: order.join(', ') }))
+      )
+    )
+
+    it.each(cases)('$name, $turns turns apart: a $kind row runs in the end', async (c) => {
+      const rig = await torrentRig()
+      const { pause } = rig.engine
+      rig.engine.pause = async (jobId) => {
+        for (let i = 0; i < 5; i++) await settle()
+        await pause(jobId)
+      }
+      rig.files.markFromInternet.mockImplementation(settle)
+      await (c.kind === 'torrent' ? rig.m.addTorrent(HARBOUR) : rig.m.addUrl('https://h/a.zip'))
+      const { id } = rig.m.list()[0]
+      const clicks: Promise<void>[] = []
+      for (const click of c.order) {
+        clicks.push(rig.m[click]([id]))
+        for (let i = 0; i < c.turns; i++) await settle()
+      }
+      await Promise.all(clicks)
+      await quiet()
+      expect(rig.m.list()[0].status).toBe('running')
+      expect(untrue(rig)).toEqual([])
+    })
+
+    /** Numbers from 0 to 1 that are the same for the same seed. */
+    function randomFrom(seed: number): () => number {
+      let last = seed * 7919
+      return () => {
+        last = (last * 48271) % 2147483647
+        return last / 2147483647
+      }
+    }
+
+    /** Forty clicks and events in an order the seed gives. What is untrue whenever all is quiet. */
+    async function randomOrder(seed: number): Promise<string[]> {
+      const random = randomFrom(seed)
+      const pick = <T>(from: T[]): T => from[Math.floor(random() * from.length)]
+      const lag = async (): Promise<void> => {
+        for (let i = Math.floor(random() * 3); i > 0; i--) await settle()
+      }
+      const rig = await torrentRig()
+      const { m, engine } = rig
+      rig.store.setSetting('maxSimultaneous', 2)
+
+      // An engine that takes its time, and that a crash cuts off in the middle of a call.
+      const { start, pause, resume, cancel } = engine
+      let crashes = 0
+      const orGone = async (gone: Error): Promise<void> => {
+        const before = crashes
+        await lag()
+        if (before !== crashes || engine.status() !== 'ready') throw gone
+      }
+      const away = new Error('Download engine is not running')
+      engine.start = async (spec) => {
+        await orGone(spec.torrent ? new JobRefused(REFUSED) : away)
+        return start(spec)
+      }
+      engine.pause = async (jobId) => {
+        await orGone(away)
+        await pause(jobId)
+      }
+      engine.resume = async (jobId) => {
+        await orGone(away)
+        await resume(jobId)
+      }
+      engine.cancel = async (jobId) => {
+        await cancel(jobId)
+        await lag()
+      }
+      rig.files.markFromInternet.mockImplementation(lag)
+      rig.files.remove.mockImplementation(lag)
+
+      const calls: Promise<unknown>[] = []
+      const click = (): void => {
+        const row = pick(m.list())
+        if (!row) return
+        const what = pick<Click>(['pause', 'pause', 'resume', 'resume', 'retry', 'restart'])
+        calls.push(m[what]([row.id]))
+      }
+      const add = (): void => {
+        const torrent = pick([HARBOUR, FILM, null])
+        calls.push(torrent ? m.addTorrent(torrent) : m.addUrl('https://h/a.zip'))
+      }
+      add()
+      for (let step = 1; step <= 40; step++) {
+        const what = random()
+        const job = pick([...engine.jobs].filter(([, state]) => state === 'runs'))?.[0]
+        if (what < 0.12) add()
+        else if (what < 0.6) click()
+        else if (what < 0.68) {
+          const row = pick(m.list())
+          if (row) calls.push(m.remove([row.id], random() < 0.5))
+        } else if (what < 0.76) {
+          crashes++
+          engine.crash()
+          await lag()
+          if (random() < 0.5) click()
+          if (random() < 0.5) click()
+          engine.comeBack()
+        } else if (job && what < 0.9) progress(rig, job, Math.floor(random() * 700))
+        else if (job && what < 0.95) engine.emit({ type: 'failed', jobId: job, reason: 'no' })
+        else if (job) engine.emit({ type: 'done', jobId: job, filePath: 'x' })
+        await lag()
+        if (step % 8 !== 0) continue
+        await Promise.all(calls.splice(0))
+        await quiet()
+        const bad = untrue(rig)
+        if (bad.length > 0) return bad.map((what) => `order ${seed}, step ${step}: ${what}`)
+      }
+      return []
+    }
+
+    it('leave a list that is true, in whatever order they and the events come', async () => {
+      const bad: string[] = []
+      for (let seed = 1; seed <= 40; seed++) bad.push(...(await randomOrder(seed)))
+      expect(bad).toEqual([])
+    }, 30000)
   })
 
   it("shows a torrent's progress and peers", async () => {
