@@ -206,13 +206,20 @@ function createTray(): void {
   tray.on('click', showWindow)
 }
 
+/**
+ * Shows a notification, one turn later. Asked for the first time inside Electron's
+ * second-instance event, isSupported() says no, and a turn later it says yes (measured). A
+ * promise is not late enough: one that is settled already goes on inside the event.
+ */
 function notify(title: string, body: string): void {
-  if (!Notification.isSupported()) return
-  const note = new Notification({ title, body, icon: nativeImage.createFromPath(icon) })
-  note.on('click', showWindow)
-  liveNotes.clear()
-  liveNotes.add(note)
-  note.show()
+  setImmediate(() => {
+    if (quitting || !Notification.isSupported()) return
+    const note = new Notification({ title, body, icon: nativeImage.createFromPath(icon) })
+    note.on('click', showWindow)
+    liveNotes.clear()
+    liveNotes.add(note)
+    note.show()
+  })
 }
 
 /** Registers or removes the app's start at Windows sign-in. Only the installed app does this. */
