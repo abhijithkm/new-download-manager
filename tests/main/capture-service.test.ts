@@ -704,12 +704,12 @@ describe('"Download later"', () => {
     [
       'a magnet link',
       { url: `magnet:?xt=urn:btih:${'a'.repeat(40)}` },
-      'Click the magnet link itself to choose its files'
+      'Click the magnet link itself, or paste it into Add URL, to choose its files'
     ],
     [
       'a magnet link in capitals',
       { url: `MAGNET:?xt=urn:btih:${'a'.repeat(40)}` },
-      'Click the magnet link itself to choose its files'
+      'Click the magnet link itself, or paste it into Add URL, to choose its files'
     ],
     ['another address', { url: 'mailto:me@page.test' }, UNUSABLE],
     ['no address', { url: undefined }, UNUSABLE],

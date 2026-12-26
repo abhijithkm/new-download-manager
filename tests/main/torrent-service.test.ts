@@ -1,4 +1,4 @@
-import { constants, existsSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import {
   mkdir,
   mkdtemp,
@@ -24,6 +24,7 @@ import {
   type TorrentLook,
   type TorrentService
 } from '../../src/main/torrent/service'
+import { holdFile } from '../helpers/held'
 import { makeTorrent, type MadeTorrent } from '../helpers/torrent'
 import { pause, until } from '../helpers/wait'
 
@@ -168,13 +169,9 @@ async function putKept(hash: string, bytes: Buffer | string): Promise<void> {
   await writeFile(keptPath(hash), bytes)
 }
 
-/**
- * Holds the kept file as a program does that lets nobody else read it. The number is Node's own
- * flag for that on Windows (UV_FS_O_EXLOCK), which it does not name. It is let go when the
- * handle is closed, at the end of the test at the latest.
- */
+/** Holds the kept file until the handle is closed, at the end of the test at the latest. */
 async function hold(hash: string): Promise<FileHandle> {
-  const held = await open(keptPath(hash), constants.O_RDWR | 0x10000000)
+  const held = await holdFile(keptPath(hash))
   holds.push(held)
   return held
 }

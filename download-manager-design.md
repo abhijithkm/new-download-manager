@@ -412,8 +412,9 @@ As built (calls, but for the first line of this list):
 - "Copy address" gives a magnet link made of the torrent's hash and name.
 - "Download later" on a link to a `.torrent` file in the browser saves that
   file, as before. On a magnet link it adds nothing: the notification
-  "Download not added" says "Click the magnet link itself to choose its
-  files".
+  "Download not added" says "Click the magnet link itself, or paste it into
+  Add URL, to choose its files": a click leads to another program where that
+  one has the magnet links.
 - Left out: choosing files again after the start; seeding, ratios and an
   upload limit; a list of peers or trackers; looking for others in the home
   network (local peer discovery), and DHT over IPv6; opening a port in the
@@ -682,8 +683,9 @@ As built for torrents (calls). The code that knows torrents is in
   done row and every place of any other; then the folders that are empty. A
   delete that is cut off so leaves no control file that counts deleted files
   as there. A file of the owner's in the torrent's folder stays, and so does
-  the folder then. "Restart" removes every place, also of a done row. When a
-  control file cannot be deleted, nothing else is, and the owner is told.
+  the folder then. "Restart" removes every place, also of a done row. A
+  control file that another program holds is tried again for a second. When
+  it cannot be deleted then, nothing else is, and the owner is told.
 - `DM_TORRENTS_THIS_PC_ONLY=1` in the environment is for tests and
   rehearsals: `aria2` then runs with `--enable-dht=false` and
   `--interface=127.0.0.1`, so that it listens on this computer only, and of
@@ -1523,9 +1525,11 @@ Torrents, as built (calls):
   written plainly and lead to the internet. Left out are the addresses of
   this PC and of home networks, those kept for special uses, and names that
   exist only at home (without a dot, or ending in `.local`, `.lan`, `.home`
-  and the like). Of IPv6 only `2000::/3` is kept, and of that not `2002::/16`
-  and `2001::/32`: the addresses of these two tunnels hold an IPv4 address,
-  which can be one at home.
+  and the like) or are a router's there (`.cpe`, `.ip`, `.router`,
+  `.gateway`, and `fritz.box` with what stands below it). Of IPv6 only
+  `2000::/3` is kept, and of that not `2002::/16` and `2001::/32`: the
+  addresses of these two tunnels hold an IPv4 address, which can be one at
+  home.
 - Known limit: the app judges the address as it is written. A public name
   that leads to a device in the home network is asked, and so is such a
   device when a public server redirects there. A proxy of the app's own on
@@ -1752,7 +1756,8 @@ As built for torrents (calls):
   download." is said when the kept torrent file is not there, is damaged or
   is another torrent's. One that another program holds is tried again for a
   second (20 tries, 50 ms apart), when it is read as when it is replaced,
-  and then the reason is "Could not read the torrent file".
+  and then the reason is "Could not read the torrent file". The file `aria2`
+  has just found for a magnet link is waited for in the same way.
 - A row fails with "This torrent cannot be downloaded" when `aria2` refuses
   the torrent, reads it as another, or ends twice running while it runs it
   (section 7.3). It is not started again by itself.

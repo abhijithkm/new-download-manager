@@ -21,6 +21,7 @@ import {
   type EngineJobSpec,
   type TorrentJob
 } from '../../src/main/engine/engine'
+import { holdFile } from '../helpers/held'
 import { startRangeServer } from '../helpers/range-server'
 import { makeTorrent, type MadeTorrent } from '../helpers/torrent'
 import { pause } from '../helpers/wait'
@@ -861,6 +862,47 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     )
   })
 
+  it("waits when another program holds the torrent's file for a moment", async () => {
+    const [made] = await share(FILM)
+    const job = film(made)
+    const held = await holdFile(job.torrent!.file)
+    const started = engine.start(job)
+    started.catch(() => {})
+    await pause(150)
+    await held.close()
+    await eventOf('done', await started)
+  })
+
+  it("does not call the torrent's file missing when another program keeps holding it", async () => {
+    const job = film(makeTorrent(FILM.name, FILM.files))
+    const held = await holdFile(job.torrent!.file)
+    const refusal = await errorOf(engine.start(job))
+    await held.close()
+    expect(refusal).toBeInstanceOf(JobRefused)
+    expect(refusal.message).toBe('Could not read the torrent file')
+  })
+
+  it('waits when another program holds the file a search has found', async () => {
+    const made = makeTorrent(FILM.name, FILM.files)
+    const search = engine.fetchTorrent(linkFor(made.hash)).torrent
+    search.catch(() => {})
+    // aria2 saves nothing over a file that is there: the engine finds this one.
+    const file = path.join(await searchFolder(), `${made.hash}.torrent`)
+    writeFileSync(file, made.bytes)
+    const held = await holdFile(file)
+    const gid = await runningSearch()
+    await share(FILM)
+    await vi.waitFor(
+      async () =>
+        expect(await ask('aria2.tellStatus', gid, ['status'])).toEqual({ status: 'complete' }),
+      PATIENCE
+    )
+    await pause(150)
+    await held.close()
+    expect(hashOf(await search)).toBe(made.hash)
+    expect(readdirSync(incoming)).toEqual([])
+  })
+
   it('fetches the torrent file a magnet link names', async () => {
     const [made] = await share(HARBOUR)
     const torrent = await engine.fetchTorrent(linkFor(made.hash)).torrent
@@ -1061,6 +1103,17 @@ describe('what aria2 keeps to carry on with a torrent', () => {
     expect(engine.hasLeftovers(file)).toBe(true)
     await engine.discard(file)
     expect(filesIn(folder)).toEqual(['Harbour\\Harbour.aria2'])
+  })
+
+  it('waits when another program holds a control file for a moment', async () => {
+    put(['Harbour\\Harbour.aria2', 'Harbour\\film.mkv'])
+    const held = await holdFile(path.join(folder, 'Harbour\\Harbour.aria2'))
+    const discarded = engine.discard({ folder, fileName: 'Harbour', torrentHash })
+    discarded.catch(() => {})
+    await pause(150)
+    await held.close()
+    await discarded
+    expect(filesIn(folder)).toEqual(['Harbour\\film.mkv'])
   })
 
   it('takes its control files away, and never a folder or another file', async () => {

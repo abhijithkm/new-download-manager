@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, readdirSync, readSync, rmSync } from '
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { win32 as path } from 'node:path'
 import type { EngineStatus } from '../../../shared/types'
+import { isNotThere, patiently } from '../../files/patiently'
 import { numbersOf } from '../../torrent/layout'
 import { MAX_TORRENT_BYTES } from '../../torrent/meta'
 import {
@@ -34,6 +35,7 @@ const BAD_NAME = 'That file name cannot be used'
 const FAILED = 'Download failed'
 const BAD_TORRENT = 'This torrent cannot be downloaded'
 const FILE_GONE = "This torrent's file is missing. Add the torrent again, then retry this download."
+const FILE_HELD = 'Could not read the torrent file'
 const NOBODY_SHARES = 'Nobody is sharing this torrent right now. Try again later.'
 const STOPPED_LOOKING = 'Stopped looking'
 const BAD_LINK = 'This magnet link cannot be used'
@@ -295,7 +297,9 @@ function mustCheck(filePath: string, torrent: TorrentJob): boolean {
 }
 
 async function removeControlFiles(filePath: string, torrent?: OwnTorrent): Promise<void> {
-  for (const file of controlFilesOf(filePath, torrent)) await rm(file, { force: true })
+  for (const file of controlFilesOf(filePath, torrent)) {
+    await patiently(() => rm(file, { force: true }))
+  }
 }
 
 /** Where a job writes, and what is known of its torrent, if it is one. */
@@ -310,7 +314,9 @@ async function savedTorrent(folder: string): Promise<Buffer> {
     const name = (await readdir(folder)).find((entry) => entry.endsWith('.torrent'))
     if (name === undefined) throw new Error('aria2 saved nothing')
     const file = path.join(folder, name)
-    if ((await stat(file)).size <= MAX_TORRENT_BYTES) torrent = await readFile(file)
+    if ((await stat(file)).size <= MAX_TORRENT_BYTES) {
+      torrent = await patiently(() => readFile(file))
+    }
   } catch {
     throw new Error(BAD_LINK)
   }
@@ -566,9 +572,9 @@ export function createAria2Engine(
     }
     let file: Buffer
     try {
-      file = await readFile(torrent.file)
-    } catch {
-      throw new JobRefused(FILE_GONE)
+      file = await patiently(() => readFile(torrent.file))
+    } catch (err) {
+      throw new JobRefused(isNotThere(err) ? FILE_GONE : FILE_HELD, { cause: err })
     }
     const current = connected()
     let gid: string | null = null

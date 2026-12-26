@@ -1,6 +1,5 @@
 import { mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { win32 as path } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
 import type { AddResult, TorrentOffer } from '../../shared/types'
 import {
   pageAddress,
@@ -12,6 +11,7 @@ import {
 import { TORRENT_REFUSED } from '../downloads/torrent-rows'
 import type { TorrentSearch } from '../engine/aria2/engine'
 import { cleanFileName, endingOf, startOf, withoutDirectionSigns } from '../files/names'
+import { isNotThere, patiently } from '../files/patiently'
 import type { fetchSmall, ProbeResult } from '../net/probe'
 import { numbersOf, placesOf, selectWords, topNameOf } from './layout'
 import {
@@ -76,9 +76,6 @@ const OFFER_LIFE_MS = 30 * 60_000
 const OFFERS_KEPT = 20
 /** Characters of a torrent's name, and of the way to each of its files, that the window gets. */
 const MAX_SHOWN = 300
-/** How often, and how far apart, a file is tried that another program holds. */
-const HELD_TRIES = 20
-const HELD_WAIT_MS = 50
 
 const TORRENT_TYPE = 'application/x-bittorrent'
 const TORRENT_NAME = /\.torrent$/i
@@ -142,26 +139,6 @@ async function readFromDisk(file: string): Promise<Buffer> {
   })
   if (bytes === null) throw new Error(TOO_BIG)
   return bytes
-}
-
-function isNotThere(err: unknown): boolean {
-  return (err as NodeJS.ErrnoException).code === 'ENOENT'
-}
-
-/**
- * Does something with a file, and tries again for a second while that fails: Windows replaces
- * no file that is being read, by the engine or by a virus scanner, and such a program can keep
- * others from reading it too. Only a file that is not there is not waited for.
- */
-async function patiently<T>(work: () => Promise<T>): Promise<T> {
-  for (let tries = 1; ; tries++) {
-    try {
-      return await work()
-    } catch (err) {
-      if (tries === HELD_TRIES || isNotThere(err)) throw err
-      await sleep(HELD_WAIT_MS, undefined, { ref: false })
-    }
-  }
 }
 
 function shownName(meta: TorrentMeta): string {

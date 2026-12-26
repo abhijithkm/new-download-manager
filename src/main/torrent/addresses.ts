@@ -8,7 +8,10 @@ const MAX_ADDRESS = 2048
 const PLAIN = /^(https?|udp):\/\/([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(:\d+)?([/?].*)?$/
 /** A name on the internet has a dot and ends in letters, or in xn-- for those of other scripts. */
 const NAME_WITH_ENDING = /\.([a-z]+|xn--[^.]*)$/
-/** What names in a home or an office end in. Nobody has such a name on the internet. */
+/**
+ * What names in a home or an office end in. Nobody has such a name on the internet, but for
+ * fritz.box: at home that is a router, whoever holds the name outside.
+ */
 const HOME_ENDINGS = [
   '.localhost',
   '.local',
@@ -18,7 +21,12 @@ const HOME_ENDINGS = [
   '.home.arpa',
   '.internal',
   '.intranet',
-  '.corp'
+  '.corp',
+  '.cpe',
+  '.ip',
+  '.router',
+  '.gateway',
+  '.fritz.box'
 ]
 
 /** The host an address leads to, as new URL writes it. null: it is not written plainly. */

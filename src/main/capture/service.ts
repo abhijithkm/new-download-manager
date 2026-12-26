@@ -61,7 +61,7 @@ const NO_VIDEO = 'No video found on this page'
 const OUT_OF_DATE = 'That list is out of date. Press the button again.'
 const UNUSABLE = 'The browser sent something this app cannot use'
 /** For "Download later" on a magnet link: nothing of a torrent starts before its files are chosen. */
-const CLICK_IT = 'Click the magnet link itself to choose its files'
+const CLICK_IT = 'Click the magnet link itself, or paste it into Add URL, to choose its files'
 const NOT_ADDED = 'Could not add the download'
 
 type OfferMessage = Extract<ExtensionMessage, { type: 'offer' }>

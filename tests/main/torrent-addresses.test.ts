@@ -25,6 +25,9 @@ const PUBLIC = [
   'http://lan.example/',
   'http://mylan.example/',
   'http://a.notlocal/',
+  'http://a.box/',
+  'http://notfritz.box/',
+  'http://router.example/',
   // The last public address before each network that is not, and the first behind it.
   'http://1.0.0.0/',
   'http://9.255.255.255/',
@@ -118,6 +121,14 @@ const NOT_PUBLIC = [
   'http://a.internal/',
   'http://a.intranet/',
   'http://A.CORP/',
+  // Names that routers give themselves.
+  'http://o2.box.cpe/',
+  'http://homerouter.cpe/',
+  'http://speedport.ip/',
+  'udp://my.router:80/',
+  'http://my.gateway/',
+  'http://fritz.box/',
+  'http://nas.fritz.box./',
   'http://a.example../',
   'http://a.b1/',
   // Not written plainly.
