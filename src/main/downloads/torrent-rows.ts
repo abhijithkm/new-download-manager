@@ -46,8 +46,11 @@ export interface TorrentHost {
     markFromInternet?(file: string, from: { url: string; page: string | null }): Promise<void>
     prune?(folder: string): Promise<void>
   }
-  /** Runs work for a row once the work it already waits for is through. */
-  enqueue(id: number, task: () => Promise<void>): void
+  /**
+   * Runs work for a row once the work it already has is through. The work can ask whether
+   * newer work for the row waits behind it.
+   */
+  enqueue(id: number, task: (newerWaits: () => boolean) => Promise<void>): void
   /** Changes the row in the list and in the store. */
   save(row: DownloadRow, patch: { fileName: string } | { torrentStarted: boolean }): void
   isTaken(candidate: string): boolean
@@ -57,14 +60,16 @@ export interface TorrentHost {
   discard(row: DownloadRow): Promise<void>
   /** Whether the row's download is done, whatever its status is at that moment. */
   isFinished(row: DownloadRow): boolean
-  /** Whether the row runs this job, and nobody has stopped it since. */
-  runs(row: DownloadRow, jobId: string): boolean
 }
 
 /**
  * What is special about a row that downloads a torrent: many files, and an engine it can end.
  * A row that was never started (torrentStarted) has written nothing. What stands at its place
  * is not its own: nothing of that is marked, deleted or written over.
+ *
+ * A torrent may have thousands of files, and nobody waits for the marks on them: a round of
+ * marks stops between two files as soon as newer work for the row waits. The next progress of
+ * the row, or its next stop, makes good what was cut short.
  */
 export interface TorrentRows {
   /**
@@ -77,7 +82,7 @@ export interface TorrentRows {
    * of it. A first start that comes to nothing, and leaves nothing on the disk, was none.
    */
   start(row: DownloadRow, startJob: () => Promise<string>): Promise<string>
-  progress(row: DownloadRow, jobId: string, doneBytes: number): void
+  progress(row: DownloadRow, doneBytes: number): void
   /** The row's job was lost with its engine. True when the row must not be started again. */
   givesUp(row: DownloadRow): boolean
   /** The owner starts the row: whatever its torrent did to the engine before is forgotten. */
@@ -120,6 +125,8 @@ export function createTorrentRows(host: TorrentHost): TorrentRows {
   const lostAt = new Map<number, number>()
   /** Rows with a job that has shown no progress yet. */
   const awaitsProgress = new Set<number>()
+  /** Rows whose last round of marks was cut short. */
+  const marksOwed = new Set<number>()
 
   function place(row: DownloadRow): string {
     return path.join(row.folder, row.fileName)
@@ -155,22 +162,27 @@ export function createTorrentRows(host: TorrentHost): TorrentRows {
   async function putMarks(
     row: DownloadRow,
     places: string[],
-    goOn: () => boolean = () => true
+    newerWaits: () => boolean
   ): Promise<void> {
     for (const file of places) {
-      if (!goOn()) return
+      if (newerWaits()) {
+        marksOwed.add(row.id)
+        return
+      }
       try {
         await files.markFromInternet?.(file, { url: row.url, page: null })
       } catch {
         // A drive that cannot hold the mark is no reason to stop.
       }
     }
+    marksOwed.delete(row.id)
   }
 
-  async function markAll(row: DownloadRow, goOn?: () => boolean): Promise<void> {
+  async function markAll(row: DownloadRow, newerWaits: () => boolean): Promise<void> {
     if (!files.markFromInternet || !row.torrentStarted) return
     const layout = await layoutOrNull(row)
-    if (layout) await putMarks(row, host.isFinished(row) ? layout.chosen : layout.all, goOn)
+    if (!layout) return
+    await putMarks(row, host.isFinished(row) ? layout.chosen : layout.all, newerWaits)
   }
 
   /** An empty folder that stays, because a window shows it perhaps, does no harm. */
@@ -205,12 +217,12 @@ export function createTorrentRows(host: TorrentHost): TorrentRows {
       }
     },
 
-    progress(row, jobId, doneBytes) {
+    progress(row, doneBytes) {
       const lost = lostAt.get(row.id)
       if (lost !== undefined && doneBytes > lost) lostAt.delete(row.id)
-      if (!awaitsProgress.delete(row.id)) return
-      // Whatever stops the job puts marks on itself, and must not wait behind thousands of files.
-      host.enqueue(row.id, () => markAll(row, () => host.runs(row, jobId)))
+      const isFirst = awaitsProgress.delete(row.id)
+      const isOwed = marksOwed.delete(row.id)
+      if (isFirst || isOwed) host.enqueue(row.id, (newerWaits) => markAll(row, newerWaits))
     },
 
     givesUp(row) {
@@ -224,11 +236,11 @@ export function createTorrentRows(host: TorrentHost): TorrentRows {
     },
 
     mark(row) {
-      host.enqueue(row.id, () => markAll(row))
+      host.enqueue(row.id, (newerWaits) => markAll(row, newerWaits))
     },
 
     finish(row) {
-      host.enqueue(row.id, async () => {
+      host.enqueue(row.id, async (newerWaits) => {
         // Restarted meanwhile: what stands there now belongs to a new job.
         if (!host.isFinished(row)) return
         const layout = await layoutOrNull(row)
@@ -238,14 +250,15 @@ export function createTorrentRows(host: TorrentHost): TorrentRows {
           // The engine has removed it. A mark written at that very moment makes it anew, empty.
           if (!chosen.has(file)) await files.remove(file).catch(() => {})
         }
-        await putMarks(row, layout.chosen)
+        await putMarks(row, layout.chosen, newerWaits)
         await pruneFolder(row, layout)
       })
     },
 
     async leaveFiles(row) {
       if (!row.torrentStarted) return
-      await markAll(row)
+      // There is no later time to make these good.
+      await markAll(row, () => false)
       if (row.status !== 'done') await host.discard(row)
     },
 
@@ -271,6 +284,7 @@ export function createTorrentRows(host: TorrentHost): TorrentRows {
     forget(id) {
       lostAt.delete(id)
       awaitsProgress.delete(id)
+      marksOwed.delete(id)
     }
   }
 }

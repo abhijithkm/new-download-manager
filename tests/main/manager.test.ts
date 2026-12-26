@@ -3291,13 +3291,38 @@ describe('torrents', () => {
       expect(marked(rig)).toEqual(ALL)
     })
 
-    it.each(['paused', 'failed', 'running'] as const)(
-      'when the app starts and it is %s',
+    it.each(['paused', 'failed'] as const)('when the app starts and it is %s', async (status) => {
+      const rig = await rigWith(stored({ status }))
+      expect(rig.files.markFromInternet.mock.calls).toEqual(everyPlace)
+    })
+
+    it('when the app starts and its schedule has closed since', async () => {
+      const rig = await rigWith(stored({ status: 'running', later: true }))
+      expect(rig.m.list()[0].status).toBe('paused')
+      expect(marked(rig)).toEqual(ALL)
+    })
+
+    it.each(['running', 'queued'] as const)(
+      'with its first progress when it was %s as the app started',
       async (status) => {
         const rig = await rigWith(stored({ status }))
-        expect(rig.files.markFromInternet.mock.calls).toEqual(everyPlace)
+        expect(rig.m.list()[0].status).toBe('running')
+        expect(marked(rig)).toEqual([])
+        progress(rig, 'job-1', 1000)
+        await settle()
+        expect(marked(rig)).toEqual(ALL)
       }
     )
+
+    it('not when the app starts and it waits its turn', async () => {
+      const first = await setup()
+      first.store.setSetting('maxSimultaneous', 1)
+      first.store.insertDownload(sample({ fileName: 'a.zip', folder, status: 'queued' }))
+      first.store.insertDownload(stored({ status: 'queued', queuePosition: 2 }))
+      const rig = await torrentRig({ store: first.store })
+      expect(rig.m.list().map((r) => r.status)).toEqual(['running', 'queued'])
+      expect(marked(rig)).toEqual([])
+    })
 
     it('not when the app starts and it is done', async () => {
       const rig = await rigWith(stored({ status: 'done' }))
@@ -3324,46 +3349,140 @@ describe('torrents', () => {
     describe('in a torrent of 5000 files', () => {
       const many = Array.from({ length: 5000 }, (_, i) => `${place}\\${i}.txt`)
 
-      /** The torrent runs, and this happens while the second of its files is marked. */
-      async function atSecondMark(act: (rig: TorrentRig, id: number) => void): Promise<TorrentRig> {
+      const chosen = many.slice(0, 10)
+      const firstTwo = each('mark', many.slice(0, 2))
+
+      /** The torrent runs. What was asked for its start is not in the log any more. */
+      async function runningMany(): Promise<TorrentRig & { id: number }> {
         const rig = await running()
         rig.layout.mockImplementation(async (row) => {
           const { job } = layoutFor(row)
-          return { job: { ...job, places: many }, all: many, chosen: many.slice(0, 10) }
+          return { job: { ...job, places: many }, all: many, chosen }
         })
+        rig.log.length = 0
+        return rig
+      }
+
+      /** This happens once, while the second file from now on is marked. */
+      function onSecondMark(rig: TorrentRig, act: () => void): void {
+        let count = 0
         rig.files.markFromInternet.mockImplementation(async (file) => {
           rig.log.push(`mark:${file}`)
-          if (rig.log.filter((c) => c.startsWith('mark:')).length === 2) act(rig, rig.id)
+          if (++count === 2) act()
         })
+      }
+
+      /** The torrent runs, and this happens while the second of its files is marked. */
+      async function atSecondMark(act: (rig: TorrentRig, id: number) => void): Promise<TorrentRig> {
+        const rig = await runningMany()
+        onSecondMark(rig, () => act(rig, rig.id))
         progress(rig, 'job-1', 1000)
         await settle()
         return rig
       }
 
-      const firstTwo = ['start:job-1', ...each('mark', many.slice(0, 2))]
-
       it('a pause does not wait behind them', async () => {
         const rig = await atSecondMark((r, id) => void r.m.pause([id]))
-        expect(rig.log.slice(0, 4)).toEqual([...firstTwo, 'pause:job-1'])
-        expect(rig.log.slice(4)).toEqual(each('mark', many))
+        expect(rig.log.slice(0, 3)).toEqual([...firstTwo, 'pause:job-1'])
+        expect(rig.log.slice(3)).toEqual(each('mark', many))
       })
 
       it('nor does a restart', async () => {
         const rig = await atSecondMark((r, id) => void r.m.restart([id]))
-        expect(rig.log.slice(0, 4)).toEqual([...firstTwo, 'cancel:job-1'])
-        expect(rig.log.slice(4, 5005)).toEqual([`discard:${place}`, ...each('remove', many)])
+        expect(rig.log.slice(0, 3)).toEqual([...firstTwo, 'cancel:job-1'])
+        expect(rig.log.slice(3, 5004)).toEqual([`discard:${place}`, ...each('remove', many)])
       })
 
       it('nor a removal', async () => {
         const rig = await atSecondMark((r, id) => void r.m.remove([id], true))
-        expect(rig.log.slice(0, 5)).toEqual([...firstTwo, 'cancel:job-1', `discard:${place}`])
+        expect(rig.log.slice(0, 4)).toEqual([...firstTwo, 'cancel:job-1', `discard:${place}`])
       })
 
       it('nor the end of the download', async () => {
         const rig = await atSecondMark((r) => {
           r.engine.emit({ type: 'done', jobId: 'job-1', filePath: place })
         })
-        expect(rig.log.slice(3, 5)).toEqual(each('remove', many.slice(10, 12)))
+        expect(rig.log.slice(2, 4)).toEqual(each('remove', many.slice(10, 12)))
+      })
+
+      it('nor a resume behind those of a pause, and every file has its mark afterwards', async () => {
+        const rig = await runningMany()
+        progress(rig, 'job-1', 1000)
+        await settle()
+        rig.log.length = 0
+        const resumed: Promise<void>[] = []
+        onSecondMark(rig, () => resumed.push(rig.m.resume([rig.id])))
+        await rig.m.pause([rig.id])
+        await Promise.all(resumed)
+        expect(rig.log).toEqual(['pause:job-1', ...firstTwo, 'resume:job-1'])
+
+        // The rest is made good with the next progress, once.
+        progress(rig, 'job-1', 2000)
+        await settle()
+        expect(rig.log.slice(4)).toEqual(each('mark', many))
+        progress(rig, 'job-1', 3000)
+        await settle()
+        expect(rig.log).toHaveLength(4 + 5000)
+      })
+
+      it('while more progress comes, which neither stops them nor brings them again', async () => {
+        const rig = await atSecondMark((r) => progress(r, 'job-1', 2000))
+        progress(rig, 'job-1', 3000)
+        await settle()
+        expect(rig.log).toEqual(each('mark', many))
+      })
+
+      it('nor a resume that comes at once with the pause', async () => {
+        const rig = await runningMany()
+        progress(rig, 'job-1', 1000)
+        await settle()
+        rig.log.length = 0
+        await Promise.all([rig.m.pause([rig.id]), rig.m.resume([rig.id])])
+        expect(rig.log).toEqual(['pause:job-1', 'resume:job-1'])
+        progress(rig, 'job-1', 2000)
+        await settle()
+        expect(rig.log.slice(2)).toEqual(each('mark', many))
+      })
+
+      it('and the next stop makes good what was cut short, when it comes first', async () => {
+        const rig = await runningMany()
+        progress(rig, 'job-1', 1000)
+        await settle()
+        await Promise.all([rig.m.pause([rig.id]), rig.m.resume([rig.id])])
+        rig.log.length = 0
+        await rig.m.pause([rig.id])
+        expect(rig.log).toEqual(['pause:job-1', ...each('mark', many)])
+        await rig.m.resume([rig.id])
+        progress(rig, 'job-1', 2000)
+        await settle()
+        expect(rig.log).toHaveLength(1 + 5000 + 1)
+      })
+
+      it('nor a Retry behind those of a failure', async () => {
+        const rig = await runningMany()
+        const retried: Promise<void>[] = []
+        onSecondMark(rig, () => retried.push(rig.m.retry([rig.id])))
+        rig.engine.emit({ type: 'failed', jobId: 'job-1', reason: 'Network problem' })
+        await settle()
+        await Promise.all(retried)
+        expect(rig.log).toEqual([...firstTwo, 'start:job-2'])
+        progress(rig, 'job-2', 2000)
+        await settle()
+        expect(rig.log.slice(3)).toEqual(each('mark', many))
+      })
+
+      it('nor a removal without files behind those of the end, which it makes good', async () => {
+        const rig = await runningMany()
+        const removed: Promise<void>[] = []
+        onSecondMark(rig, () => removed.push(rig.m.remove([rig.id], false)))
+        await finishJob(rig, 'job-1')
+        await Promise.all(removed)
+        expect(rig.m.list()).toEqual([])
+        expect(rig.log.filter((c) => c.startsWith('mark:'))).toEqual([
+          ...firstTwo,
+          ...each('mark', chosen)
+        ])
+        expect(rig.files.prune).toHaveBeenCalledWith(place)
       })
     })
 

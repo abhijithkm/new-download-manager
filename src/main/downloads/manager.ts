@@ -345,13 +345,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     hasLeftovers: (row) => engines.get(row.engine)?.hasLeftovers(jobFile(row)) === true,
     discard: (row) => discardLeftovers(row),
     // A done row that is cleared from the list has only its status to tell.
-    isFinished: (row) => finishedFiles.has(row.id) || row.status === 'done',
-    // A row with a launch ahead of it was stopped, and is to run again, after that job.
-    runs: (row, jobId) =>
-      row.status === 'running' &&
-      row.engineJobId === jobId &&
-      !launching.has(row.id) &&
-      !removing.has(row.id)
+    isFinished: (row) => finishedFiles.has(row.id) || row.status === 'done'
   })
 
   // ---- state ---------------------------------------------------------------
@@ -398,8 +392,15 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
 
   // ---- one step at a time per row -------------------------------------------
 
-  function enqueue(id: number, task: () => Promise<void>): void {
-    const next = (work.get(id) ?? Promise.resolve()).then(task).catch(() => {})
+  /**
+   * Runs the task once the work the row already has is through. The task can ask whether newer
+   * work waits behind it. None does for a row that was cleared from the list meanwhile.
+   */
+  function enqueue(id: number, task: (newerWaits: () => boolean) => Promise<void>): void {
+    const newerWaits = (): boolean => work.has(id) && work.get(id) !== next
+    const next: Promise<void> = (work.get(id) ?? Promise.resolve())
+      .then(() => task(newerWaits))
+      .catch(() => {})
     work.set(id, next)
   }
 
@@ -727,7 +728,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           progressSavedAt.set(row.id, at)
           store.updateDownload(row.id, { doneBytes: row.doneBytes, totalBytes: row.totalBytes })
         }
-        if (isTorrent(row)) torrentRows.progress(row, e.jobId, e.doneBytes)
+        if (isTorrent(row)) torrentRows.progress(row, e.doneBytes)
         announceProgressSoon()
         return
       }
@@ -1037,8 +1038,9 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         } else if (row.engineJobId) {
           saveQuietly(row, { engineJobId: null })
         }
-        // The app may have ended before the marks of what is there were on.
-        if (row.status !== 'done') markStopped(row)
+        // The app may have ended before the marks of what is there were on. A row that is to run
+        // again gets them with its first progress, and its start does not wait for them.
+        if (row.status === 'paused' || row.status === 'failed') markStopped(row)
       }
       started = true
       await finish([...rows.keys()])
