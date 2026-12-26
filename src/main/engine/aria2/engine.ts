@@ -51,8 +51,9 @@ const TOO_BIG = 'This torrent file is too big for this app (16 MB at most)'
 const STOP_AFTER_POLLS = 1800
 
 /**
- * The part of the speed limit from which on it counts as used up. aria2 stays a little under a
- * limit or over it: at 10 to 100 KB/s it was never below 0.85 of it (measured).
+ * The part of the speed limit from which on it counts as used up. aria2 stays close to a limit:
+ * at 20 to 100 KB/s the others used all of it in the median poll, and less than this only in
+ * single ones (measured).
  */
 const USED_UP = 0.8
 
@@ -170,12 +171,12 @@ function isChecking({ verifiedLength, verifyIntegrityPending }: Aria2Status): bo
 }
 
 /**
- * Whether a torrent gets nothing because of the speed limit, and not for want of somebody who
- * shares it. aria2 gives a low limit to the download that came first, all of it and for as long
- * as that one runs. The torrent then has a peer that may send it nothing.
+ * Whether the others leave a torrent nothing of the speed limit. aria2 gives a low limit to the
+ * download that came first, all of it and for as long as that one runs. Until then it calls
+ * nobody for the torrent either: that it has no peer does not mean that nobody shares it.
  */
 function isCrowdedOut(s: Aria2Status, active: Aria2Status[], limit: number | null): boolean {
-  if (limit === null || Number(s.connections ?? 0) === 0) return false
+  if (limit === null) return false
   const others = active.filter(({ gid }) => gid !== s.gid)
   const speed = others.reduce((sum, { downloadSpeed }) => sum + Number(downloadSpeed ?? 0), 0)
   return speed >= limit * USED_UP
@@ -432,8 +433,8 @@ export function createAria2Engine(
         // One that has just been paused is left alone: aria2 would let go of it without a word.
         if (!job.torrent || job.paused) continue
         if (isCrowdedOut(s, active, speedLimit)) {
-          // Back to none, and not only left out: the peer goes away now and then, for some
-          // polls, and those would add up over a day.
+          // Back to none, and not only left out: the others use less in a single poll now and
+          // then, and those would add up over a day.
           job.quiet = undefined
         } else if (quietPolls(job, s) >= stopAfterPolls) {
           job.givenUp = true

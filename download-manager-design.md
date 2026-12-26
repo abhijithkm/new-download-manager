@@ -644,12 +644,15 @@ As built for torrents (calls). The code that knows torrents is in
   got nothing. At 1800 it takes the torrent out of `aria2` and reports it as
   failed. A byte, a pause and a check of what is on the disk set the count
   back. A PC that sleeps asks nothing, so sleep does not count.
-- The count goes back to none too while a speed limit is on, the torrent has a
-  peer, and the other jobs of `aria2` use 80 % of the limit or more: then it
-  gets nothing for want of speed, and not of somebody who shares it. In that
-  state the others never used less than 85 % (measured at 10 to 100 KB/s). The
-  peer goes away for some polls now and then, so to leave those polls out
-  would not do.
+- The count goes back to none too while a speed limit is on and the other jobs
+  of `aria2` use 80 % of the limit or more: then the torrent gets nothing for
+  want of speed. Whether it has a peer is not asked. `aria2` calls nobody for
+  it in that state, so on a PC that nobody can call it has none, although
+  others share it (measured at 20 and 50 KB/s). At 20 to 100 KB/s the others
+  used 101 to 106 % of the limit in the median poll, and 40 % in the lowest
+  one. Single polls below 80 % do no harm, because the next one above it sets
+  the count back. The price: a torrent that nobody shares keeps its place in
+  the queue until the others leave some of the limit, and half an hour more.
 - When `aria2` ends, a running torrent starts again with the engine, like
   any job. One whose job is lost twice running, without coming past the
   bytes it had, fails with "This torrent cannot be downloaded": it may be
@@ -1606,6 +1609,10 @@ Known limits of torrents, beside the ones above:
   first. Beside one plain file, a torrent with a peer got no byte in 494 polls
   at 20 and at 50 KB/s (measured). At 100 KB/s the longest gap was 21 polls.
   The torrent waits until the other one is done.
+- The search for a magnet link gets nothing in that state either: at 20 and at
+  50 KB/s it found nothing in 80 seconds, and the torrent 3 seconds after the
+  other download was paused (measured). It ends after its 120 seconds. A
+  `.torrent` file needs no search.
 - With the first torrent or magnet link the app joins the DHT and stays in it
   until it quits. `aria2` has no switch for that while it runs; to start it
   anew after the last torrent would mend it.

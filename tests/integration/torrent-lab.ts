@@ -27,9 +27,13 @@ export function filesIn(folder: string): string[] {
 
 /**
  * A tracker on 127.0.0.1. Whoever asks about a torrent hears of everybody who asked before,
- * all at 127.0.0.1.
+ * all at 127.0.0.1. With onlyTheAppCalls whoever has the whole torrent hears of nobody. So the
+ * app has to call: it is like a PC behind a home router, which nobody can call.
  */
-export async function startTracker(): Promise<{ announce: string; stop(): Promise<void> }> {
+export async function startTracker({ onlyTheAppCalls = false } = {}): Promise<{
+  announce: string
+  stop(): Promise<void>
+}> {
   const swarms = new Map<string, Set<number>>()
   const server = createServer((request, answer) => {
     const query = request.url?.split('?')[1] ?? ''
@@ -40,7 +44,8 @@ export async function startTracker(): Promise<{ announce: string; stop(): Promis
     swarms.set(value('info_hash'), swarm)
     if (value('event') === 'stopped') swarm.delete(port)
     else swarm.add(port)
-    const others = [...swarm].filter((other) => other !== port)
+    const hearsNobody = onlyTheAppCalls && value('left') === '0'
+    const others = hearsNobody ? [] : [...swarm].filter((other) => other !== port)
     const peers = Buffer.concat(others.map((p) => Buffer.from([127, 0, 0, 1, p >> 8, p & 255])))
     answer.end(bencode({ interval: 2, 'min interval': 1, peers }))
   })

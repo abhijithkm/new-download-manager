@@ -869,29 +869,32 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
         await engine.setSpeedLimit(50000)
       })
 
-      it('does not count while the others use the limit up, and begins anew then', async () => {
-        await pollTimes(3)
-        await pollTimes(5, { connections: '1' }, [30000, 10000])
-        await pollTimes(3)
-        await expectToGoOn()
-        await poll()
-        await expectToBeOver()
-      })
+      // Without a peer too: aria2 calls nobody for it in the meantime.
+      it.each(['0', '1'])(
+        'does not count while the others use the limit up, and begins anew then: %s peers',
+        async (connections) => {
+          await pollTimes(3)
+          await pollTimes(5, { connections }, [30000, 10000])
+          await pollTimes(3)
+          await expectToGoOn()
+          await poll()
+          await expectToBeOver()
+        }
+      )
 
       it.each([
-        ['nobody who has it is there', { connections: '0' }, [50000]],
-        ['the others leave enough of the limit', { connections: '1' }, [30000, 9000]],
-        ['there is no other download', { connections: '1' }, []]
-      ])('counts when %s', async (_, own, others) => {
-        await pollTimes(3, own, others)
+        ['the others leave enough of the limit', [30000, 9000]],
+        ['there is no other download', []]
+      ])('counts when %s', async (_, others) => {
+        await pollTimes(3, {}, others)
         await expectToGoOn()
-        await poll(own, others)
+        await poll({}, others)
         await expectToBeOver()
       })
 
       it('counts beside a fast download once the limit is off', async () => {
         await engine.setSpeedLimit(null)
-        await pollTimes(4, { connections: '1' }, [50000])
+        await pollTimes(4, {}, [50000])
         await expectToBeOver()
       })
     })
@@ -900,6 +903,8 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
   it('goes on beside a download that takes the whole of a low speed limit', async () => {
     await engine.dispose()
     await launch({ stopAfterPolls: 6 })
+    await tracker.stop()
+    tracker = await startTracker({ onlyTheAppCalls: true })
     const [made] = await share(FILM)
     const server = await startRangeServer({ '/big.zip': { body: randomBytes(3000000) } })
     stops.push(server.close)
@@ -912,7 +917,7 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     })
     await eventOf('progress', first)
     const id = await engine.start(film(made))
-    // It has no peer in the first polls, and then one that may send it nothing.
+    // aria2 knows who has it, and does not call while the limit is used up.
     await vi.waitFor(() => {
       expect(allOf('progress').filter((e) => e.jobId === id).length).toBeGreaterThan(10)
     }, PATIENCE)
