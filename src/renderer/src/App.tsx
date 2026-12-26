@@ -124,10 +124,10 @@ function App(): React.JSX.Element {
     }
   }, [])
 
-  // A torrent from outside waits in the main process until no Add dialog is open. Then it gets
-  // one of its own, and the next one waits for that to close. It does not take the keyboard from
-  // the shut-down countdown either.
-  const mustWait = adding !== null || countdown !== null
+  // A torrent from outside waits in the main process until no dialog is open. Then it gets an Add
+  // dialog of its own, and the next one waits for that to close. Over another dialog it would get
+  // a key that was meant for that one, and an Escape would lose the torrent.
+  const mustWait = adding !== null || deleting !== null || restarting !== null || countdown !== null
   useEffect(() => {
     if (mustWait) return
     const api = window.api
@@ -353,8 +353,8 @@ function App(): React.JSX.Element {
           )}
         </section>
       </div>
-      {/* Of two open dialogs the later one here is drawn over the other. The Add dialog can open by
-          itself over one of the first two, and the countdown over any. */}
+      {/* Of two open dialogs the later one here is drawn over the other. Only the countdown opens
+          while another one is open, so it comes last. */}
       {deleting && (
         <DeleteDialog
           count={deleting.ids.length}

@@ -1285,20 +1285,70 @@ describe('opens for a torrent that arrived from outside', () => {
     await filesStep()
   })
 
-  it('above a Delete dialog that is open, and with the keyboard', async () => {
-    const { pushOutside } = renderApp([row({ id: 3, fileName: 'a.zip', status: 'done' })])
+  describe.each<[string, string, () => Promise<void>]>([
+    [
+      'Delete',
+      'Delete 1 download?',
+      async () => {
+        await user.click(await screen.findByText('a.zip'))
+        await user.click(screen.getByRole('button', { name: 'Delete' }))
+      }
+    ],
+    [
+      'Restart',
+      'Restart this download?',
+      async () => {
+        await user.click(await screen.findByRole('button', { name: 'More' }))
+        await user.click(screen.getByRole('menuitem', { name: 'Restart' }))
+      }
+    ]
+  ])('only when the open %s dialog has closed', (confirm, title, open) => {
+    it.each<[string, (dialog: HTMLElement) => Promise<void>, number]>([
+      [
+        'on Cancel',
+        (dialog) => user.click(within(dialog).getByRole('button', { name: 'Cancel' })),
+        0
+      ],
+      ['on Escape', () => user.keyboard('{Escape}'), 0],
+      [
+        'after it was confirmed',
+        (dialog) => user.click(within(dialog).getByRole('button', { name: confirm })),
+        1
+      ]
+    ])('%s', async (_name, close, done) => {
+      const { api, pushOutside } = renderApp([row({ id: 3, fileName: 'a.zip', status: 'done' })])
+      await open()
+      const dialog = screen.getByRole('dialog', { name: title })
+      const keyboard = document.activeElement
+      await pushOutside(offer)
+      expect(screen.getAllByRole('dialog')).toEqual([dialog])
+      expect(keyboard).toHaveFocus()
+      expect(api.outsideTorrentShown).not.toHaveBeenCalled()
+      await close(dialog)
+      await filesStep()
+      expect(screen.getAllByRole('dialog')).toHaveLength(1)
+      expect(api.outsideTorrentShown).toHaveBeenCalledTimes(1)
+      expect(api.remove.mock.calls.length + api.restart.mock.calls.length).toBe(done)
+    })
+  })
+
+  it('and an Enter that was meant for the list starts nothing of it', async () => {
+    const { api, pushOutside } = renderApp([row({ id: 3, fileName: 'a.zip', status: 'done' })])
     await user.click(await screen.findByText('a.zip'))
-    await user.click(screen.getByRole('button', { name: 'Delete' }))
-    const below = screen.getByRole('dialog', { name: 'Delete 1 download?' })
     await pushOutside(offer)
-    const above = screen.getByRole('dialog', { name: 'Add a download' })
-    // Of two dialogs the later one in the page is drawn over the other.
-    expect(below.compareDocumentPosition(above)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(screen.getByRole('checkbox', { name: 'All files' })).toHaveFocus()
-    await user.keyboard('{Escape}')
-    expect(above).not.toBeInTheDocument()
-    expect(below).toBeVisible()
-    expect(within(below).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    await filesStep()
+    await user.keyboard('{Enter}')
+    expect(api.addTorrent).not.toHaveBeenCalled()
+    expect(screen.getByText('Harbour')).toBeVisible()
+  })
+
+  it('and calls a magnet link that was refused wrong', async () => {
+    const { api, pushOutside } = renderApp([])
+    await screen.findByText('No downloads yet')
+    api.addUrl.mockResolvedValue({ ok: false, message: 'This magnet link cannot be used' })
+    await pushOutside(magnet)
+    await screen.findByText('This magnet link cannot be used')
+    expect(screen.getByRole('textbox')).toBeInvalid()
   })
 
   it('only after the shut-down countdown, which keeps the keyboard', async () => {
