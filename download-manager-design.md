@@ -10,7 +10,9 @@ review, with the app's half of video, a video downloaded from an address
 pasted into Add URL: sections 2, 5.2, 5.3, 7.2, 7.4, 7.6, 7.7, 7.9, 7.11, 8,
 9, 10, 11 and 12. Brought up to date on 2026-12-24 with the browser's half
 of video, the button over the player and the login switch: sections 5.2,
-7.4, 7.7, 8, 9, 10, 11 and 12.
+7.4, 7.7, 8, 9, 10, 11 and 12. Brought up to date on 2026-12-26 with
+torrents as they were built: sections 5.1, 5.3, 5.4, 6, 7.2, 7.3, 7.6, 7.7,
+7.10, 7.11, 8, 9, 10, 11 and 12.
 Working name: "Download manager" (real name not chosen yet)
 
 Throughout this document, "decided" marks something the owner said or picked.
@@ -180,12 +182,18 @@ Call: a third option "show window", and which one is the default.
   runs behind the tray icon. (Default.)
 
 This applies to every download that starts from outside the app window: a
-captured download, the video button, a magnet or `.torrent` link. Adding by
-hand inside the window leaves the window as it is. In the two quiet modes a
-Windows notification says "Download started" with the file name, so a
+captured download, the video button, a web address given to the exe. Adding
+by hand inside the window leaves the window as it is. In the two quiet modes
+a Windows notification says "Download started" with the file name, so a
 capture is never silent. A link sent with "Download later" says "Saved for
 later" instead. A link the app cannot take says "Download not added" with
 the reason, in every mode. (Calls.)
+
+A torrent is the exception. Decided on 25 December 2026: a magnet link or a
+`.torrent` file from outside the window always brings the window forward
+with the list of the torrent's files, whatever this setting says. Nothing of
+a torrent starts unseen, because one can be 100 GB. (Before that this
+section counted a magnet link among the downloads that follow the setting.)
 
 The quiet modes never touch a window that is already on screen. "Minimized"
 only makes sure there is a taskbar button; "minimize to system tray" leaves
@@ -193,7 +201,8 @@ the window wherever it is. (Call.)
 
 A web address given to the app's exe on the command line is added as a
 download and counts as started from outside the window, like a download the
-browser hands over. (Call.)
+browser hands over. (Call.) A magnet link and the path of a `.torrent` file
+are taken there too (section 5.4).
 
 ### 5.2 Video
 
@@ -335,6 +344,23 @@ As built (calls):
   down then, the question starts it again first (section 7.4). Only when it
   stays down is the address answered with "Video engine could not start" and
   not added.
+- Torrents. The field is called "Web address or magnet link". Under it a
+  button "Open a .torrent file" opens Windows' own dialog for picking a
+  file. While the app looks for a magnet link's torrent, the dialog says
+  "Looking for the torrent…"; "Cancel", Escape or a click beside the dialog
+  ends the search. A web address that answers with a torrent file is opened
+  as a torrent.
+- A torrent turns the dialog to its third step, under the same heading: the
+  torrent's name, a tick box "All files" (mixed while some are ticked), one
+  tick box for each file with its path and size, a line that counts the
+  ticked ones (`3 of 4 files · 58 MB`), "Download later", and the buttons
+  "Back" and "Download". All files are ticked at first. Without a tick
+  "Download" answers "Choose at least one file". The keyboard starts on "All
+  files", and there Space ticks and Enter does nothing: a torrent is started
+  only by the button. Its offer is kept like a video's, for 30 minutes and
+  the newest 20, and the window sends back only the offer's number and the
+  numbers of the ticked files. One that is gone is answered with "That list
+  is out of date. Add the torrent again."
 
 ### 5.4 Torrents
 
@@ -342,6 +368,52 @@ Magnet links and `.torrent` files clicked in the browser open in the app.
 The app shows the files in the torrent and lets the owner untick the ones
 they do not want before starting. (Call.) Seeding stops when the download
 completes. (Call: this is a download tool, and stopping keeps it simple.)
+
+As built (calls, but for the first line of this list):
+
+- Decided on 25 December 2026, all three: a torrent from outside always
+  brings the window forward with its files (section 5.1); the app becomes
+  the program for magnet links and `.torrent` files only where no program
+  has them, with a switch that is on at first; and there is no limit on what
+  is sent to others while a torrent downloads.
+- The ways in: a magnet link, or the web address of a `.torrent` file, in
+  Add URL; the dialog's button; a `.torrent` file a browser offers (section
+  7.7); and a magnet link or a `.torrent` file that Windows hands to the exe.
+- A torrent from outside waits in the main process until the window can show
+  it. It waits while any dialog of the window is open: Add URL, Delete,
+  Restart, the shut-down countdown, or "Restart and update?" in Settings. A
+  key meant for that dialog must not reach the torrent. Then it gets an Add
+  dialog of its own, and the next one waits for that to close. The newest 20
+  wait, and a list of files for 30 minutes; for each one that is dropped a
+  notification says "Download not added" and "That list is out of date. Add
+  the torrent again."
+- A magnet link is searched for at most 120 seconds, then the dialog says
+  "Nobody who has this torrent could be found. Try again later."
+- A web address counts as a torrent file when its first answer has the type
+  `application/x-bittorrent` or names a file that ends in `.torrent`, and is
+  not known to be bigger than 16 MiB. The app then fetches it, for at most
+  15000 ms. If it does not read as a torrent it is saved as the file it is.
+- One torrent is one row, of the category Torrents whatever its files are. A
+  torrent of one file arrives as that file in the Torrents folder, one of
+  several as a folder with the torrent's name. A taken folder name gets its
+  number at the very end (`Ubuntu 24.04 (1)`), a taken file name before its
+  ending, as everywhere.
+- Queue, pause, resume, restart, "Download later" and the speed limit work as
+  for a file. The files are chosen once: after the start the choice stands.
+- A torrent that is in the list and not done is refused a second time with
+  "This torrent is already in the list". A done one is taken again, into a
+  name with a number.
+- A torrent of which no byte comes for 30 minutes fails with "Nobody is
+  sharing this torrent right now. Try again later." Else it would hold a
+  place in the queue for ever and keep "Shut down when done" from firing.
+  "Retry" carries on with what is there.
+- "Copy address" gives a magnet link made of the torrent's hash and name.
+- "Download later" on a link to a `.torrent` file in the browser saves that
+  file, as before.
+- Left out: choosing files again after the start; seeding, ratios and an
+  upload limit; a list of peers or trackers; looking for others in the home
+  network (local peer discovery), and DHT over IPv6; opening a port in the
+  router; a torrent file at a `\\server\share` path handed over from outside.
 
 ## 6. Main window
 
@@ -411,14 +483,19 @@ Layout:
 - Right: the download list. Each row has a coloured tile by type, the name,
   one line of facts (size, speed, time left, connections or peers), a
   progress bar while running, and a status pill (percentage, Queued, Paused,
-  Done, Failed).
+  Done, Failed). A torrent's row says `14 peers` (or `1 peer`) where a
+  file's says `8 connections`, and `looking for peers` while it has none and
+  nothing arrives. (Call.)
 - Toolbar over the list: Resume, Pause, Delete act on the selected rows.
   "Clear finished" removes finished rows from the list and leaves the files
   on disk. (Decided: the button. Call: files stay.)
-- Delete asks whether to remove the file from disk as well. (Call.)
-- Double-clicking a finished row opens the file; a row menu offers "Show in
-  folder", "Copy address", "Restart", and for unfinished rows "Download
-  later" (section 7.9). (Call.)
+- Delete asks whether to remove the file from disk as well. (Call.) For a
+  torrent the box says "Also delete the files from disk", and the text "Its
+  files stay on disk unless you tick the box."
+- Double-clicking a finished row opens the file, and for a torrent of
+  several files its folder; a row menu offers "Show in folder", "Copy
+  address", "Restart", and for unfinished rows "Download later" (section
+  7.9). (Call.)
 - Closing the window keeps the app running in the system tray so capture and
   the schedule keep working. Quit is in the tray menu. (Call.)
 
@@ -469,6 +546,29 @@ What it gained with the `yt-dlp` engine (calls):
   came from, so the two engines may use the same job ids. The speed limit
   goes to both engines.
 
+What it gained with torrents (calls):
+
+- A job can carry a `torrent`: the kept torrent file, the torrent's hash as
+  the app read it, whether it has one file, the numbers of the chosen files
+  in `aria2`'s words (`1-3,7`), the place of every file, and how many bytes
+  the chosen files hold. Its address is then not asked for.
+- A start can be refused for good (`JobRefused`): the job itself is at
+  fault, and the row fails instead of going back to the queue. A torrent's
+  start that is cut off because the app quits is never answered, so the row
+  carries on at the next start of the app.
+- For a torrent `hasLeftovers` and `discard` speak of a file or of a folder:
+  the control file beside it, and those directly in the torrent's folder. A
+  control file that belongs to another download is never taken for the
+  torrent's: `X.aria2` is left alone when `X` stands beside it and is none
+  of the torrent's places. For a plain file only its own `<file>.aria2`
+  counts.
+- The `aria2` engine also searches: `fetchTorrent(link)` gives the torrent
+  file a magnet link names, or the reason why not. Only the torrent service
+  (section 7.3) uses it.
+- A row that is stopped and started again quickly gets one launch: the newer
+  one takes the place of the one that waits. (Before that, quick clicks could
+  leave a row "running" with nothing downloading, a plain file too.)
+
 ### 7.3 aria2
 
 - Started by the app as a child process with RPC enabled, bound to
@@ -483,6 +583,87 @@ What it gained with the `yt-dlp` engine (calls):
   sniffing, magnet links and `.torrent` files.
 - Captured downloads carry the browser's cookies, referrer and user agent so
   that downloads behind a login work.
+
+As built for torrents (calls). The code that knows torrents is in
+`src/main/torrent`; what is special about a torrent's row is in
+`src/main/downloads/torrent-rows.ts`.
+
+- `aria2` is started with these arguments more:
+  - `--rpc-max-request-size=32M`: a torrent file of 16 MiB fits into one
+    request;
+  - `--rpc-save-upload-metadata=false`: it puts no copy of the torrent file
+    beside the download;
+  - `--seed-time=0`: sending stops when the download is done;
+  - `--bt-remove-unselected-file=true`: pieces run over the ends of files,
+    and the parts of files nobody chose go at the end;
+  - `--bt-stop-timeout=1800`: half an hour without a byte ends a torrent;
+  - `--bt-enable-lpd=false` and `--enable-dht6=false`: nobody in the home
+    network is told what is downloaded, and there is no DHT over IPv6;
+  - `--enable-dht=true`, its table in `dht.dat` in the folder `torrents` of
+    the app's data folder, and the entry point `router.bittorrent.com:6881`:
+    a fresh `aria2` knows no other computer, and could find no magnet link
+    that names no tracker.
+
+  There is no limit on what is sent (decided).
+
+- Ports. `aria2` opens its BitTorrent port (TCP) and its DHT port (UDP) when
+  the first torrent or magnet link is given to it, not at its start. It
+  picks them at random from 6881 to 6999. Windows may then ask about
+  `aria2c.exe`, because it listens for other computers. Torrents work with
+  either answer.
+- The kept torrent file. As soon as the app has read a torrent it writes a
+  torrent file of its own, `<hash>.torrent` in the folder `torrents` of the
+  app's data folder: the info part's own bytes, and of the rest only the
+  trackers and the web addresses that hold the files too (web seeds), as far
+  as they may be asked (section 8). That is what `aria2` gets. It is written
+  beside its place first (in `incoming`) and then renamed, so it is whole or
+  not there. At its start, before `aria2` is up, the app removes the kept
+  files that no row needs and everything in `incoming`.
+- A magnet link becomes a link of the app's own, with the hash and the
+  trackers that may be asked. `aria2` fetches the torrent's details for it,
+  and nothing else, into a folder of its own in `incoming`, which goes
+  afterwards. A torrent the app has already is not searched for: its kept
+  file is read. Two links for one torrent are one search.
+- A second look at the hash. The app adds a torrent paused, with a place for
+  every file and the numbers of the chosen ones, asks `aria2` which torrent
+  it read, and lets it go only when the hash is the one the app read. What
+  goes wrong in these steps is held against the torrent: "This torrent
+  cannot be downloaded", and it is not started again by itself. The app
+  never asks `aria2` for a torrent's `files`, because some torrents end it
+  that way.
+- When `aria2` ends, a running torrent starts again with the engine, like
+  any job. One whose job is lost twice running, without coming past the
+  bytes it had, fails with "This torrent cannot be downloaded": it may be
+  what ends `aria2`, and every other download with it. A start by hand
+  forgets the count.
+- Carrying on goes from `aria2`'s control file. For a torrent of one file it
+  is beside the file; for one of several files it is in the torrent's
+  folder, under the torrent's own name. Where the torrent was started before
+  and no control file is there, `aria2` checks what is on the disk first
+  (`check-integrity`), which takes as long as reading it. That holds for a
+  new job and for the resume of a paused one alike. It is what happens after
+  a crash before the first save, and for a torrent whose name is so long
+  that `aria2` writes no control file.
+- Whether a torrent was ever started is kept on its row. One that never was
+  has written nothing: when something stands at its place by then, it takes
+  a free name, and nothing of what is there is marked, deleted or written
+  over. One that was started never takes another name, because what is at its
+  place is its own.
+- Progress is counted in the bytes of the chosen files, not in `aria2`'s
+  whole pieces.
+- When a torrent is done, what is left of the files nobody chose is removed,
+  and then the folders that are empty.
+- Deleting a torrent with its files goes in this order: the control files
+  first; then the files the torrent wrote, which are the chosen ones of a
+  done row and every place of any other; then the folders that are empty. A
+  delete that is cut off so leaves no control file that counts deleted files
+  as there. A file of the owner's in the torrent's folder stays, and so does
+  the folder then. "Restart" removes every place, also of a done row. When a
+  control file cannot be deleted, nothing else is, and the owner is told.
+- `DM_TORRENTS_THIS_PC_ONLY=1` in the environment is for tests and
+  rehearsals: `aria2` then runs with `--enable-dht=false` and
+  `--interface=127.0.0.1`, so that it listens on this computer only, and of
+  a torrent's addresses only those at `127.0.0.1` are kept.
 
 ### 7.4 yt-dlp, Deno, ffmpeg
 
@@ -780,6 +961,14 @@ database's version 4) reads as a plain file. A video row has the engine
 `ytdlp`; the work folder its engine keeps is not in the store, because it
 follows from the file's name (section 7.4).
 
+The database's version 5 added three columns for torrents: `torrent_hash`,
+`torrent_files` (the numbers of the chosen files, in `aria2`'s words) and
+`torrent_started` (whether the row ever wrote anything, section 7.3). A
+torrent's row has the engine `aria2`, the category Torrents, and as its
+address a magnet link made of the hash and the name. The places of its files
+are not in the store: they follow from the kept torrent file and the row's
+name. (Calls.)
+
 ### 7.7 Browser extension
 
 One extension for all three browsers. Manifest V3. A fixed `key` in the
@@ -832,6 +1021,17 @@ Capturing ordinary downloads:
    the app keeps the download, because the browser may already have let go
    of its copy. This ordering is what prevents a lost download: two copies
    can happen, none cannot.
+
+A `.torrent` file (calls). The extension offers it like any other download
+and did not change. When the name an offer gives ends in `.torrent`, or its
+type is `application/x-bittorrent`, and it is not known to be bigger than 16
+MiB, the app first fetches the file itself, with the offer's cookie, page
+and user agent, for at most 3000 ms. If it reads as a torrent, the app
+replies "accepted", the browser drops its copy, and the window shows the
+torrent's files (section 5.4). If not, the offer goes on as any other
+download, with step 4. The one exception to "none cannot" is here: the
+torrent is held only until the owner chooses, so when the app ends before
+that, the small file has to be clicked again.
 
 The two sides speak version 1 of a small message protocol, and each ignores
 a message type it does not know, so an extension and an app of different
@@ -1081,6 +1281,12 @@ the Windows Downloads folder: `Video`, `Music`, `Documents`, `Programs`,
 endings and the folders. A file name that already exists gets a number
 added, never overwritten. (Call.)
 
+A torrent goes into the Torrents folder whatever its files are: a torrent of
+one file as that file, one of several as a folder with the torrent's name,
+and its files keep their own folders in there. A `.torrent` file that is
+saved as the file it is lands in the Torrents folder too, by its ending.
+(Calls.)
+
 ### 7.11 Settings screen
 
 Same card style as the main window. Groups:
@@ -1114,6 +1320,15 @@ Same card style as the main window. Groups:
   example "Pause the video downloads first". The group asks for the status
   when the screen opens and listens while it is open, as "Browser link"
   does.
+- Torrents: under the group's title "While a torrent downloads, parts of it
+  are sent to others, and they can see your internet address. Sending stops
+  when the download is done." Then one switch, "Open magnet links and
+  .torrent files with this app" (on by default; section 8 says what it
+  writes). Where another program has one of the two, the line under the
+  switch says "Another program opens magnet links on this PC." or "Another
+  program opens .torrent files on this PC.", each with "Windows decides
+  which: Settings > Apps > Default apps." When the app could not find out, it
+  says nothing.
 - Browser link: for each of Chrome, Edge and Brave one of "Connected", "Not
   connected" (linked, but the browser is closed or has no extension loaded)
   and "Not linked" (the registry value is missing or names another copy);
@@ -1125,8 +1340,8 @@ Same card style as the main window. Groups:
 
 A group appears in Settings when the part it controls exists. Capture and
 Browser link arrived with the extension; Video arrived with the app's half
-of the video work, and sits between Browser link and Folders by type on the
-screen. (Call.)
+of the video work, and Torrents with torrents. On the screen Browser link,
+Video, Torrents and Folders by type follow each other in this order. (Call.)
 
 Values are checked in the main process before they are saved: connections 1
 to 16, downloads at the same time 1 to 10, speed limit a whole number of
@@ -1196,6 +1411,7 @@ which is public (decided).
   moves (section 7.4).
 - Only `http`, `https`, `ftp` and `magnet` addresses are accepted, and from
   the browser only `http` and `https`.
+- Torrents have a part of their own at the end of this section.
 - Cookies passed from the browser are used for that one download. They go
   only to the site the browser gave them for: a request of the app's own
   that a redirect takes to another site carries none, and `aria2` is handed
@@ -1230,6 +1446,146 @@ which is public (decided).
   that and what is left.
 - The owner is responsible for having the right to download what they
   download. The app does not attempt to defeat DRM.
+
+Torrents, as built (calls):
+
+- A torrent file is made by a stranger, and the app reads it itself before
+  `aria2` sees it. The reader is stricter than `aria2`, because `aria2`
+  1.37.0 ends itself, with every download it runs, at a key that stands
+  twice in the info part, and at a piece length of 2 GiB or more when it is
+  asked for the torrent's files. And from an info part whose keys are out of
+  order it takes another hash than the bytes have, so it would download
+  another torrent than the one that was shown.
+- What the reader takes: at most 16777216 bytes, 5000 files and 1000000
+  values, 40 deep; a piece length from 1 to 268435456; at most 100 trackers
+  and 20 web seeds. A key that stands twice anywhere, info keys out of order
+  and numbers with zeros in front give "This torrent file is damaged". A
+  torrent of version 2 alone gives "This torrent is in a newer format this
+  app cannot use", because `aria2` cannot download it; one that is both
+  works. The reader puts a sign in front of every key it holds: the V8 of
+  Electron files a text that looks like a whole number under a hash anyone
+  can work out, and a small file full of such keys froze the app.
+- No name out of a torrent reaches the disk as it is. Each part of a path is
+  cleaned like any file name; two files that would share a place, also when
+  only capitals differ, get numbers; a path of more than 240 characters is
+  replaced by a place directly in the torrent's folder, with the name cut to
+  fit; and names that Windows or `aria2` uses itself (`con`, `LONGFI~1.TXT`,
+  `x.aria2`) are changed. `aria2` is told a place for every file, chosen or
+  not, and the engine refuses a place outside the torrent's own. The one
+  exception is the control file, which `aria2` names after the torrent and
+  puts directly into the torrent's folder.
+- The name on a row decides what a delete removes, so a row out of the store
+  whose name is not a clean one is refused.
+- Fillers (files a torrent marks with `p`, or with a name that starts with
+  `.pad` or `_____padding_file_`) are never shown and never chosen. A torrent
+  with nothing else in it is refused with "This torrent cannot be
+  downloaded". Signs in a name that turn the direction of writing are taken
+  out before it is shown.
+- A magnet link holds at most 8192 characters and must name a torrent, by 40
+  hex digits or 32 of base 32. Else it is refused with "This magnet link
+  cannot be used". Of the rest of it only the trackers are used.
+- What addresses a torrent may name. `aria2` asks every tracker and web seed
+  of a torrent, with the path and query as they stand, so a torrent could
+  make the PC ask a router's settings page. Of a torrent file and of a magnet
+  link the app keeps only `http`, `https` and `udp` addresses that are
+  written plainly and lead to the internet. Left out are the addresses of
+  this PC and of home networks, those kept for special uses, and names that
+  exist only at home (without a dot, or ending in `.local`, `.lan`, `.home`
+  and the like). Of IPv6 only `2000::/3` is kept, and of that not `2002::/16`
+  and `2001::/32`: the addresses of these two tunnels hold an IPv4 address,
+  which can be one at home.
+- Known limit: the app judges the address as it is written. A public name
+  that leads to a device in the home network is asked, and so is such a
+  device when a public server redirects there. A proxy of the app's own on
+  `127.0.0.1` would mend it: a trial showed that `all-proxy` on one torrent
+  catches trackers, redirects and web seeds; trackers over `udp` were not
+  tried.
+- From outside the window. What Windows hands over stands after a `--` in the
+  exe's command, `"<exe>" -- "%1"`: there nothing a link holds can pass for a
+  switch. Exactly one argument is taken; a link with a quote in it makes
+  several and is refused. Of paths only one that starts with a drive letter
+  and ends in `.torrent` is read, of at most 260 characters. A path to
+  another computer (`\\server\share`) is not even looked at, because Windows
+  would greet that computer with the owner's name and a proof of the
+  password; the notification says "This torrent file is not on a drive of
+  this PC". A refused link or path is not repeated in the notification.
+  Known limit: a drive letter can stand for a network drive.
+- The registry. Everything is written for the current user, by `reg.exe`,
+  and only by the installed app with its usual profile. The app makes itself
+  a choice that Windows offers under Default apps, which takes nothing from
+  anybody: the classes `Abhijithkm.DownloadManager.magnet` and
+  `Abhijithkm.DownloadManager.torrent` under `HKCU\Software\Classes`, the key
+  `HKCU\Software\Abhijithkm\DownloadManager`, and a value in
+  `HKCU\Software\RegisteredApplications`. It takes the two shared places,
+  `HKCU\Software\Classes\magnet` and the own value of
+  `HKCU\Software\Classes\.torrent`, only when it knows that nobody has them.
+  A question that is not answered counts as no answer, and nothing is
+  written. What the owner picked in Windows is read and never written.
+- The switch takes all of that out again. `HKCU\Software\Classes\magnet` is
+  changed or deleted only when its command is a quoted path to an exe of the
+  app's name with exactly the app's own ending after it. The uninstaller
+  removes none of these keys; the README gives the commands.
+- `HKCU\Software\DownloadManager`, without `Abhijithkm`, belongs to another
+  program. The app neither reads nor writes it.
+- Every file of a torrent gets the mark of a file from the internet, zone 3
+  with the row's magnet link as its address, whichever way the torrent came.
+  While a row is not done that is every file of it on the disk, the ones
+  that were not chosen too, because `aria2` can have written those whole; of
+  a done row it is the chosen ones. The marks go on when a job shows its
+  first progress, whenever the row stops, when it is taken from the list
+  without its files, and at the app's start for a row that is paused or
+  failed. A round of marks gives way to newer work for the row, because 5000
+  files take a while, and the next progress or stop makes good what was cut
+  short.
+- What leaves the PC. While a torrent downloads, its parts are sent to
+  others, without a limit. Those others see the PC's internet address, and so
+  do the torrent's trackers and web seeds, asked as soon as it starts; a
+  magnet link's trackers, asked as soon as it is looked for; and
+  `router.bittorrent.com` and the computers of the DHT, from the first
+  torrent on. Sending stops when the download is done, paused or removed.
+  `aria2` tells nobody in the home network, and the app opens no port in the
+  router.
+
+Known limits of torrents, beside the ones above:
+
+- `aria2` fetches at most 8 MiB of details for a magnet link, and says
+  nothing about more. A torrent of thousands of files can have more; its
+  search ends with "Nobody who has this torrent could be found. Try again
+  later." Its `.torrent` file opens.
+- A registry key that may not be read counts as one that is not there:
+  `reg.exe` ends with 1 for both. And `UserChoiceLatest`, a newer note of
+  Windows beside the owner's pick, is not followed.
+- Another maker's exe that is called `download-manager.exe` too reads as
+  "this app" in Settings. Its keys are left alone.
+- A torrent file within a few bytes of 16 MiB can be over the limit once the
+  app has written it anew, and is then refused when it is read again.
+- A torrent file of 16 MiB that is made for it, with very long keys of one
+  length, can hold the app for about 2.4 seconds (measured).
+- A kept torrent file is known by its hash alone. One that was changed by
+  hand in the app's data folder, outside the info part, is taken as it is.
+- Two torrents that start at the same moment, one of which ends `aria2`: both
+  are refused. The reader keeps out the two known kinds that do that.
+- The app ends right after a torrent was noted as started and before `aria2`
+  made anything: a folder the owner later puts at that very name counts as
+  the torrent's own.
+- When the app quits while the files of a done torrent are marked, the rest
+  do not get the second mark; as a rule they have the one from the first
+  progress. When it quits in the middle of a big delete, the row is back at
+  the next start.
+- Deleting a done row without its files puts the mark back on a file the
+  owner had taken it off.
+- On Windows 10 a torrent named like a device (`nul`) keeps no control file,
+  and is checked instead.
+- On the Settings screen a torrent from outside takes the keyboard, and a
+  number that is half typed is saved then, because a field saves when it is
+  left.
+- The same magnet link clicked twice opens two dialogs, one after the other.
+- The torrents that wait for the window are only in memory: one that waits
+  when the app ends, or that opens in the moment before "Restart and update"
+  ends it, has to be opened again.
+- A torrent whose own name carries a number already can get a second one,
+  `Harbour (1) (1)`, when something stands at its place before its first
+  start.
 
 ## 9. When things go wrong
 
@@ -1322,6 +1678,36 @@ As built for video (calls):
   When the self-update itself ran and failed, that is noted in
   `update-check.json`, and the weekly check then waits 24 hours before it
   tries again. A finished one notes the day shown in Settings.
+
+As built for torrents (calls):
+
+- A torrent that is refused adds no row. The words, in the dialog or, for a
+  file Windows hands over, in the notification "Download not added": "This
+  is not a torrent file", "This torrent file is damaged", "This torrent file
+  is too big for this app (16 MB at most)", "This torrent has too many files
+  for this app (5000 at most)", "This torrent is in a newer format this app
+  cannot use", "This torrent has file names this app cannot use", "The path
+  of the Torrents folder is too long for this torrent", "This torrent file
+  is not on a drive of this PC", "Could not read the torrent file", "Could
+  not save the torrent file", "This torrent is already in the list" and
+  "This torrent cannot be downloaded". A torrent file a browser offers that
+  is refused goes on as a download of the file itself (section 7.7).
+- A magnet link: "This magnet link cannot be used", "Nobody who has this
+  torrent could be found. Try again later." and, after the owner ended the
+  search, "Stopped looking", which nobody sees, because the dialog has gone.
+- A row whose torrent nobody shares, or whose only servers do not have it,
+  fails with "Nobody is sharing this torrent right now. Try again later."
+  "Retry" carries on with what is there.
+- "This torrent's file is missing. Add the torrent again, then retry this
+  download." is said when the kept torrent file is not there, is damaged or
+  is another torrent's. One that another program holds is tried again for a
+  second (20 tries, 50 ms apart), when it is read as when it is replaced,
+  and then the reason is "Could not read the torrent file".
+- A row fails with "This torrent cannot be downloaded" when `aria2` refuses
+  the torrent, reads it as another, or ends twice running while it runs it
+  (section 7.3). It is not started again by itself.
+- "This torrent is already downloading" is `aria2`'s answer to a torrent it
+  runs already. The app refuses such a torrent before that.
 
 ## 10. Testing
 
@@ -1532,6 +1918,62 @@ What covers the browser's half of video, as built:
   minutes; the popup while its tab moves on; full screen; a touch screen;
   and a film behind a page's header, whose link must stay free.
 
+What covers torrents, as built:
+
+- No test asks a real tracker, a real peer or the DHT. Every `aria2` a test
+  starts for torrents asks and hears `127.0.0.1` only. No test writes the
+  registry or starts the installed app.
+- Unit tests: the reader, with torrents made to do harm (keys twice or out of
+  order, lists a thousand deep, sizes that are no numbers, 5001 files, names
+  that are `..`, a drive, a device or a stream of a file), and one that reads
+  a file of keys which look like numbers in the bundled Electron itself; the
+  places of files; which addresses may be asked; `aria2`'s arguments and
+  error codes; the store's new columns; the manager with torrents: names,
+  marks, the order of a delete, a torrent that ends `aria2`, what a row that
+  never started may touch; the torrent service with a stand-in for `aria2`:
+  offers, searches, the kept files and their sweep; empty folders; the small
+  fetch of a torrent file; a browser's offer of one; the exe's arguments; the
+  torrents that wait for the window; the registry, against a stand-in for
+  `reg.exe` that behaves as the real one was seen to; and in the window the
+  dialog's third step, the row's words, the Delete dialog and the group in
+  Settings.
+- Tests against the real `aria2c.exe`, with a tracker of the test's own and a
+  second `aria2` that shares made-up torrents, all on `127.0.0.1`: the chosen
+  files land at their places and nothing else is left; pause and resume;
+  carrying on after a stop, with and without the control file; a torrent
+  that `aria2` reads as another, and one that ends it; a place outside the
+  torrent's own; a torrent nobody shares; the search for a magnet link, two
+  at once, one that is ended, one that finds a file that is too big; and that
+  `aria2` listens for nobody until a torrent comes, and then on `127.0.0.1`
+  only.
+- A rehearsal on the unpacked build, by a script kept outside the repository,
+  with a data and a download folder of its own, `DM_TORRENTS_THIS_PC_ONLY=1`
+  and a tracker and a seeding `aria2` on `127.0.0.1`. It goes through: a
+  magnet link with two of four files chosen, their marks, and the address of
+  a home network that is left out of the kept file; every port of `aria2` on
+  `127.0.0.1`; a torrent file handed to a second copy of the exe, one at a
+  `\\server\share` path, and a damaged one; a quit at a third of a download
+  and the start after it; a delete with a file of the owner's in the folder;
+  a search that is ended; that the four places in the registry read the same
+  before and after; and that no `aria2c.exe` is left after a quit.
+- Not covered by any test: real trackers and the DHT; what Windows asks about
+  `aria2c.exe`; what Windows shows under Default apps, and a program it only
+  knows as a choice; whether the window comes to the front for a torrent a
+  browser offers or only flashes in the taskbar; a torrent of many gigabytes,
+  where the check of what is on the disk takes minutes; and a torrent file
+  that the reader takes and `aria2` still ends at. For the last one the
+  engine's refusal and the count of lost jobs are the answer (section 7.3).
+- Waiting for the owner, by hand (the README has the list with what to
+  expect), with torrents that may be passed on freely: a pasted magnet link,
+  and what Windows asks then; a `.torrent` file clicked in a browser, opened
+  in Explorer without signing out first, and picked with the dialog's button;
+  a magnet link clicked on a web page; some files unticked; pause, quit,
+  start and resume; a delete with a file of the owner's in the folder; the
+  switch in Settings, with a look at the registry; a PC where another program
+  has magnet links; the speed limit; "Download later"; a magnet link without
+  a tracker, and one that nobody has; and a program out of a torrent, which
+  Windows must ask about.
+
 ## 11. Suggested order of work
 
 Each step ends with something usable.
@@ -1546,8 +1988,9 @@ Each step ends with something usable.
 
 Order as built: step 4 came second, straight after step 1, together with
 the tray, "Start with Windows" and app updates (7.12), because the schedule
-and the "when a download starts" choice need the tray. Step 2 came third, and
-step 3 fourth and fifth (below). Step 5 follows; what is left of step 6 is
+and the "when a download starts" choice need the tray. Step 2 came third,
+step 3 fourth and fifth (below), and step 5 sixth
+(`docs/superpowers/plans/2026-12-25-torrents.md`). What is left of step 6 is
 error handling polish.
 
 Step 3 was built as two plans, and both are built. The first is the app's
@@ -1817,3 +2260,74 @@ Settled while building the video button (sections 5.2, 7.4, 7.7 and 8):
   the extension" in the popup, or with the reload button on its Extensions
   page. The popup's line about it came with this version, because the old
   extension goes on without a word otherwise.
+
+Settled while building torrents (sections 5.1, 5.3, 5.4, 7.2, 7.3, 7.6, 7.7,
+7.10, 7.11, 8 and 9).
+
+The owner decided three things on 25 December 2026:
+
+- A magnet link or a torrent file from outside the window always brings the
+  window forward with the list of files, whatever "When a download starts"
+  says.
+- The app makes itself the program for magnet links and `.torrent` files only
+  where no program has them. A switch in Settings turns that on and off, and
+  it is on at first.
+- No limit on what is sent to others while a torrent downloads.
+
+The rest are calls:
+
+- One row for a torrent, of the category Torrents, in the Torrents folder: a
+  torrent of one file as that file, one of several in a folder named after
+  it. A folder's number goes at the very end.
+- The app reads the torrent file itself and is stricter than `aria2`, because
+  some files end `aria2` or make it download another torrent (section 8). A
+  torrent of version 2 alone is refused.
+- `aria2` gets a torrent file the app has written and a magnet link the app
+  has made, with the addresses of this PC and of the home network left out.
+  The written address is judged, not where it leads (known limit, section
+  8). The two IPv6 tunnels that hold an IPv4 address are left out too: no
+  honest tracker lives there.
+- Limits: a torrent file of 16 MiB, 5000 files, 1000000 values 40 deep, a
+  piece length up to 256 MiB, 100 trackers and 20 web seeds; a magnet link of
+  8192 characters.
+- A torrent is added paused and let go only when `aria2` read the same hash.
+  One that `aria2` refuses, reads as another or dies of is not started again
+  by itself.
+- Every file's place is the app's own, and fillers are never shown. A torrent
+  of fillers alone is refused: an empty list has no way on.
+- What is kept: the torrent file by its hash in the app's data folder, and on
+  the row the hash, the numbers of the chosen files and whether it was ever
+  started. The last one is on the row and not in memory, because else files
+  of the owner's could be written over or deleted after the app was opened
+  again.
+- A search of 120 seconds for a magnet link, with `router.bittorrent.com` as
+  the way into the DHT.
+- Half an hour without a byte ends a torrent; so does a job that is lost
+  twice running with `aria2`, without coming past the bytes it had.
+- Carrying on goes from the control file, else from a check of what is on the
+  disk, at a new job and at a resume alike. Another download's control file
+  in the same folder is never deleted: that download would then end "done"
+  with wrong content, and nobody would know.
+- Progress is counted in the bytes of the chosen files. A row counts peers.
+- The mark of a file from the internet goes on every file of a torrent, by
+  hand or not, because a torrent brings files from strangers. A round of
+  marks gives way to newer work and is made good later: a resume must not
+  wait behind 5000 files.
+- Deleting: the control files first, then the torrent's own files, then empty
+  folders. A file of the owner's stays. When a control file cannot be
+  deleted, nothing is, and the owner is told. Restart clears every place.
+- The same torrent twice is refused while the first is not done.
+- A web address, or a browser's offer, that turns out to be a torrent file is
+  opened as a torrent; otherwise it is saved as the file it is. The extension
+  did not change, and "Download later" on a link neither.
+- A torrent from outside waits while any dialog of the window is open. And
+  Enter in the list of files never starts a torrent; it takes a press of the
+  button. Both keep a key that was meant for something else from starting or
+  losing one.
+- Windows: the app is a choice for both kinds, under names of its own, and
+  takes a link only where it knows that nobody has it. The command is
+  `"<exe>" -- "%1"`. Of paths handed over only those on a drive are read.
+- The firewall: Windows may ask about `aria2c.exe` when the first torrent
+  starts. Torrents work with either answer.
+- `DM_TORRENTS_THIS_PC_ONLY=1` for rehearsals (section 7.3).
+- Left out: section 5.4 has the list.

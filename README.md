@@ -11,7 +11,8 @@ start there (see [Browser capture](#browser-capture)), and puts a **Download vid
 the video players in web pages (see [Video in the browser](#video-in-the-browser)). You can also
 paste the address of a page with a video into the app. Either way you choose a quality, and the
 video arrives as one MP4 file (see [Video](#video)). A plain video or sound file can be taken just
-as it is. Torrents come in a later plan. The design is in
+as it is. The app downloads torrents too, from a magnet link or a `.torrent` file, and you choose
+which of the files you want (see [Torrents](#torrents)). The design is in
 [download-manager-design.md](download-manager-design.md).
 
 The page to download it from, with the set-up in pictures, is
@@ -22,7 +23,7 @@ The page to download it from, with the set-up in pictures, is
 Download `download-manager-<version>-setup.exe` from the
 [latest release](https://github.com/abhijithkm/new-download-manager/releases/latest) and run it.
 It installs for the current user and needs nothing else on the computer. Browser capture and video
-need 0.3.0 or newer, and the button over a video player 0.4.0 or newer.
+need 0.3.0 or newer, the button over a video player 0.4.0 or newer, and torrents 0.5.0 or newer.
 
 The installer is not signed, so Windows SmartScreen asks before running it: choose **More info**,
 then **Run anyway**. Each release lists the SHA-256 of its installer, to compare with the file
@@ -52,7 +53,7 @@ pwsh scripts/fetch-tools.ps1
 
 The second command downloads four programs, about 190 MB in all:
 
-- aria2, which downloads ordinary files (`aria2c.exe`)
+- aria2, which downloads ordinary files and torrents (`aria2c.exe`)
 - yt-dlp, which finds the video on a page and downloads it (`yt-dlp.exe`)
 - FFmpeg, which joins a video's picture and sound into one MP4 file (`ffmpeg.exe` and
   `ffprobe.exe`)
@@ -63,8 +64,8 @@ It checks every download against the SHA-256 in `scripts/tools.lock.json` before
 copies anything, and puts the programs and their licence texts in `resources/bin`. A program
 that is already there in its version is skipped; `pwsh scripts/fetch-tools.ps1 -Force` fetches
 everything again. The app opens without the programs, and its window says what is missing: without
-aria2 "Download engine could not start", and no file can be downloaded; without yt-dlp "Video
-engine could not start", and a page address is refused with the same words.
+aria2 "Download engine could not start", and no file and no torrent can be downloaded; without
+yt-dlp "Video engine could not start", and a page address is refused with the same words.
 
 ## Run
 
@@ -72,12 +73,13 @@ engine could not start", and a page address is refused with the same words.
 npm run dev
 ```
 
-Click **Add URL**, paste an address that starts with `http`, `https` or `ftp`, and press Enter.
-The address of a page with a video offers a list of qualities first (see [Video](#video)).
+Click **Add URL**, paste an address that starts with `http`, `https` or `ftp`, or a magnet link,
+and press Enter. The address of a page with a video offers a list of qualities first (see
+[Video](#video)), and a torrent the list of its files (see [Torrents](#torrents)).
 
 - Select rows with a click, Ctrl+click or Shift+click, then use **Resume**, **Pause** or
   **Delete**. The arrow keys, Delete and Ctrl+A work too.
-- Double-click a finished row to open the file.
+- Double-click a finished row to open the file. For a torrent of several files it opens the folder.
 - The **...** button on a row, or a right-click, gives Show in folder, Copy address, Restart,
   and Retry on a failed row.
 - **Clear finished** removes finished rows from the list. The files stay.
@@ -92,7 +94,8 @@ The address of a page with a video offers a list of qualities first (see [Video]
   download is added to it. The address of a page with a video is added without asking, in the
   quality that **Preferred quality** in Settings chooses first. When such an address starts the
   app, it takes a few seconds longer: the app waits until its video engine is up before it asks
-  about the page.
+  about the page. The app takes a magnet link and the full path of a `.torrent` file in the same
+  way. For those the window always comes forward, with the torrent's files to choose from.
 
 ## Settings
 
@@ -100,16 +103,17 @@ The **Settings** button is in the header. A change is saved when you leave the f
 Enter; tick boxes save at once. A value the app cannot use is refused with the reason under the
 field.
 
-| Group           | What it sets                                                                                                                                                                                                            |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Downloads       | Connections per download (1 to 16), downloads at the same time (1 to 10), the download folder, and what the window does when a download starts from outside it: show, minimize, or stay in the system tray.             |
-| Speed limit     | A limit in KB/s for all file downloads together. Each video gets the whole limit to itself, from its start; see [Video](#video).                                                                                        |
-| Schedule        | The days and hours in which downloads marked "Download later" run, shut down Windows when downloads are done, and start with Windows.                                                                                   |
-| Capture         | Browser capture on or off, the file endings the browser keeps, a smallest size, and the sites where capture is off. See [Browser capture](#browser-capture).                                                            |
-| Browser link    | Whether Chrome, Edge and Brave are connected, **Repair browser link** and **Show extension folder**.                                                                                                                    |
-| Video           | **Preferred quality**, the quality chosen first when a video offers several (1080p unless you change it), the video engine's version and the day it was last checked, and **Update video engine**. See [Video](#video). |
-| Folders by type | Which file endings count as Video, Music and so on, and a folder of its own for each kind.                                                                                                                              |
-| Updates         | The installed version, **Check now**, and **Update automatically**.                                                                                                                                                     |
+| Group           | What it sets                                                                                                                                                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Downloads       | Connections per download (1 to 16), downloads at the same time (1 to 10), the download folder, and what the window does when a download starts from outside it: show, minimize, or stay in the system tray. A torrent from outside always brings it forward. |
+| Speed limit     | A limit in KB/s for all file and torrent downloads together. Each video gets the whole limit to itself, from its start; see [Video](#video).                                                                                                                 |
+| Schedule        | The days and hours in which downloads marked "Download later" run, shut down Windows when downloads are done, and start with Windows.                                                                                                                        |
+| Capture         | Browser capture on or off, the file endings the browser keeps, a smallest size, and the sites where capture is off. See [Browser capture](#browser-capture).                                                                                                 |
+| Browser link    | Whether Chrome, Edge and Brave are connected, **Repair browser link** and **Show extension folder**.                                                                                                                                                         |
+| Video           | **Preferred quality**, the quality chosen first when a video offers several (1080p unless you change it), the video engine's version and the day it was last checked, and **Update video engine**. See [Video](#video).                                      |
+| Torrents        | **Open magnet links and .torrent files with this app**, on unless you switch it off, and whether another program opens them on this PC. See [Torrents](#torrents).                                                                                           |
+| Folders by type | Which file endings count as Video, Music and so on, and a folder of its own for each kind.                                                                                                                                                                   |
+| Updates         | The installed version, **Check now**, and **Update automatically**.                                                                                                                                                                                          |
 
 Notes on the schedule group:
 
@@ -132,6 +136,11 @@ the download has started, or waits its turn in the queue. Until then the browser
 running, so when the app cannot take a download the browser simply carries on. The worst case of
 this handover is two copies of a file, never none. From then on the download is the app's: one
 that fails later stays in the app's list with the reason, and the browser no longer has it.
+
+A `.torrent` file goes another way. The app reads it, comes forward with the list of the torrent's
+files (see [Torrents](#torrents)), and the browser drops its copy of the `.torrent` file. This is
+the one exception to "never none": if the app ends before you have chosen, nobody has the
+`.torrent` file any more, and you click its link again.
 
 ### Load the extension
 
@@ -192,6 +201,9 @@ The browser downloads these itself, as if the app were not there:
 - files the browser flags as dangerous
 - downloads another extension starts
 - a download that is not new, such as one the browser picks up again after its own restart
+
+This holds for a `.torrent` file too. Such a file is small, so it stays with the browser as a rule
+while **Leave small files to the browser** is on.
 
 Some downloads stay with the browser although nothing above applies. The app asks the server for
 the file itself before it takes a download, and leaves it to the browser when it does not get the
@@ -346,8 +358,18 @@ Good to know:
 - A file the app took from a browser carries the same "downloaded from the internet" mark the
   browser would have given it. Windows asks before it runs such a program, and Office opens such
   a document protected. **Unblock** in the file's Properties takes the mark off. A drive that
-  cannot hold the mark, such as most memory sticks, gets none, as with a browser. A download you
-  add in the app yourself carries no mark.
+  cannot hold the mark, such as most memory sticks, gets none, as with a browser. A file or a video
+  you add in the app yourself carries no mark.
+- The files of a torrent carry the mark whichever way the torrent came. The ones you did not choose
+  carry it too while they are there.
+- No name out of a torrent is used as a path. The app makes names of its own from them, and every
+  file of a torrent lands in the folder for torrents.
+- A torrent file that is not written as it should be is refused. aria2 gets only torrent files that
+  the app wrote itself, from what it read and checked.
+- The app reads no `.torrent` file at a `\\server\share` path that is handed to it from outside the
+  window. Windows would sign in to that computer with your name to fetch it.
+- On Windows 10 a torrent that is named like a device, such as `nul`, keeps nothing to carry on
+  from. The app checks what is on the disk instead.
 - For each download it offers to the app, also one the app then leaves to the browser, and for
   **Download later**, the extension tells the app the address of the file, the page it came from,
   the cookies the browser has for that address, and the name and version your browser gives to
@@ -377,6 +399,11 @@ Good to know:
 
 ### Remove it
 
+Before you uninstall the app, switch off **Open magnet links and .torrent files with this app** in
+**Settings** > **Torrents**. That takes the app's entries for them out of the registry. The
+uninstaller does not. If the app is gone already, see
+[Remove the entries for torrents by hand](#remove-the-entries-for-torrents-by-hand).
+
 Remove the extension on each browser's Extensions page. Uninstalling the app leaves its folder
 `%APPDATA%\download-manager` behind, with your settings, the list of downloads and the extension;
 delete that folder if you do not want to keep them. The files you downloaded are not in it. The
@@ -395,6 +422,45 @@ reg delete "HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.abhijithkm.dow
 ```powershell
 reg delete "HKCU\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.abhijithkm.download_manager" /f
 ```
+
+#### Remove the entries for torrents by hand
+
+Only for an app that was uninstalled with the switch still on. Windows then goes on looking for it
+when you click a magnet link or open a `.torrent` file. **Never delete
+`HKCU\Software\DownloadManager`, without `Abhijithkm` in it: that key belongs to another program.**
+
+1. See who has magnet links:
+
+   ```powershell
+   reg query "HKCU\Software\Classes\magnet" /s
+   ```
+
+   Only when the answer shows `download-manager.exe`, remove the entry:
+
+   ```powershell
+   reg delete "HKCU\Software\Classes\magnet" /f
+   ```
+
+2. See who has `.torrent` files:
+
+   ```powershell
+   reg query "HKCU\Software\Classes\.torrent" /ve
+   ```
+
+   Only when the answer shows `Abhijithkm.DownloadManager.torrent`, remove that value:
+
+   ```powershell
+   reg delete "HKCU\Software\Classes\.torrent" /ve /f
+   ```
+
+3. Remove what is the app's alone:
+
+   ```powershell
+   reg delete "HKCU\Software\Classes\Abhijithkm.DownloadManager.magnet" /f
+   reg delete "HKCU\Software\Classes\Abhijithkm.DownloadManager.torrent" /f
+   reg delete "HKCU\Software\Abhijithkm\DownloadManager" /f
+   reg delete "HKCU\Software\RegisteredApplications" /v Abhijithkm.DownloadManager /f
+   ```
 
 ### Check it by hand
 
@@ -638,6 +704,171 @@ once with an installed app, version 0.3.0 or newer, and again after a change to 
 Both stream addresses answered on 2026-12-23. When one no longer does, use another public test
 stream of the same kind.
 
+## Torrents
+
+A torrent comes from the PCs of other people who have it and, when it names some, from web servers.
+While you download it, parts of it are sent to others from your PC. Read
+[What others see](#what-others-see) before the first one.
+
+There are four ways to give the app a torrent:
+
+- Click **Add URL**, paste a magnet link or the web address of a `.torrent` file, and press Enter.
+- Click **Add URL**, then **Open a .torrent file**, and pick a file on this PC.
+- Click a magnet link or a `.torrent` file on a web page. For the file the browser needs the
+  extension (see [Browser capture](#browser-capture)).
+- Open a `.torrent` file in Explorer.
+
+A magnet link only names a torrent. The app first has to find somebody who has it, and says
+"Looking for the torrent…" meanwhile. **Cancel** or Escape stops the search. After two minutes
+without success it ends with "Nobody who has this torrent could be found. Try again later."
+
+Then the dialog shows the torrent's name and its files, all ticked. Take the tick off the files you
+do not want; **All files** ticks or unticks them all. A line under the list counts them, such as
+`3 of 4 files · 58 MB`. Click **Download**. The files of a torrent are never downloaded before
+that, whichever way the torrent came. **Download later** and **Back** work as for any download. A
+list can be chosen from for 30 minutes; after that the dialog says "That list is out of date. Add
+the torrent again."
+
+A torrent from outside the window always brings the window forward, whatever **When a download
+starts** in Settings says. While another dialog is open in the window, it waits until that one is
+closed.
+
+In the list:
+
+- One torrent is one row. It says how much is there, the speed, the time left, and from how many
+  others the torrent comes: `12 MB of 58 MB · 6.4 MB/s · 8 s left · 14 peers`. While there is
+  nobody, it says `looking for peers`.
+- A torrent goes to the folder `Torrents` in your `Downloads` folder, unless Settings says
+  otherwise. A torrent of one file arrives as that file, one of several files as a folder with its
+  name.
+- The queue, pause, resume, **Restart**, **Download later** and the schedule work as for a file,
+  and an unfinished torrent carries on after a restart of the app. The speed limit holds for all
+  file and torrent downloads together.
+- When half an hour passes without a byte, the row fails with "Nobody is sharing this torrent
+  right now. Try again later." **Retry** carries on with what is there.
+- **Delete** leaves the files on the disk unless you tick **Also delete the files from disk**.
+  Then the torrent's own files go, and its folders when they are empty. A file of yours in such a
+  folder stays, and the folder with it.
+
+### Magnet links and .torrent files in Windows
+
+**Open magnet links and .torrent files with this app**, in **Settings** > **Torrents**, is on
+unless you switch it off. The installed app then opens them where no other program does. Where one
+does, it keeps them, and Settings says so: "Another program opens magnet links on this PC." or
+"Another program opens .torrent files on this PC." To give them to the app, choose Download Manager
+for them in Windows, under Settings > Apps > Default apps.
+
+With the switch off, the app takes its entries out of the registry again. A `.torrent` file that
+you click in a browser with the extension still opens in the app.
+
+### What others see
+
+- While a torrent downloads, the parts that are already on your PC are sent to others who want
+  them. There is no limit on how much is sent; the speed limit in Settings does not hold for it.
+- Everybody the app exchanges parts with sees your PC's internet address.
+- Sending stops when the download is done. It stops too when you pause the torrent or quit the app.
+- As soon as a torrent starts, the app asks the trackers and the web addresses it names. A tracker
+  is a server that knows who shares a torrent. The trackers a magnet link names are asked as soon
+  as the app looks for the torrent, before you have chosen anything.
+- With the first torrent or magnet link the app also asks `router.bittorrent.com`, the way into the
+  DHT. That is a directory which the PCs that share torrents keep together. From then on it asks
+  those PCs too.
+- All of these see your PC's internet address.
+- Addresses of this PC and of your home network that a torrent names are left out. The app judges
+  an address as it is written. It does not notice a public name that leads into your home network,
+  or a public server that sends the app on to a device there.
+- Windows may ask about `aria2c.exe` the first time. Torrents work with either answer.
+
+### Good to know about torrents
+
+- The files are chosen once. To get another file of a torrent, delete the row and add the torrent
+  again.
+- A magnet link can fail although others have the torrent. aria2 fetches at most 8 MB of details for
+  a link, and a torrent of thousands of files can have more. The search then ends with the same
+  words as for a torrent nobody has. Use the `.torrent` file of such a torrent.
+- A torrent is sent in pieces, and a piece can run over the end of a file. So a file you did not
+  choose can lie in the folder while the torrent downloads. It goes when the torrent is done.
+- When the app cannot read a `.torrent` file you click in a browser, or does not get it within 3
+  seconds, the file is a download like any other and lands in the folder `Torrents`. A right-click
+  on its link and **Download later** saves the `.torrent` file itself too. Open it from there.
+- Up to 20 torrents from outside can wait for the window. When one is dropped, because more came or
+  because its list is 30 minutes old, a notification says "That list is out of date. Add the torrent
+  again."
+- For a torrent of several files with a very long name aria2 cannot note how far it is. When such a
+  torrent carries on, what is on the disk is checked first.
+
+What is refused, and the words for it:
+
+- a file that is no torrent, or is not written as it should be: "This is not a torrent file" or
+  "This torrent file is damaged"
+- a torrent that is too much for the app: "This torrent file is too big for this app (16 MB at
+  most)" or "This torrent has too many files for this app (5000 at most)"
+- a torrent of the newer format (version 2) alone: "This torrent is in a newer format this app
+  cannot use". One that has both formats works.
+- names the app cannot make a file of: "This torrent has file names this app cannot use", or "The
+  path of the Torrents folder is too long for this torrent". For the second one, choose a folder
+  with a shorter path under **Folders by type**.
+- a magnet link without a torrent in it: "This magnet link cannot be used"
+- a torrent that is in the list and not done: "This torrent is already in the list"
+- a `.torrent` file on another computer (`\\server\share`), opened from outside the window: "This
+  torrent file is not on a drive of this PC". **Open a .torrent file** in the Add dialog takes it.
+
+When Windows hands the app a magnet link or a `.torrent` file that it refuses, a notification says
+"Download not added", with these words. Other reasons are "Could not read the torrent file", "Could
+not save the torrent file" and "This torrent cannot be downloaded". When a row says "This torrent's
+file is missing. Add the torrent again, then retry this download.", do just that.
+
+What the app does not do:
+
+- send a torrent to others after it is done, count how much was sent, or limit it
+- change the choice of files after the start
+- show the others who share a torrent, or its trackers
+- look for others in your home network, or over IPv6 in the DHT
+- open a port in your router
+
+### Check torrents by hand
+
+No test asks a real tracker, writes the registry or opens the installed app. Go through this list
+once with an installed app, version 0.5.0 or newer, and again after a change to torrents. Use
+torrents that may be passed on freely, such as the image of Ubuntu or Debian, or a public-domain
+item of the Internet Archive.
+
+1. Paste a magnet link into **Add URL**. The dialog says `Looking for the torrent…` and then shows
+   the files. After **Download** the row shows peers and reaches `Done`, and the file is in the
+   folder `Torrents`. Note what Windows asks about `aria2c.exe`: it may ask once. Torrents work with
+   both answers.
+2. Click a link to a `.torrent` file in a browser with the extension. The app shows the files, and
+   the browser keeps no copy of the `.torrent` file. Look whether the window comes to the front or
+   only its button in the taskbar flashes.
+3. Open a `.torrent` file in Explorer, on a PC where no other program has them. The app comes
+   forward with the files. It does so as soon as the installed app has been started once, without
+   signing out of Windows. On a PC where another program has them, Settings says
+   `Another program opens .torrent files on this PC.` and that program opens it. Choose Download
+   Manager for `.torrent` under Settings > Apps > Default apps: now the app opens it, and Settings
+   no longer says so.
+4. Click a magnet link on a web page. The browser asks whether to open a program, and the app comes
+   forward, looking for the torrent. Where other programs can open magnet links too, Windows may
+   first ask which one. Do this once with the app running and once after **Quit**.
+5. Click **Add URL** and **Open a .torrent file**. Windows shows its window for picking a file, with
+   `.torrent` files only. Pick one: the app shows its files.
+6. Untick some files of a torrent of several files. Only the ticked ones arrive.
+7. Pause a torrent, quit the app from the tray, start it again and resume the torrent. It carries
+   on.
+8. Put a file of your own into the folder of a torrent, then delete the torrent with its files. The
+   torrent's files are gone, and yours is still there.
+9. Switch off **Open magnet links and .torrent files with this app**.
+   `reg query "HKCU\Software\Classes\magnet"` finds nothing, and Download Manager is no choice under
+   Default apps any more. Switch it on again: both are back. What
+   `reg query "HKCU\Software\DownloadManager"` says is the same throughout: that key is another
+   program's.
+10. On a PC where another torrent program has magnet links, Settings says so, and that program still
+    opens them.
+11. Switch the speed limit on. The torrent keeps to it.
+12. Tick **Download later** on the list of files. The torrent waits for the schedule.
+13. Paste a magnet link that names no tracker. Its torrent is found within two minutes. One that
+    nobody has ends with `Nobody who has this torrent could be found. Try again later.`
+14. Start a program out of a torrent from Explorer. Windows asks first.
+
 ## Updates
 
 The installed app updates itself from this repository's releases.
@@ -671,6 +902,17 @@ npm test
 
 Some tests start the real `aria2c.exe` against a server on this computer. They are skipped when
 `resources/bin/aria2c.exe` is missing, so run `fetch-tools.ps1` first to run all of them.
+
+The tests of torrents make their own torrents. A small tracker and a second `aria2c.exe` that shares
+them run on `127.0.0.1`, and no test asks a tracker or a PC anywhere else. To try the app with
+torrents in the same way, set `DM_TORRENTS_THIS_PC_ONLY` to `1` before you start it. Of a torrent it
+then keeps only the addresses on this PC, the DHT is off, and `aria2c.exe` listens on `127.0.0.1`
+alone:
+
+```powershell
+$env:DM_TORRENTS_THIS_PC_ONLY = '1'
+npm run dev
+```
 
 The tests of the video engine against the real yt-dlp, FFmpeg and Deno make their own short
 videos with `ffmpeg.exe` in a temporary folder and serve them from this computer; they open no
@@ -787,16 +1029,18 @@ GitHub are links only. The tests in `tests/main/website-page.test.ts` hold it to
 
 | What                                 | Where                                                                                                                                                                                                                                                                                             |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Finished files                       | Your `Downloads` folder, in `Video`, `Music`, `Documents`, `Programs`, `Archives` or `Other`, unless Settings says otherwise                                                                                                                                                                      |
-| A download in progress               | The same folder, with an `.aria2` file beside it until it is done                                                                                                                                                                                                                                 |
+| Finished files                       | Your `Downloads` folder, in `Video`, `Music`, `Documents`, `Programs`, `Archives`, `Torrents` or `Other`, unless Settings says otherwise. A torrent of several files has a folder of its own in `Torrents`                                                                                        |
+| A download in progress               | The same folder, with an `.aria2` file beside it until it is done. For a torrent of several files the `.aria2` file is in the torrent's own folder                                                                                                                                                |
 | A video in progress                  | Its parts in a folder of its own inside `.video-parts` in the same folder, until it is done                                                                                                                                                                                                       |
 | The video engine                     | `%APPDATA%\download-manager\video-engine`: the copy of `yt-dlp.exe` that runs, `yt-dlp.previous.exe` after an update, yt-dlp's cache and temporary files, the engine's notes on its programs and its checks, and `cookies`, which holds a site's login only while a program of the engine uses it |
 | The list of downloads, settings      | `%APPDATA%\download-manager\downloads.db` (SQLite)                                                                                                                                                                                                                                                |
+| The torrents in the list             | `%APPDATA%\download-manager\torrents`: the torrent file of each torrent in the list, until the first start after its row is gone, what a search for a magnet link has found so far, in `incoming`, and `dht.dat`, aria2's list of other PCs to ask                                                |
 | A downloaded update, until installed | `%LOCALAPPDATA%\download-manager-updater`                                                                                                                                                                                                                                                         |
 | The browser extension                | `%APPDATA%\download-manager\extension`, copied there from the app each time it starts                                                                                                                                                                                                             |
 | The browser link                     | `%APPDATA%\download-manager\browser-link`: the launcher the browsers start, its manifest, `link.json` while the app runs, and a file named `updating` while an update is installed                                                                                                                |
 
-Nothing is overwritten: a second file with the same name is saved as `name (1).ext`.
+Nothing is overwritten: a second file with the same name is saved as `name (1).ext`. The folder of
+a torrent gets its number at the very end, as in `Ubuntu 24.04 (1)`.
 
 ## How it is built
 
@@ -810,6 +1054,13 @@ Nothing is overwritten: a second file with the same name is saved as `name (1).e
   to date (`tool.ts`). Settings are checked there (`settings`), and so are the schedule and the
   shut-down countdown (`schedule`), the updater (`updates`, on top of `electron-updater`) and the
   tray, notifications and command line (`index.ts`, `shell`).
+- `src/main/torrent` is what the app itself knows of torrents. It reads torrent files and magnet
+  links and writes the torrent file aria2 gets (`meta.ts`), decides which addresses a torrent may
+  name (`addresses.ts`) and where each file goes (`layout.ts`), and searches, keeps and offers
+  torrents (`service.ts`). `waiting.ts` holds the torrents from outside until the window has shown
+  them, and `links.ts` makes the app the program for magnet links and `.torrent` files, through
+  `shell/reg.ts`. What is special about a torrent's row is in `downloads/torrent-rows.ts`, and
+  `files/prune.ts` clears away empty folders.
 - `src/preload` gives the window a small, typed set of calls. The window has no access to Node.
 - `src/renderer` is the window, written in React. All colours and sizes are in
   `src/renderer/src/theme.css`. The window has no Windows title bar: a strip at the top of the
@@ -828,5 +1079,5 @@ Nothing is overwritten: a second file with the same name is saved as `name (1).e
   (`src/main/native-host.ts`, `relay.ts`) through a launcher the app writes and registers
   (`register.ts`). The relay passes messages over a pipe on this computer (`link.ts`), every
   message is checked (`messages.ts`), and `service.ts` answers the offers and the questions about
-  a tab's video. A finished file from a browser gets its "downloaded from the internet" mark in
-  `src/main/files/internet-mark.ts`.
+  a tab's video. A finished file from a browser, and each file of a torrent, gets its "downloaded
+  from the internet" mark in `src/main/files/internet-mark.ts`.
