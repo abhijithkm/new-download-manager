@@ -451,10 +451,12 @@ describe('what the page in website/ says about torrents', () => {
     expect(picture?.getAttribute('alt')).toMatch(/Add a download.*torrent.*files.*ticked/)
   })
 
-  it('answers that it downloads them, and nowhere that it does not', () => {
+  it('answers that it downloads them and what Windows may ask, and nowhere that it does not', () => {
     expect(answer('Does it download torrents?')).toBe(
       'Yes: magnet links and .torrent files. You choose the files. Sending to others stops when ' +
-        'the download is done.'
+        'the download is done. With the first torrent, Windows may ask whether aria2c.exe may use ' +
+        'the network: that is the program that downloads for the app, and torrents work with ' +
+        'either answer.'
     )
     expect(wordsOf(page.body)).not.toMatch(/cannot download torrents/i)
   })

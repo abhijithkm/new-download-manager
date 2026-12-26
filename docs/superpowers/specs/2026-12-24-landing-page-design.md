@@ -65,7 +65,9 @@ lose the sizes or the buttons, and on a phone the names of the files can still b
   - The extension is in no store. It is loaded by hand, with the browser's developer mode on.
   - The app updates itself unless **Update automatically** is switched off in Settings.
   - While a torrent downloads, parts of it are sent to others, and they can see the reader's
-    internet address. That stops when the download is done.
+    internet address. That stops when the download is done. With the first torrent, Windows may
+    ask whether `aria2c.exe` may use the network. The page says what that program is, and that
+    torrents work with either answer.
 - The download button always gives the newest release.
 - The page uses the app's own colours, pale blue and white, and is light only.
 - The page claims nothing the README does not say. It promises no site by name, compares the app
