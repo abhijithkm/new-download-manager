@@ -609,9 +609,10 @@ As built for torrents (calls). The code that knows torrents is in
 
 - Ports. `aria2` opens its BitTorrent port (TCP) and its DHT port (UDP) when
   the first torrent or magnet link is given to it, not at its start. It
-  picks them at random from 6881 to 6999. Windows may then ask about
-  `aria2c.exe`, because it listens for other computers. Torrents work with
-  either answer.
+  picks them at random from 6881 to 6999. Both stay open until `aria2` ends
+  (measured), which is when the app quits. Windows may ask about
+  `aria2c.exe` when they open, because it listens for other computers.
+  Torrents work with either answer.
 - The kept torrent file. As soon as the app has read a torrent it writes a
   torrent file of its own, `<hash>.torrent` in the folder `torrents` of the
   app's data folder: the info part's own bytes, and of the rest only the
@@ -1433,8 +1434,9 @@ which is public (decided).
   stream with zone 3, the page and the address, without a name and password
   in either. Windows then asks before it runs the file, and Office opens it
   protected. A drive that keeps no such streams gets none. A download added
-  by hand in the app carries no mark. (Calls: zone 3 for every address,
-  also one on the local network; no mark for downloads added by hand.)
+  by hand in the app carries no mark (a torrent's files do, see below).
+  (Calls: zone 3 for every address, also one on the local network; no mark
+  for downloads added by hand.)
 - A site's full cookie set leaves the browser only for sites where the
   owner switched on "Use my login on this site". The app holds it in memory
   and never in the store, a log, a notification or the window. It is on
@@ -1459,13 +1461,13 @@ Torrents, as built (calls):
   another torrent than the one that was shown.
 - What the reader takes: at most 16777216 bytes, 5000 files and 1000000
   values, 40 deep; a piece length from 1 to 268435456; at most 100 trackers
-  and 20 web seeds. A key that stands twice anywhere, info keys out of order
-  and numbers with zeros in front give "This torrent file is damaged". A
-  torrent of version 2 alone gives "This torrent is in a newer format this
-  app cannot use", because `aria2` cannot download it; one that is both
-  works. The reader puts a sign in front of every key it holds: the V8 of
-  Electron files a text that looks like a whole number under a hash anyone
-  can work out, and a small file full of such keys froze the app.
+  and 20 web seeds. A key that stands twice anywhere, and in the info part
+  keys out of order or numbers with zeros in front, give "This torrent file
+  is damaged". A torrent of version 2 alone gives "This torrent is in a
+  newer format this app cannot use", because `aria2` cannot download it; one
+  that is both works. The reader puts a sign in front of every key it holds:
+  the V8 of Electron files a text that looks like a whole number under a hash
+  anyone can work out, and a small file full of such keys froze the app.
 - No name out of a torrent reaches the disk as it is. Each part of a path is
   cleaned like any file name; two files that would share a place, also when
   only capitals differ, get numbers; a path of more than 240 characters is
@@ -1477,11 +1479,11 @@ Torrents, as built (calls):
   puts directly into the torrent's folder.
 - The name on a row decides what a delete removes, so a row out of the store
   whose name is not a clean one is refused.
-- Fillers (files a torrent marks with `p`, or with a name that starts with
-  `.pad` or `_____padding_file_`) are never shown and never chosen. A torrent
-  with nothing else in it is refused with "This torrent cannot be
-  downloaded". Signs in a name that turn the direction of writing are taken
-  out before it is shown.
+- Fillers (files a torrent marks with `p`, files in a folder `.pad` at its
+  top, or a name that starts with `_____padding_file_`) are never shown and
+  never chosen. A torrent with nothing else in it is refused with "This
+  torrent cannot be downloaded". Signs in a name that turn the direction of
+  writing are taken out before it is shown.
 - A magnet link holds at most 8192 characters and must name a torrent, by 40
   hex digits or 32 of base 32. Else it is refused with "This magnet link
   cannot be used". Of the rest of it only the trackers are used.
@@ -1520,7 +1522,9 @@ Torrents, as built (calls):
   `HKCU\Software\RegisteredApplications`. It takes the two shared places,
   `HKCU\Software\Classes\magnet` and the own value of
   `HKCU\Software\Classes\.torrent`, only when it knows that nobody has them.
-  A question that is not answered counts as no answer, and nothing is
+  A question about them that fails counts as no answer, and nothing is
+  written there. When the question about the app's own entries fails, those
+  are written again. When the registry does not answer at all, nothing is
   written. What the owner picked in Windows is read and never written.
 - The switch takes all of that out again. `HKCU\Software\Classes\magnet` is
   changed or deleted only when its command is a quoted path to an exe of the
@@ -1539,16 +1543,27 @@ Torrents, as built (calls):
   files take a while, and the next progress or stop makes good what was cut
   short.
 - What leaves the PC. While a torrent downloads, its parts are sent to
-  others, without a limit. Those others see the PC's internet address, and so
-  do the torrent's trackers and web seeds, asked as soon as it starts; a
-  magnet link's trackers, asked as soon as it is looked for; and
-  `router.bittorrent.com` and the computers of the DHT, from the first
-  torrent on. Sending stops when the download is done, paused or removed.
+  others, without a limit. Sending stops when the download is done, paused or
+  removed. Being seen does not stop then. The PC's internet address is seen
+  by:
+  - a magnet link's trackers, asked as soon as it is looked for, and the
+    computers its details are fetched from, both before anything is chosen;
+  - from the start of a torrent, its trackers and web seeds, and the
+    computers it exchanges parts with;
+  - from the first torrent or magnet link on, `router.bittorrent.com` and the
+    computers of the DHT. `aria2` asks them and answers them. The DHT goes on
+    until the app quits, also after the last torrent is done.
+
   `aria2` tells nobody in the home network, and the app opens no port in the
   router.
 
 Known limits of torrents, beside the ones above:
 
+- With the first torrent or magnet link the app joins the DHT and stays in it
+  until it quits. `aria2` has no switch for that while it runs; to start it
+  anew after the last torrent would mend it.
+- A web address or a browser's offer that gives a torrent of nothing but
+  fillers is saved as the `.torrent` file, without a word about it.
 - `aria2` fetches at most 8 MiB of details for a magnet link, and says
   nothing about more. A torrent of thousands of files can have more; its
   search ends with "Nobody who has this torrent could be found. Try again

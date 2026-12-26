@@ -80,8 +80,8 @@ and press Enter. The address of a page with a video offers a list of qualities f
 - Select rows with a click, Ctrl+click or Shift+click, then use **Resume**, **Pause** or
   **Delete**. The arrow keys, Delete and Ctrl+A work too.
 - Double-click a finished row to open the file. For a torrent of several files it opens the folder.
-- The **...** button on a row, or a right-click, gives Show in folder, Copy address, Restart,
-  and Retry on a failed row.
+- The **...** button on a row, or a right-click, gives Show in folder, Copy address (for a torrent,
+  a magnet link), Restart, and Retry on a failed row.
 - **Clear finished** removes finished rows from the list. The files stay.
 - Tick **Download later** in the Add dialog, or pick it from a row's menu, to leave a download to
   the schedule. With the schedule off it waits until you resume it. **Download now** in the same
@@ -95,7 +95,8 @@ and press Enter. The address of a page with a video offers a list of qualities f
   quality that **Preferred quality** in Settings chooses first. When such an address starts the
   app, it takes a few seconds longer: the app waits until its video engine is up before it asks
   about the page. The app takes a magnet link and the full path of a `.torrent` file in the same
-  way. For those the window always comes forward, with the torrent's files to choose from.
+  way. For those the window always comes forward, with the torrent's files to choose from. Put a
+  magnet link in quotes: PowerShell does not take the `&` in it otherwise.
 
 ## Settings
 
@@ -405,11 +406,11 @@ uninstaller does not. If the app is gone already, see
 [Remove the entries for torrents by hand](#remove-the-entries-for-torrents-by-hand).
 
 Remove the extension on each browser's Extensions page. Uninstalling the app leaves its folder
-`%APPDATA%\download-manager` behind, with your settings, the list of downloads and the extension;
-delete that folder if you do not want to keep them. The files you downloaded are not in it. The
-uninstaller also leaves three small registry entries, one per browser. Each only names a file in
-`%APPDATA%\download-manager\browser-link`, and none does anything once the app is gone. These
-commands remove them:
+`%APPDATA%\download-manager` behind, with your settings, the list of downloads, the torrent files of
+the torrents in the list and the extension; delete that folder if you do not want to keep them. The
+files you downloaded are not in it. The uninstaller also leaves three small registry entries, one
+per browser. Each only names a file in `%APPDATA%\download-manager\browser-link`, and none does
+anything once the app is gone. These commands remove them:
 
 ```powershell
 reg delete "HKCU\Software\Google\Chrome\NativeMessagingHosts\com.abhijithkm.download_manager" /f
@@ -428,6 +429,7 @@ reg delete "HKCU\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.a
 Only for an app that was uninstalled with the switch still on. Windows then goes on looking for it
 when you click a magnet link or open a `.torrent` file. **Never delete
 `HKCU\Software\DownloadManager`, without `Abhijithkm` in it: that key belongs to another program.**
+An error that a key or value cannot be found means that there is nothing to remove.
 
 1. See who has magnet links:
 
@@ -435,7 +437,8 @@ when you click a magnet link or open a `.torrent` file. **Never delete
    reg query "HKCU\Software\Classes\magnet" /s
    ```
 
-   Only when the answer shows `download-manager.exe`, remove the entry:
+   Only when the answer shows a command that ends in `download-manager.exe" -- "%1"`, remove the
+   entry. Another maker's program can have the same file name; its command ends otherwise.
 
    ```powershell
    reg delete "HKCU\Software\Classes\magnet" /f
@@ -735,8 +738,8 @@ closed.
 
 In the list:
 
-- One torrent is one row. It says how much is there, the speed, the time left, and from how many
-  others the torrent comes: `12 MB of 58 MB · 6.4 MB/s · 8 s left · 14 peers`. While there is
+- One torrent is one row. It says how much is there, the speed, the time left, and with how many
+  others the app is connected: `12 MB of 58 MB · 6.4 MB/s · 8 s left · 14 peers`. While there is
   nobody, it says `looking for peers`.
 - A torrent goes to the folder `Torrents` in your `Downloads` folder, unless Settings says
   otherwise. A torrent of one file arrives as that file, one of several files as a folder with its
@@ -746,9 +749,10 @@ In the list:
   file and torrent downloads together.
 - When half an hour passes without a byte, the row fails with "Nobody is sharing this torrent
   right now. Try again later." **Retry** carries on with what is there.
-- **Delete** leaves the files on the disk unless you tick **Also delete the files from disk**.
-  Then the torrent's own files go, and its folders when they are empty. A file of yours in such a
-  folder stays, and the folder with it.
+- **Delete** leaves the files on the disk unless you tick **Also delete the files from disk**. With
+  the tick the torrent's own files go, and its folders when they are empty. A file of yours in such
+  a folder stays, and the folder with it. Without the tick, what an unfinished torrent leaves can
+  have holes in it, and the app cannot carry on with it any more.
 
 ### Magnet links and .torrent files in Windows
 
@@ -763,17 +767,30 @@ you click in a browser with the extension still opens in the app.
 
 ### What others see
 
+Others get two things from you: parts of the torrent, until the download is done, and your PC's
+internet address, until you quit the app.
+
+Parts of the torrent:
+
 - While a torrent downloads, the parts that are already on your PC are sent to others who want
   them. There is no limit on how much is sent; the speed limit in Settings does not hold for it.
-- Everybody the app exchanges parts with sees your PC's internet address.
-- Sending stops when the download is done. It stops too when you pause the torrent or quit the app.
-- As soon as a torrent starts, the app asks the trackers and the web addresses it names. A tracker
-  is a server that knows who shares a torrent. The trackers a magnet link names are asked as soon
-  as the app looks for the torrent, before you have chosen anything.
-- With the first torrent or magnet link the app also asks `router.bittorrent.com`, the way into the
-  DHT. That is a directory which the PCs that share torrents keep together. From then on it asks
-  those PCs too.
-- All of these see your PC's internet address.
+- Sending stops when the download is done. It stops too when you pause or delete the torrent or quit
+  the app.
+
+Your PC's internet address is seen by these, in this order:
+
+- **While the app looks for a magnet link's torrent**, before you have chosen anything: the trackers
+  the link names, and PCs that have the torrent. A tracker is a server that knows who shares a
+  torrent. The app connects to those PCs to get the list of files.
+- **From the start of a torrent until it is done**: the trackers and web servers it names, and
+  everybody the app exchanges parts with.
+- **From the first torrent or magnet link until you quit the app**, also when no torrent is running:
+  `router.bittorrent.com`, the way into the DHT, and PCs in the DHT. The DHT is a directory which
+  the PCs that share torrents keep together. The app asks those PCs and answers them. To end that,
+  click **Quit** in the menu of the tray icon; closing the window is not enough.
+
+Also good to know:
+
 - Addresses of this PC and of your home network that a torrent names are left out. The app judges
   an address as it is written. It does not notice a public name that leads into your home network,
   or a public server that sends the app on to a device there.
@@ -808,15 +825,19 @@ What is refused, and the words for it:
 - names the app cannot make a file of: "This torrent has file names this app cannot use", or "The
   path of the Torrents folder is too long for this torrent". For the second one, choose a folder
   with a shorter path under **Folders by type**.
-- a magnet link without a torrent in it: "This magnet link cannot be used"
+- a magnet link without a torrent in it, or with one of the newer format alone: "This magnet link
+  cannot be used"
 - a torrent that is in the list and not done: "This torrent is already in the list"
 - a `.torrent` file on another computer (`\\server\share`), opened from outside the window: "This
   torrent file is not on a drive of this PC". **Open a .torrent file** in the Add dialog takes it.
 
 When Windows hands the app a magnet link or a `.torrent` file that it refuses, a notification says
 "Download not added", with these words. Other reasons are "Could not read the torrent file", "Could
-not save the torrent file" and "This torrent cannot be downloaded". When a row says "This torrent's
-file is missing. Add the torrent again, then retry this download.", do just that.
+not save the torrent file" and "This torrent cannot be downloaded".
+
+When a row says "This torrent's file is missing. Add the torrent again, then retry this download.",
+open the torrent again until the dialog shows its files. That puts the file back. Close the dialog
+with Escape, and choose **Retry** on the row.
 
 What the app does not do:
 
@@ -856,9 +877,9 @@ item of the Internet Archive.
    on.
 8. Put a file of your own into the folder of a torrent, then delete the torrent with its files. The
    torrent's files are gone, and yours is still there.
-9. Switch off **Open magnet links and .torrent files with this app**.
-   `reg query "HKCU\Software\Classes\magnet"` finds nothing, and Download Manager is no choice under
-   Default apps any more. Switch it on again: both are back. What
+9. On a PC where no other program has magnet links: switch off **Open magnet links and .torrent
+   files with this app**. `reg query "HKCU\Software\Classes\magnet"` finds nothing, and Download
+   Manager is no choice under Default apps any more. Switch it on again: both are back. What
    `reg query "HKCU\Software\DownloadManager"` says is the same throughout: that key is another
    program's.
 10. On a PC where another torrent program has magnet links, Settings says so, and that program still
@@ -868,6 +889,9 @@ item of the Internet Archive.
 13. Paste a magnet link that names no tracker. Its torrent is found within two minutes. One that
     nobody has ends with `Nobody who has this torrent could be found. Try again later.`
 14. Start a program out of a torrent from Explorer. Windows asks first.
+15. Remove the app after Windows has asked about `aria2c.exe`. Look whether a firewall entry for
+    `aria2c.exe` stays: Windows Security > Firewall & network protection > Allow an app through
+    firewall.
 
 ## Updates
 
@@ -1034,7 +1058,7 @@ GitHub are links only. The tests in `tests/main/website-page.test.ts` hold it to
 | A video in progress                  | Its parts in a folder of its own inside `.video-parts` in the same folder, until it is done                                                                                                                                                                                                       |
 | The video engine                     | `%APPDATA%\download-manager\video-engine`: the copy of `yt-dlp.exe` that runs, `yt-dlp.previous.exe` after an update, yt-dlp's cache and temporary files, the engine's notes on its programs and its checks, and `cookies`, which holds a site's login only while a program of the engine uses it |
 | The list of downloads, settings      | `%APPDATA%\download-manager\downloads.db` (SQLite)                                                                                                                                                                                                                                                |
-| The torrents in the list             | `%APPDATA%\download-manager\torrents`: the torrent file of each torrent in the list, until the first start after its row is gone, what a search for a magnet link has found so far, in `incoming`, and `dht.dat`, aria2's list of other PCs to ask                                                |
+| What the app keeps of torrents       | `%APPDATA%\download-manager\torrents`: the torrent file of each torrent in the list, and of each you only looked at, until the first start when no row needs it; what a search for a magnet link has found so far, in `incoming`; and `dht.dat`, aria2's list of other PCs to ask                 |
 | A downloaded update, until installed | `%LOCALAPPDATA%\download-manager-updater`                                                                                                                                                                                                                                                         |
 | The browser extension                | `%APPDATA%\download-manager\extension`, copied there from the app each time it starts                                                                                                                                                                                                             |
 | The browser link                     | `%APPDATA%\download-manager\browser-link`: the launcher the browsers start, its manifest, `link.json` while the app runs, and a file named `updating` while an update is installed                                                                                                                |
