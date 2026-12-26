@@ -521,6 +521,19 @@ describe('knows itself by its command', () => {
     }
   )
 
+  it('among the other classes of .torrent, where it is no other program', async () => {
+    const start = plus(NOTHING, choice(), {
+      [`${DOT_TORRENT}\\OpenWithProgids`]: {
+        'Abhijithkm.DownloadManager.torrent': '',
+        torrent_auto_file: ['REG_NONE', '']
+      },
+      [`${CLASSES}\\torrent_auto_file\\shell\\open\\command`]: { '': COMMAND }
+    })
+    const r = rig(start)
+    expect((await r.links.status()).file).toBe('nobody')
+    expect((await r.links.apply(true)).file).toBe('this app')
+  })
+
   // The owner chose the app in Windows, and the key all programs share is still another one's.
   it.each<[string, Keys[string]]>([
     ['whole', { '': 'URL:Magnet', 'URL Protocol': '' }],
