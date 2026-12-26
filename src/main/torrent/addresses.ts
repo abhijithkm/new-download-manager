@@ -44,10 +44,16 @@ function isPublicIPv4(host: string): boolean {
   return true
 }
 
-/** In 2000::/3, which is all that has been given out for the internet. */
+/**
+ * In 2000::/3, which is all that has been given out for the internet, and not in 2002::/16 or
+ * 2001::/32: the addresses of these two tunnels hold an IPv4 address, which can be one at home.
+ */
 function isPublicIPv6(host: string): boolean {
-  const first = parseInt(host.slice(1), 16)
-  return first >= 0x2000 && first <= 0x3fff
+  const [first, second] = host.slice(1).split(':')
+  // new URL leaves out the longest row of zeros, so after 2001 a zero can be missing.
+  if (first === '2002' || (first === '2001' && (second === '0' || second === ''))) return false
+  const start = parseInt(first, 16)
+  return start >= 0x2000 && start <= 0x3fff
 }
 
 function isPublicName(host: string): boolean {
@@ -57,8 +63,9 @@ function isPublicName(host: string): boolean {
 }
 
 /**
- * Whether an address out of a torrent or a link may be asked: it is not at this PC and not in
- * the home network.
+ * Whether an address out of a torrent or a link may be asked: as it is written, it is not at
+ * this PC and not in the home network. Only the written address is judged. A public name can
+ * still stand for an address at home, and a server that is asked can still send aria2 on to one.
  */
 export function isPublic(address: string): boolean {
   const host = hostOf(address)

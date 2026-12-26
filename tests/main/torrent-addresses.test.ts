@@ -45,7 +45,12 @@ const PUBLIC = [
   'http://198.20.0.0/',
   'http://223.255.255.255/',
   'http://[2000::]/',
-  'http://[3fff:ffff::1]/'
+  'http://[3fff:ffff::1]/',
+  // The neighbours of the two tunnels below.
+  'http://[2001:1::1]/',
+  'http://[2001:db8::1]/',
+  'http://[2001:4860:4860::8888]/',
+  'http://[2003::1]/'
 ]
 
 const NOT_PUBLIC = [
@@ -93,6 +98,12 @@ const NOT_PUBLIC = [
   'http://[::]/',
   'http://[1fff:ffff::1]/',
   'http://[4000::1]/',
+  // Two kinds of tunnel: such an address holds an older one inside, which can be one at home.
+  'http://[2002:c0a8:101::1]/',
+  'udp://[2002:C0A8:0101::1]:80',
+  'http://[2001::1]/',
+  'http://[2001:0:c0a8:101::1]/',
+  'http://[2001:0000:0000:1:2:3:4:5]/',
   // The same address at home, written in other ways.
   'http://192.168.257/',
   'http://3232235777/',
