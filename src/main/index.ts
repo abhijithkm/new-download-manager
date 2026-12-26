@@ -78,6 +78,8 @@ const FIRST_VIDEO_CHECK_MS = 60_000
 const VIDEO_CHECK_EVERY_MS = 6 * 60 * 60 * 1000
 
 let mainWindow: BrowserWindow | null = null
+/** Is the window shown once it is painted for the first time? null: it has been painted. */
+let firstPaint: { show: boolean } | null = null
 let tray: Tray | null = null
 /** The newest notification is kept here, so that its click still works. */
 const liveNotes = new Set<Notification>()
@@ -125,7 +127,11 @@ function createWindow(show: boolean): BrowserWindow {
   })
   mainWindow = win
 
-  if (show) win.once('ready-to-show', () => win.show())
+  firstPaint = { show }
+  win.once('ready-to-show', () => {
+    if (firstPaint?.show) win.show()
+    firstPaint = null
+  })
   // The X button sends the app to the tray. Downloads and the schedule go on.
   win.on('close', (event) => {
     if (quitting) return
@@ -159,6 +165,11 @@ function theWindow(): BrowserWindow {
 function showWindow(): void {
   if (!started) return
   const win = theWindow()
+  // Until it is painted the window is empty: a hidden one comes up as soon as it is.
+  if (firstPaint && !windowIsVisible()) {
+    firstPaint.show = true
+    return
+  }
   if (win.isMinimized()) win.restore()
   win.show()
   win.focus()
