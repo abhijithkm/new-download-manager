@@ -1,9 +1,20 @@
-import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, open, readdir, readFile, rm, truncate, writeFile } from 'node:fs/promises'
+import { constants, existsSync } from 'node:fs'
+import {
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rm,
+  truncate,
+  writeFile,
+  type FileHandle
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { win32 as path } from 'node:path'
 import type { TorrentSearch } from '../../src/main/engine/aria2/engine'
 import type { TorrentRow } from '../../src/main/downloads/manager'
+import { freePlace } from '../../src/main/downloads/torrent-rows'
 import type { fetchSmall, ProbeResult } from '../../src/main/net/probe'
 import { isPublic } from '../../src/main/torrent/addresses'
 import { placesOf } from '../../src/main/torrent/layout'
@@ -31,6 +42,7 @@ const NOBODY = {
 }
 const UNREADABLE = { ok: false, message: 'Could not read the torrent file' }
 const NOT_SAVED = { ok: false, message: 'Could not save the torrent file' }
+const REFUSED = { ok: false, message: 'This torrent cannot be downloaded' }
 const FILE_GONE = "This torrent's file is missing. Add the torrent again, then retry this download."
 
 /** Three files, the second of them a filler. */
@@ -56,6 +68,18 @@ function keptBytes(torrent: MadeTorrent): Buffer {
   return writeTorrent(readTorrent(torrent.bytes), isPublic)
 }
 
+/** Torrents that hold nothing anybody could want. */
+const ONLY_FILLERS: [what: string, torrent: MadeTorrent][] = [
+  [
+    'two fillers',
+    makeTorrent('Fillers', [
+      { parts: ['.pad', '10'], data: Buffer.alloc(10) },
+      { parts: ['.pad', '20'], data: Buffer.alloc(20) }
+    ])
+  ],
+  ['a filler alone', makeTorrent('filler', Buffer.alloc(10), { info: { attr: 'p' } })]
+]
+
 /** A search that goes on until the test ends it. */
 interface FakeSearch {
   link: string
@@ -74,6 +98,7 @@ interface Rig {
 
 let base: string
 let folder: string
+const holds: FileHandle[] = []
 
 beforeEach(async () => {
   base = await mkdtemp(path.join(tmpdir(), 'dm-torrents-'))
@@ -81,6 +106,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  for (const held of holds.splice(0)) await held.close()
   await rm(base, { recursive: true, force: true })
 })
 
@@ -126,6 +152,17 @@ function keptPath(hash: string): string {
 async function putKept(hash: string, bytes: Buffer | string): Promise<void> {
   await mkdir(folder, { recursive: true })
   await writeFile(keptPath(hash), bytes)
+}
+
+/**
+ * Holds the kept file as a program does that lets nobody else read it. The number is Node's own
+ * flag for that on Windows (UV_FS_O_EXLOCK), which it does not name. It is let go when the
+ * handle is closed, at the end of the test at the latest.
+ */
+async function hold(hash: string): Promise<FileHandle> {
+  const held = await open(keptPath(hash), constants.O_RDWR | 0x10000000)
+  holds.push(held)
+  return held
 }
 
 /** A file somewhere on this computer. */
@@ -198,6 +235,12 @@ describe('fromFile', () => {
       ok: false,
       message: 'This is not a torrent file'
     })
+  })
+
+  it.each(ONLY_FILLERS)('refuses a torrent file of %s, and keeps nothing', async (_, torrent) => {
+    const { service } = rig()
+    expect(await service.fromFile(await onDisk(torrent.bytes))).toEqual(REFUSED)
+    expect(existsSync(folder)).toBe(false)
   })
 
   it('shows names without the signs that turn the direction of writing, and not without end', async () => {
@@ -393,6 +436,22 @@ describe('fromMagnet', () => {
     expect(existsSync(keptPath(HARBOUR.hash))).toBe(false)
   })
 
+  it('looks for two minutes, when nothing else is said', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { service, searches } = rig()
+      const look = service.fromMagnet(LINK)
+      while (searches.length === 0) await new Promise((resolve) => setImmediate(resolve))
+      vi.advanceTimersByTime(119_999)
+      expect(searches[0].cancelled).toBe(false)
+      vi.advanceTimersByTime(1)
+      expect(searches[0].cancelled).toBe(true)
+      expect(await look).toEqual(NOBODY)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('leaves no timer behind, whichever way a search ends', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
@@ -450,6 +509,34 @@ describe('fromMagnet', () => {
     await until(() => searches.length === 1)
     searches[0].resolve(Buffer.from('<html>'))
     expect(await look).toEqual({ ok: false, message: 'This is not a torrent file' })
+  })
+
+  it.each(ONLY_FILLERS)('refuses a link to a torrent of %s, and keeps nothing', async (_, made) => {
+    const { service, searches } = rig()
+    const look = service.fromMagnet(magnetFor(made.hash, 'x'))
+    await until(() => searches.length === 1)
+    searches[0].resolve(made.bytes)
+    expect(await look).toEqual(REFUSED)
+    expect(existsSync(folder)).toBe(false)
+  })
+
+  it('waits for a program that holds the kept file for a moment', async () => {
+    const { service, searches } = rig(50)
+    await putKept(HARBOUR.hash, keptBytes(HARBOUR))
+    const held = await hold(HARBOUR.hash)
+    const look = service.fromMagnet(LINK)
+    await pause(150)
+    await held.close()
+    expect(await look).toMatchObject({ ok: true, offer: { files: HARBOUR_FILES } })
+    expect(searches).toEqual([])
+  })
+
+  it('asks nobody for a torrent whose kept file stays held', async () => {
+    const { service, searches } = rig(50)
+    await putKept(HARBOUR.hash, keptBytes(HARBOUR))
+    await hold(HARBOUR.hash)
+    expect(await service.fromMagnet(LINK)).toEqual(UNREADABLE)
+    expect(searches).toEqual([])
   })
 
   it('reads a kept torrent instead of searching', async () => {
@@ -646,6 +733,60 @@ describe('layout', () => {
     expect(await service.layout(row())).toBeDefined()
   })
 
+  it('waits for a program that holds the torrent file for a moment', async () => {
+    const { service } = rig()
+    await putKept(HARBOUR.hash, keptBytes(HARBOUR))
+    const held = await hold(HARBOUR.hash)
+    const laidOut = service.layout(row())
+    const settled = vi.fn()
+    laidOut.then(settled, settled)
+    await pause(150)
+    expect(settled).not.toHaveBeenCalled()
+    await held.close()
+    expect((await laidOut).chosen).toHaveLength(2)
+  })
+
+  it('does not call a torrent file missing that another program holds', async () => {
+    const { service } = rig()
+    await putKept(HARBOUR.hash, keptBytes(HARBOUR))
+    await hold(HARBOUR.hash)
+    await expect(service.layout(row())).rejects.toThrow(new Error(UNREADABLE.message))
+  })
+
+  it.each([
+    ['a second Harbour', 'Harbour', false, 1, 'Harbour (1)'],
+    ['a second one with a full stop', 'Ubuntu 24.04', false, 1, 'Ubuntu 24.04 (1)'],
+    ['a long name', 'x'.repeat(300), false, 0, 'x'.repeat(120)],
+    ['a third long one', 'x'.repeat(300), false, 2, `${'x'.repeat(120)} (2)`],
+    ['a second long file', `${'x'.repeat(300)}.mkv`, true, 1, `${'x'.repeat(116)} (1).mkv`],
+    ['a device', 'con', false, 0, '_con'],
+    ['a second device file', 'nul.txt', true, 1, '_nul (1).txt'],
+    ['a control file', 'x.aria2', false, 1, 'x.aria2_ (1)']
+  ])('lays out %s under the name its row gets', async (_, name, single, taken, fileName) => {
+    const { service } = rig()
+    const data = Buffer.alloc(1)
+    const made = makeTorrent(name, single ? data : [{ parts: ['a.txt'], data }])
+    const chosen = service.resolve(await offered(service, made), [1])
+    if (!chosen.ok) throw new Error(chosen.message)
+    // As the manager finds a place for it, where so many of that name stand already.
+    let left = taken
+    const place = freePlace('C:\\Dl\\Torrents', chosen.torrent, () => left-- > 0)
+    expect(path.basename(place)).toBe(fileName)
+    const laidOut = await service.layout(
+      row({ torrentHash: made.hash, torrentFiles: '1', fileName })
+    )
+    expect(laidOut.all).toEqual([single ? place : `${place}\\a.txt`])
+  })
+
+  it.each(['..', '..\\..\\x', '', '.', 'a/b'])(
+    'lays nothing out for a row whose name is %j: it would lie elsewhere',
+    async (fileName) => {
+      const { service } = rig()
+      await offered(service)
+      await expect(service.layout(row({ fileName }))).rejects.toThrow(new Error(REFUSED.message))
+    }
+  )
+
   it('passes on that the path of the folder is too long', async () => {
     const { service } = rig()
     await offered(service)
@@ -698,6 +839,13 @@ describe('sweep', () => {
     await swept
     for (const look of looks) expect((await look).ok).toBe(true)
     expect(await readFile(keptPath(HARBOUR.hash))).toEqual(keptBytes(HARBOUR))
+  })
+
+  it('knows a hash that is in use in whatever letters it is given', async () => {
+    const { service } = rig()
+    await putKept(HARBOUR.hash, keptBytes(HARBOUR))
+    await service.sweep([HARBOUR.hash.toUpperCase()])
+    expect(await readdir(folder)).toEqual([`${HARBOUR.hash}.torrent`])
   })
 
   it('has nothing to do before the folder is there', async () => {

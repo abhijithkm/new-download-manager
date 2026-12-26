@@ -9,8 +9,9 @@ import {
   type TorrentLayout,
   type TorrentRow
 } from '../downloads/manager'
+import { TORRENT_REFUSED } from '../downloads/torrent-rows'
 import type { TorrentSearch } from '../engine/aria2/engine'
-import { withoutDirectionSigns } from '../files/names'
+import { cleanFileName, withoutDirectionSigns } from '../files/names'
 import type { fetchSmall, ProbeResult } from '../net/probe'
 import { numbersOf, placesOf, selectWords, topNameOf } from './layout'
 import {
@@ -74,9 +75,9 @@ const BROWSER_FETCH_MS = 3000
 const OFFER_LIFE_MS = 30 * 60_000
 const OFFERS_KEPT = 20
 const MAX_SHOWN_NAME = 300
-/** Windows does not replace a file while it is read, by the engine or by a virus scanner. */
-const REPLACE_TRIES = 20
-const REPLACE_WAIT_MS = 50
+/** How often, and how far apart, a file is tried that another program holds. */
+const HELD_TRIES = 20
+const HELD_WAIT_MS = 50
 
 const TORRENT_TYPE = 'application/x-bittorrent'
 const TORRENT_NAME = /\.torrent$/i
@@ -142,14 +143,22 @@ async function readFromDisk(file: string): Promise<Buffer> {
   return bytes
 }
 
-/** Puts a file in the place of another, or where there is none. */
-async function replace(file: string, by: string): Promise<void> {
+function isNotThere(err: unknown): boolean {
+  return (err as NodeJS.ErrnoException).code === 'ENOENT'
+}
+
+/**
+ * Does something with a file, and tries again for a second while that fails: Windows replaces
+ * no file that is being read, by the engine or by a virus scanner, and such a program can keep
+ * others from reading it too. Only a file that is not there is not waited for.
+ */
+async function patiently<T>(work: () => Promise<T>): Promise<T> {
   for (let tries = 1; ; tries++) {
     try {
-      return await rename(by, file)
+      return await work()
     } catch (err) {
-      if (tries === REPLACE_TRIES) throw err
-      await sleep(REPLACE_WAIT_MS, undefined, { ref: false })
+      if (tries === HELD_TRIES || isNotThere(err)) throw err
+      await sleep(HELD_WAIT_MS, undefined, { ref: false })
     }
   }
 }
@@ -210,14 +219,16 @@ export function createTorrentService(deps: {
   }
 
   /** Writes a torrent's file, over whatever is there. Rejects with an Error for the owner. */
-  function keepFile(meta: TorrentMeta): Promise<void> {
-    return inTurn(async () => {
+  async function keepFile(meta: TorrentMeta): Promise<void> {
+    // Nothing but fillers: an offer of it would be an empty list.
+    if (meta.files.every((file) => file.padding)) throw new Error(TORRENT_REFUSED)
+    await inTurn(async () => {
       // Under its own name the file is whole or not there, wherever the app is cut off.
       const beside = path.join(incoming, `${meta.hash}.torrent`)
       try {
         await mkdir(incoming, { recursive: true })
         await writeFile(beside, writeTorrent(meta, deps.keep), { flush: true })
-        await replace(keptPath(meta.hash), beside)
+        await patiently(() => rename(beside, keptPath(meta.hash)))
         written.add(meta.hash)
       } catch {
         await rm(beside, { force: true }).catch(() => {})
@@ -226,11 +237,22 @@ export function createTorrentService(deps: {
     })
   }
 
-  /** The kept torrent with this hash. null: its file is not there, damaged, or another's. */
+  /**
+   * The kept torrent with this hash. null: its file is not there, damaged, or another's. Rejects
+   * with an Error for the owner when it is there and cannot be read.
+   */
   async function keptTorrent(hash: string): Promise<TorrentMeta | null> {
+    let bytes: Buffer | null
     try {
-      const meta = readTorrent(await inTurn(() => readFromDisk(keptPath(hash))))
-      return meta.hash === hash ? meta : null
+      // Between two tries others have their turn.
+      bytes = await patiently(() => inTurn(() => readAtMost(keptPath(hash), MAX_TORRENT_BYTES)))
+    } catch (err) {
+      if (isNotThere(err)) return null
+      throw new Error(UNREADABLE, { cause: err })
+    }
+    try {
+      const meta = bytes && readTorrent(bytes)
+      return meta?.hash === hash ? meta : null
     } catch {
       return null
     }
@@ -314,7 +336,7 @@ export function createTorrentService(deps: {
 
   return {
     async sweep(hashesInUse) {
-      const inUse = new Set(hashesInUse)
+      const inUse = new Set(hashesInUse.map((hash) => hash.toLowerCase()))
       const none = (): [] => []
       // A folder that is not there has nothing in it. What cannot be deleted now is deleted at
       // the next start.
@@ -396,6 +418,9 @@ export function createTorrentService(deps: {
 
     async layout(row) {
       const { torrentHash: hash, torrentFiles: select } = row
+      // Every name the app gives a row is clean. With "..", or with none at all, the row's place
+      // would be a folder that is not its own, and what is empty in there would be deleted.
+      if (cleanFileName(row.fileName) !== row.fileName) throw new Error(TORRENT_REFUSED)
       const meta = await keptTorrent(hash)
       const numbers = numbersOf(select)
       const isThere = (file: TorrentFile | undefined): boolean => file?.padding === false
