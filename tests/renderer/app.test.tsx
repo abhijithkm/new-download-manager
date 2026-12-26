@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import App from '../../src/renderer/src/App'
@@ -6,6 +7,7 @@ import type {
   AddResult,
   DownloadRow,
   EngineStatus,
+  OutsideTorrent,
   Settings,
   UpdateStatus,
   VideoEngineStatus,
@@ -36,6 +38,8 @@ interface Rendered {
   pushUpdate(next: Partial<UpdateStatus>): void
   pushCountdown(secondsLeft: number | null): void
   pushVideo(next: VideoEngineStatus): void
+  /** A torrent arrives from outside the window. */
+  pushOutside(next: OutsideTorrent): Promise<void>
 }
 
 function renderApp(
@@ -45,8 +49,14 @@ function renderApp(
     settings?: Partial<Settings>
     update?: Partial<UpdateStatus>
     video?: Api['videoEngineStatus']
+    /** The torrents from outside that wait when the window opens. */
+    outside?: OutsideTorrent[]
+    /** As main.tsx renders it: in development every effect then runs twice. */
+    strict?: boolean
   } = {}
 ): Rendered {
+  const outside = [...(over.outside ?? [])]
+  const outsideListeners = new Set<() => void>()
   let rowsChanged: ((rows: DownloadRow[]) => void) | null = null
   let statusChanged: ((status: EngineStatus) => void) | null = null
   let settingsChanged: ((settings: Settings) => void) | null = null
@@ -59,6 +69,16 @@ function renderApp(
     listDownloads: vi.fn<Api['listDownloads']>(async () => rows),
     addUrl: vi.fn<Api['addUrl']>(async () => ({ ok: true, id: 1 })),
     addVideo: vi.fn<Api['addVideo']>(async () => ({ ok: true, id: 2 })),
+    addTorrent: vi.fn<Api['addTorrent']>(async () => ({ ok: true, id: 3 })),
+    pickTorrent: vi.fn<Api['pickTorrent']>(async () => null),
+    stopTorrentLook: vi.fn<Api['stopTorrentLook']>(async () => {}),
+    // As in the main process: the first one waits until the window says that it was shown.
+    outsideTorrent: vi.fn<Api['outsideTorrent']>(async () => outside[0] ?? null),
+    outsideTorrentShown: vi.fn<Api['outsideTorrentShown']>(async () => void outside.shift()),
+    onOutsideTorrent: vi.fn<Api['onOutsideTorrent']>((cb) => {
+      outsideListeners.add(cb)
+      return () => outsideListeners.delete(cb)
+    }),
     pause: vi.fn<Api['pause']>(async () => {}),
     resume: vi.fn<Api['resume']>(async () => {}),
     setLater: vi.fn<Api['setLater']>(async () => {}),
@@ -125,7 +145,7 @@ function renderApp(
     })
   }
   window.api = api
-  render(<App />)
+  render(<App />, over.strict ? { wrapper: StrictMode } : {})
   return {
     api,
     pushRows: (next: DownloadRow[]) => act(() => rowsChanged?.(next)),
@@ -136,7 +156,12 @@ function renderApp(
     },
     pushUpdate: (next) => act(() => updateChanged?.({ ...UPDATE, ...over.update, ...next })),
     pushCountdown: (secondsLeft) => act(() => countdownChanged?.(secondsLeft)),
-    pushVideo: (next) => act(() => videoListeners.forEach((cb) => cb(next)))
+    pushVideo: (next) => act(() => videoListeners.forEach((cb) => cb(next))),
+    pushOutside: (next) =>
+      act(async () => {
+        outside.push(next)
+        outsideListeners.forEach((cb) => cb())
+      })
   }
 }
 

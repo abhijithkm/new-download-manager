@@ -53,6 +53,7 @@ import {
 import { openStore } from './store/store'
 import { isPublic, isThisPc } from './torrent/addresses'
 import { createTorrentService } from './torrent/service'
+import { createWaitingTorrents } from './torrent/waiting'
 import { createUpdater, type UpdateBackend } from './updates/updater'
 import { createVideoService } from './video/service'
 import { createTabSearch } from './video/tab'
@@ -226,16 +227,25 @@ function runReg(args: string[]): Promise<{ ok: boolean; out: string }> {
   })
 }
 
-async function pickFolder(): Promise<string | null> {
-  const options: OpenDialogOptions = {
-    title: 'Choose a folder',
-    properties: ['openDirectory', 'createDirectory']
-  }
+/** Opens a Windows dialog over the window. null when it is closed without a choice. */
+async function pick(options: OpenDialogOptions): Promise<string | null> {
   const result =
     mainWindow && !mainWindow.isDestroyed()
       ? await dialog.showOpenDialog(mainWindow, options)
       : await dialog.showOpenDialog(options)
   return result.canceled ? null : (result.filePaths[0] ?? null)
+}
+
+function pickFolder(): Promise<string | null> {
+  return pick({ title: 'Choose a folder', properties: ['openDirectory', 'createDirectory'] })
+}
+
+function pickTorrentFile(): Promise<string | null> {
+  return pick({
+    title: 'Open a .torrent file',
+    filters: [{ name: 'Torrent files', extensions: ['torrent'] }],
+    properties: ['openFile']
+  })
 }
 
 /** Opens the store, starts the engine, the queue and everything around them, then the window. */
@@ -369,7 +379,26 @@ async function startApp(): Promise<void> {
   })
   manager.onChanged((rows) => shutdown.rowsChanged(rows))
 
-  registerIpc({ ipcMain, manager, engine, video: videoService, shell, send: sendToWindow })
+  // The torrents from outside the window. Each waits here until the window has shown it.
+  const waitingTorrents = createWaitingTorrents({
+    now: () => new Date(),
+    gone: () => notify('Download not added', 'That list is out of date. Add the torrent again.')
+  })
+
+  registerIpc({
+    ipcMain,
+    manager,
+    engine,
+    video: videoService,
+    torrents,
+    pickTorrent: async () => {
+      const file = await pickTorrentFile()
+      return file === null ? null : torrents.fromFile(file)
+    },
+    outside: waitingTorrents,
+    shell,
+    send: sendToWindow
+  })
   registerSettingsIpc({ ipcMain, settings, updater, shutdown, pickFolder, send: sendToWindow })
   registerVideoIpc({ ipcMain, tool: videoTool, send: sendToWindow })
   const stopApplying = applySettings({

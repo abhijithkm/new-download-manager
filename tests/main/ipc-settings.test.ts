@@ -98,6 +98,13 @@ describe('settings and update channels', () => {
       engine,
       shell: { openPath: async () => '', showItemInFolder: () => {}, openExternal: async () => {} },
       video: { resolve: () => ({ ok: false, message: 'none' }) },
+      torrents: {
+        fromMagnet: async () => ({ ok: false, message: 'none' }),
+        resolve: () => ({ ok: false, message: 'none' }),
+        stopLooking: () => {}
+      },
+      pickTorrent: async () => null,
+      outside: { first: () => null, shown: () => {} },
       send
     })
     registerLinkIpc({
@@ -129,6 +136,7 @@ describe('settings and update channels', () => {
       shutdownCountdown,
       linkChanged,
       videoChanged,
+      outsideArrived,
       ...requests
     } = CHANNELS
     expect([...handlers.keys()].sort()).toEqual(Object.values(requests).sort())
@@ -139,7 +147,8 @@ describe('settings and update channels', () => {
       updateChanged,
       shutdownCountdown,
       linkChanged,
-      videoChanged
+      videoChanged,
+      outsideArrived
     ]) {
       expect(handlers.has(push)).toBe(false)
     }

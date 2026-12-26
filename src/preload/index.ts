@@ -17,6 +17,12 @@ const api: Api = {
   addUrl: (url, later) => ipcRenderer.invoke(CHANNELS.add, url, later === true),
   addVideo: (offerId, format, later) =>
     ipcRenderer.invoke(CHANNELS.addVideo, offerId, format, later === true),
+  addTorrent: (offerId, files, later) =>
+    ipcRenderer.invoke(CHANNELS.addTorrent, offerId, files, later === true),
+  pickTorrent: () => ipcRenderer.invoke(CHANNELS.pickTorrent),
+  stopTorrentLook: () => ipcRenderer.invoke(CHANNELS.stopTorrentLook),
+  outsideTorrent: () => ipcRenderer.invoke(CHANNELS.outsideTorrent),
+  outsideTorrentShown: () => ipcRenderer.invoke(CHANNELS.outsideTorrentShown),
   pause: (ids) => ipcRenderer.invoke(CHANNELS.pause, ids),
   resume: (ids) => ipcRenderer.invoke(CHANNELS.resume, ids),
   setLater: (ids, later) => ipcRenderer.invoke(CHANNELS.setLater, ids, later),
@@ -47,7 +53,8 @@ const api: Api = {
   onUpdateStatus: (cb) => subscribe(CHANNELS.updateChanged, cb),
   onShutdownCountdown: (cb) => subscribe(CHANNELS.shutdownCountdown, cb),
   onBrowserLinkStatus: (cb) => subscribe(CHANNELS.linkChanged, cb),
-  onVideoEngineStatus: (cb) => subscribe(CHANNELS.videoChanged, cb)
+  onVideoEngineStatus: (cb) => subscribe(CHANNELS.videoChanged, cb),
+  onOutsideTorrent: (cb) => subscribe(CHANNELS.outsideArrived, cb)
 }
 
 // The window gets exactly this API and nothing else.

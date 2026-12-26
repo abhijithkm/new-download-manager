@@ -3,6 +3,7 @@ import type {
   BrowserLinkStatus,
   DownloadRow,
   EngineStatus,
+  OutsideTorrent,
   Settings,
   UpdateStatus,
   VideoEngineStatus,
@@ -19,6 +20,16 @@ export interface Api {
    * VideoChoice.format). An offer that has gone stale answers with a message.
    */
   addVideo(offerId: number, format: string, later?: boolean): Promise<AddResult>
+  /** Adds the files chosen from a torrent's offer. files: their numbers (TorrentOffer.files[].n). */
+  addTorrent(offerId: number, files: number[], later?: boolean): Promise<AddResult>
+  /** Opens the Windows file dialog for a torrent file. null when it is closed without a choice. */
+  pickTorrent(): Promise<AddResult | null>
+  /** Stops looking for a magnet link's torrent. */
+  stopTorrentLook(): Promise<void>
+  /** The first torrent from outside the window that waits to be shown. It goes on waiting. */
+  outsideTorrent(): Promise<OutsideTorrent | null>
+  /** The window has shown that one: it waits no more. */
+  outsideTorrentShown(): Promise<void>
   pause(ids: number[]): Promise<void>
   resume(ids: number[]): Promise<void>
   /** Sets or takes off the "Download later" mark. */
@@ -71,12 +82,19 @@ export interface Api {
   onBrowserLinkStatus(cb: (status: BrowserLinkStatus) => void): () => void
   /** The video engine started or finished an update, or went down. */
   onVideoEngineStatus(cb: (status: VideoEngineStatus) => void): () => void
+  /** One arrived: ask outsideTorrent. */
+  onOutsideTorrent(cb: () => void): () => void
 }
 
 export const CHANNELS = {
   list: 'downloads:list',
   add: 'downloads:add',
   addVideo: 'downloads:addVideo',
+  addTorrent: 'downloads:addTorrent',
+  pickTorrent: 'downloads:pickTorrent',
+  stopTorrentLook: 'downloads:stopTorrentLook',
+  outsideTorrent: 'downloads:outsideTorrent',
+  outsideTorrentShown: 'downloads:outsideTorrentShown',
   pause: 'downloads:pause',
   resume: 'downloads:resume',
   setLater: 'downloads:setLater',
@@ -114,5 +132,7 @@ export const CHANNELS = {
   /** Main to window: where the browser link stands after a change. */
   linkChanged: 'link:changed',
   /** Main to window: how the video engine stands after a change. */
-  videoChanged: 'video:changed'
+  videoChanged: 'video:changed',
+  /** Main to window: a torrent arrived from outside. */
+  outsideArrived: 'outside:arrived'
 } as const

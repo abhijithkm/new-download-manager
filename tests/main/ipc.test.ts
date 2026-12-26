@@ -1,9 +1,11 @@
 import type { Mock } from 'vitest'
 import type { DownloadManager } from '../../src/main/downloads/manager'
-import { registerIpc } from '../../src/main/ipc'
+import { registerIpc, type IpcDeps } from '../../src/main/ipc'
+import type { TorrentService } from '../../src/main/torrent/service'
+import { createWaitingTorrents, type WaitingTorrents } from '../../src/main/torrent/waiting'
 import type { VideoService } from '../../src/main/video/service'
 import { CHANNELS } from '../../src/shared/api'
-import type { DownloadRow } from '../../src/shared/types'
+import type { DownloadRow, TorrentOffer } from '../../src/shared/types'
 import { createFakeEngine, type FakeEngine } from '../helpers/fake-engine'
 import { row } from '../helpers/row'
 
@@ -44,6 +46,22 @@ function fakeManager(): FakeManager {
   }
 }
 
+/** 40 hex characters, as a torrent's hash. */
+const H = 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a'
+
+const OFFER: TorrentOffer = {
+  id: 4,
+  name: 'Harbour',
+  files: [
+    { n: 1, path: 'readme.txt', bytes: 1000 },
+    { n: 2, path: 'film.mkv', bytes: 900000 },
+    { n: 4, path: 'sub/x.srt', bytes: 5000 }
+  ]
+}
+
+/** What the service makes of files 1 and 4 of it. */
+const CHOSEN = { hash: H, name: 'Harbour', single: false, select: '1,4', bytes: 6000 }
+
 let handlers: Map<string, Handler>
 let manager: FakeManager
 let engine: FakeEngine
@@ -53,6 +71,9 @@ let shell: {
   openExternal: ReturnType<typeof vi.fn<(url: string) => Promise<void>>>
 }
 let video: { resolve: Mock<VideoService['resolve']> }
+let torrents: { [K in keyof IpcDeps['torrents']]: Mock<TorrentService[K]> }
+let pickTorrent: Mock<IpcDeps['pickTorrent']>
+let outside: WaitingTorrents
 let send: ReturnType<typeof vi.fn<(channel: string, payload: unknown) => void>>
 
 /** Calls a handler the way Electron does: a throw and a rejection look the same to the caller. */
@@ -73,12 +94,22 @@ beforeEach(() => {
   }
   send = vi.fn()
   video = { resolve: vi.fn<VideoService['resolve']>() }
+  torrents = {
+    fromMagnet: vi.fn<TorrentService['fromMagnet']>(async () => ({ ok: true, offer: OFFER })),
+    resolve: vi.fn<TorrentService['resolve']>(() => ({ ok: true, torrent: CHOSEN })),
+    stopLooking: vi.fn<TorrentService['stopLooking']>()
+  }
+  pickTorrent = vi.fn<IpcDeps['pickTorrent']>(async () => null)
+  outside = createWaitingTorrents({ now: () => new Date(), gone: () => {} })
   registerIpc({
     ipcMain: { handle: (channel: string, handler: Handler) => void handlers.set(channel, handler) },
     manager,
     engine,
     shell,
     video,
+    torrents,
+    pickTorrent,
+    outside,
     send
   })
 })
@@ -154,6 +185,111 @@ describe('adding a video', () => {
     await expect(invoke(CHANNELS.addVideo, ...args)).rejects.toThrow('Invalid request')
     expect(video.resolve).not.toHaveBeenCalled()
     expect(manager.addVideo).not.toHaveBeenCalled()
+  })
+})
+
+describe('adding a torrent', () => {
+  it('a magnet link is looked for, and its files are the answer', async () => {
+    const link = `MAGNET:?xt=urn:btih:${H}`
+    expect(await invoke(CHANNELS.add, `  ${link} `)).toEqual({
+      ok: false,
+      message: '',
+      torrent: OFFER
+    })
+    expect(torrents.fromMagnet).toHaveBeenCalledTimes(1)
+    expect(torrents.fromMagnet).toHaveBeenCalledWith(link)
+    expect(manager.addUrl).not.toHaveBeenCalled()
+  })
+
+  it('says why a magnet link cannot be used', async () => {
+    torrents.fromMagnet.mockResolvedValue({ ok: false, message: 'This magnet link cannot be used' })
+    expect(await invoke(CHANNELS.add, 'magnet:?dn=x')).toEqual({
+      ok: false,
+      message: 'This magnet link cannot be used'
+    })
+    expect(torrents.fromMagnet).toHaveBeenCalledWith('magnet:?dn=x')
+    expect(manager.addUrl).not.toHaveBeenCalled()
+  })
+
+  it('checks the "later" flag beside a magnet link too', async () => {
+    await expect(invoke(CHANNELS.add, `magnet:?xt=urn:btih:${H}`, 'yes')).rejects.toThrow(
+      'Invalid request'
+    )
+    expect(torrents.fromMagnet).not.toHaveBeenCalled()
+  })
+
+  it.each([' https://h/a.zip ', 'https://h/magnet:?xt=1', 'magnet'])(
+    'gives %j to the manager as it is: it is no magnet link',
+    async (text) => {
+      await invoke(CHANNELS.add, text)
+      expect(manager.addUrl).toHaveBeenCalledWith(text, { later: false })
+      expect(torrents.fromMagnet).not.toHaveBeenCalled()
+    }
+  )
+
+  it('adds the chosen files', async () => {
+    manager.addTorrent.mockResolvedValue({ ok: true, id: 9 })
+    expect(await invoke(CHANNELS.addTorrent, 4, [1, 4], true)).toEqual({ ok: true, id: 9 })
+    expect(torrents.resolve).toHaveBeenCalledWith(4, [1, 4])
+    expect(manager.addTorrent).toHaveBeenCalledWith({ ...CHOSEN, later: true })
+    await invoke(CHANNELS.addTorrent, 4, [1, 4])
+    expect(manager.addTorrent).toHaveBeenLastCalledWith({ ...CHOSEN, later: false })
+  })
+
+  it('answers a refusal of the offer as it is, and adds nothing', async () => {
+    const message = 'That list is out of date. Add the torrent again.'
+    torrents.resolve.mockReturnValue({ ok: false, message })
+    expect(await invoke(CHANNELS.addTorrent, 4, [1], false)).toEqual({ ok: false, message })
+    expect(manager.addTorrent).not.toHaveBeenCalled()
+  })
+
+  it('takes a choice of 5000 files', async () => {
+    const all = Array.from({ length: 5000 }, (_, i) => i + 1)
+    await invoke(CHANNELS.addTorrent, 4, all)
+    expect(torrents.resolve).toHaveBeenCalledWith(4, all)
+  })
+
+  it.each<[string, unknown[]]>([
+    ['files that are no list', [4, '1']],
+    ['a file number of 0', [4, [0]]],
+    ['a file number that is not whole', [4, [1.5]]],
+    ['a file number over 5000', [4, [5001]]],
+    ['a file number that is text', [4, ['1']]],
+    ['a file named twice', [4, [1, 1]]],
+    ['a list of 5001', [4, Array.from({ length: 5001 }, (_, i) => i + 1)]],
+    ['an id that is text', ['4', [1]]],
+    ['a "later" that is not a flag', [4, [1], 'yes']]
+  ])('refuses what the window should never send: %s', async (_name, args) => {
+    await expect(invoke(CHANNELS.addTorrent, ...args)).rejects.toThrow('Invalid request')
+    expect(torrents.resolve).not.toHaveBeenCalled()
+    expect(manager.addTorrent).not.toHaveBeenCalled()
+  })
+
+  it('answers with the files of the torrent file that was picked', async () => {
+    pickTorrent.mockResolvedValue({ ok: true, offer: OFFER })
+    expect(await invoke(CHANNELS.pickTorrent)).toEqual({ ok: false, message: '', torrent: OFFER })
+    pickTorrent.mockResolvedValue({ ok: false, message: 'This is not a torrent file' })
+    expect(await invoke(CHANNELS.pickTorrent)).toEqual({
+      ok: false,
+      message: 'This is not a torrent file'
+    })
+    pickTorrent.mockResolvedValue(null)
+    expect(await invoke(CHANNELS.pickTorrent)).toBeNull()
+  })
+
+  it('stops looking when the window says so', async () => {
+    await invoke(CHANNELS.stopTorrentLook)
+    expect(torrents.stopLooking).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a torrent from outside until the window has shown it', async () => {
+    expect(await invoke(CHANNELS.outsideTorrent)).toBeNull()
+    outside.add({ offer: OFFER })
+    outside.add({ magnet: `magnet:?xt=urn:btih:${H}` })
+    expect(await invoke(CHANNELS.outsideTorrent)).toEqual({ offer: OFFER })
+    expect(await invoke(CHANNELS.outsideTorrent)).toEqual({ offer: OFFER })
+    await invoke(CHANNELS.outsideTorrentShown)
+    expect(await invoke(CHANNELS.outsideTorrent)).toEqual({ magnet: `magnet:?xt=urn:btih:${H}` })
   })
 })
 
