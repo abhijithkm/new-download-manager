@@ -4,6 +4,7 @@ import {
   CATEGORY_LABELS,
   type DownloadRow as RowData,
   type EngineStatus,
+  type OutsideTorrent,
   type Settings,
   type UpdateStatus
 } from '../../shared/types'
@@ -38,8 +39,9 @@ function App(): React.JSX.Element {
   const [selected, setSelected] = useState<ReadonlySet<number>>(NO_SELECTION)
   /** Where a Shift-click range starts. */
   const anchor = useRef<number | null>(null)
-  const [adding, setAdding] = useState(false)
-  const [deleting, setDeleting] = useState<number[] | null>(null)
+  /** null while no Add dialog is open. start: the torrent from outside that it opens with. */
+  const [adding, setAdding] = useState<{ start?: OutsideTorrent } | null>(null)
+  const [deleting, setDeleting] = useState<{ ids: number[]; hasTorrent: boolean } | null>(null)
   const [restarting, setRestarting] = useState<RowData | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   /** null until they have arrived. */
@@ -122,6 +124,34 @@ function App(): React.JSX.Element {
     }
   }, [])
 
+  // A torrent from outside waits in the main process until no Add dialog is open. Then it gets
+  // one of its own, and the next one waits for that to close. It does not take the keyboard from
+  // the shut-down countdown either.
+  const mustWait = adding !== null || countdown !== null
+  useEffect(() => {
+    if (mustWait) return
+    const api = window.api
+    let live = true
+    function ask(): void {
+      api
+        .outsideTorrent()
+        .then((what) => {
+          if (!live || what === null) return
+          // The same torrent may be the answer to a second question: it opens one dialog.
+          live = false
+          setAdding({ start: what })
+          return api.outsideTorrentShown()
+        })
+        .catch(() => {})
+    }
+    const off = api.onOutsideTorrent(ask)
+    ask()
+    return () => {
+      live = false
+      off()
+    }
+  }, [mustWait])
+
   const all = rows ?? NO_ROWS
   const visible = useMemo(
     () => (filter === 'all' ? all : all.filter((row) => row.category === filter)),
@@ -177,11 +207,12 @@ function App(): React.JSX.Element {
   }
 
   function askToDelete(): void {
-    if (pickedIds.length > 0) setDeleting(pickedIds)
+    if (picked.length === 0) return
+    setDeleting({ ids: pickedIds, hasTorrent: picked.some((row) => row.torrentHash !== null) })
   }
 
   function confirmDelete(deleteFiles: boolean): void {
-    const ids = deleting
+    const ids = deleting?.ids
     setDeleting(null)
     if (ids) run(() => window.api.remove(ids, deleteFiles))
   }
@@ -256,7 +287,7 @@ function App(): React.JSX.Element {
         active={summary.active}
         tags={tags}
         settingsReady={settings !== null && update !== null}
-        onAdd={() => setAdding(true)}
+        onAdd={() => setAdding({})}
         onSettings={() => setScreen('settings')}
       />
       {showSettings && (
@@ -322,27 +353,12 @@ function App(): React.JSX.Element {
           )}
         </section>
       </div>
-      {adding && (
-        <AddUrlDialog
-          schedule={
-            settings?.scheduleOn
-              ? { start: settings.scheduleStart, stop: settings.scheduleStop }
-              : null
-          }
-          onAdd={(url, later) => window.api.addUrl(url, later)}
-          onAddVideo={(offerId, format, later) => window.api.addVideo(offerId, format, later)}
-          onClose={() => setAdding(false)}
-        />
-      )}
-      {countdown !== null && (
-        <ShutdownDialog
-          secondsLeft={countdown}
-          onCancel={() => run(() => window.api.cancelShutdown())}
-        />
-      )}
+      {/* Of two open dialogs the later one here is drawn over the other. The Add dialog can open by
+          itself over one of the first two, and the countdown over any. */}
       {deleting && (
         <DeleteDialog
-          count={deleting.length}
+          count={deleting.ids.length}
+          hasTorrent={deleting.hasTorrent}
           onConfirm={confirmDelete}
           onClose={() => setDeleting(null)}
         />
@@ -357,6 +373,28 @@ function App(): React.JSX.Element {
             run(() => window.api.restart([id]))
           }}
           onClose={() => setRestarting(null)}
+        />
+      )}
+      {adding && (
+        <AddUrlDialog
+          schedule={
+            settings?.scheduleOn
+              ? { start: settings.scheduleStart, stop: settings.scheduleStop }
+              : null
+          }
+          start={adding.start}
+          onAdd={(url, later) => window.api.addUrl(url, later)}
+          onAddVideo={(offerId, format, later) => window.api.addVideo(offerId, format, later)}
+          onAddTorrent={(offerId, files, later) => window.api.addTorrent(offerId, files, later)}
+          onPickTorrent={() => window.api.pickTorrent()}
+          onStopLook={() => run(() => window.api.stopTorrentLook())}
+          onClose={() => setAdding(null)}
+        />
+      )}
+      {countdown !== null && (
+        <ShutdownDialog
+          secondsLeft={countdown}
+          onCancel={() => run(() => window.api.cancelShutdown())}
         />
       )}
     </div>

@@ -656,6 +656,8 @@ select {
   inset: 0;
   z-index: 20;
   display: grid;
+  /* As wide as the window, however long a line in the dialog is: else it stands off the middle. */
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 24px;
   background: var(--backdrop);
@@ -742,8 +744,12 @@ select {
   color: var(--text-muted);
 }
 
-/* The Add dialog's second step: a video's title and the qualities it comes in. */
-.video-title {
+.open-torrent {
+  margin-top: 10px;
+}
+
+/* The Add dialog's later steps: the title of what was found, then the choice. */
+.offer-title {
   margin: 0 0 12px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -759,6 +765,69 @@ select {
 
 .quality-row {
   cursor: pointer;
+}
+
+/* A torrent's files: the tick box for all of them stays in place, the list under it scrolls. */
+.files {
+  overflow: hidden;
+  border: 1px solid var(--card-border);
+  border-radius: var(--control-radius);
+}
+
+.file-list {
+  /* In a low window less than that: the rest of the dialog, with a refusal of two lines, and the
+     title strip above it need 420px. */
+  max-height: min(40vh, 100vh - 420px);
+  overflow-y: auto;
+  padding: 4px 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--track) transparent;
+}
+
+.file-row {
+  padding: 5px 12px;
+  cursor: pointer;
+}
+
+.file-row:hover {
+  background: var(--hover-bg);
+}
+
+/* Only the rows in sight are laid out: a list of thousands opens clearly faster. The others count
+   as one line of text high. */
+.file-list .file-row {
+  content-visibility: auto;
+  contain-intrinsic-height: auto 30px;
+}
+
+/* A long path gets shorter, never the tick box. */
+.file-row input {
+  flex: none;
+}
+
+.all-files {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--card-border);
+  font-weight: 600;
+}
+
+.file-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-size,
+.files-count {
+  font-size: 13px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.files-count {
+  margin-top: 8px;
 }
 
 .dialog-status {

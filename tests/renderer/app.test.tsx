@@ -9,6 +9,7 @@ import type {
   EngineStatus,
   OutsideTorrent,
   Settings,
+  TorrentOffer,
   UpdateStatus,
   VideoEngineStatus,
   VideoOffer
@@ -767,6 +768,501 @@ describe('choosing a video quality', () => {
   })
 })
 
+/** A magnet link with a hash of 40 hex characters. */
+const LINK = 'magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a'
+
+const HARBOUR: TorrentOffer = {
+  id: 4,
+  name: 'Harbour',
+  files: [
+    { n: 1, path: 'readme.txt', bytes: 1000 },
+    { n: 2, path: 'film.mkv', bytes: 900000 },
+    { n: 4, path: 'sub/x.srt', bytes: 5000 }
+  ]
+}
+
+const FILES_ANSWER: AddResult = { ok: false, message: '', torrent: HARBOUR }
+
+/**
+ * Waits for the step with a torrent's files. It is ready when the keyboard is on its first box,
+ * a moment after it was drawn.
+ */
+async function filesStep(): Promise<void> {
+  await waitFor(() => expect(screen.getByRole('checkbox', { name: 'All files' })).toHaveFocus())
+  expect(screen.getByText('Harbour')).toBeVisible()
+}
+
+/** The names of the ticked boxes of the files, in the order of the list. */
+function tickedFiles(): string[] {
+  return within(screen.getByRole('group', { name: 'Files' }))
+    .getAllByRole<HTMLInputElement>('checkbox')
+    .filter((box) => box.checked)
+    .map((box) => box.getAttribute('aria-label') ?? '')
+}
+
+describe('choosing the files of a torrent', () => {
+  /** Opens the Add dialog, types this and clicks Add. */
+  async function add(text: string): Promise<void> {
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    await user.type(screen.getByRole('textbox'), text)
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+  }
+
+  /** The dialog at the files of the torrent. */
+  async function askForFiles(): Promise<FakeApi> {
+    const { api } = renderApp([])
+    api.addUrl.mockResolvedValue(FILES_ANSWER)
+    await add(LINK)
+    await filesStep()
+    return api
+  }
+
+  /** The dialog while the answer to an added text is on its way. */
+  async function addAndWait(
+    text: string
+  ): Promise<{ api: FakeApi; answer(result: AddResult): Promise<void> }> {
+    const { api } = renderApp([])
+    let answer: (result: AddResult) => void = () => {}
+    api.addUrl.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    await add(text)
+    return { api, answer: (result) => act(async () => answer(result)) }
+  }
+
+  const waysOut: [string, () => Promise<void>][] = [
+    ['Cancel', () => user.click(screen.getByRole('button', { name: 'Cancel' }))],
+    ['Escape', () => user.keyboard('{Escape}')],
+    ['a click outside', () => user.click(document.querySelector('.backdrop') as Element)]
+  ]
+
+  it('names the field for both kinds of address', async () => {
+    renderApp([])
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    expect(screen.getByRole('textbox', { name: 'Web address or magnet link' })).toHaveFocus()
+  })
+
+  it('shows the files of a torrent, all ticked', async () => {
+    const api = await askForFiles()
+    expect(api.addUrl).toHaveBeenCalledWith(LINK, false)
+    expect(screen.getByText('Harbour')).toBeVisible()
+    for (const name of ['readme.txt', 'film.mkv', 'sub/x.srt']) {
+      expect(screen.getByRole('checkbox', { name })).toBeChecked()
+    }
+    expect(tickedFiles()).toHaveLength(3)
+    expect(screen.getByText('3 of 3 files · 885 KB')).toBeVisible()
+    const allFiles = screen.getByRole('checkbox', { name: 'All files' })
+    expect(allFiles).toBeChecked()
+    expect(allFiles).not.toBePartiallyChecked()
+    expect(allFiles).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Download' })).toHaveClass('strong')
+  })
+
+  it('gives each file its size, and its whole path as a title', async () => {
+    await askForFiles()
+    const film = screen.getByRole('checkbox', { name: 'film.mkv' })
+    expect(film.closest('label')).toHaveTextContent(/^film\.mkv879 KB$/)
+    expect(film).toHaveAccessibleDescription('879 KB')
+    expect(screen.getByText('sub/x.srt')).toHaveAttribute('title', 'sub/x.srt')
+  })
+
+  it.each([LINK, LINK.replace('magnet:', 'MAGNET:'), `  ${LINK} `])(
+    'says that it is looking, for %j',
+    async (text) => {
+      const { api, answer } = await addAndWait(text)
+      expect(screen.getByRole('status')).toHaveTextContent('Looking for the torrent…')
+      const open = screen.getByRole('button', { name: 'Open a .torrent file' })
+      expect(open).toHaveAttribute('aria-disabled', 'true')
+      await user.click(open)
+      expect(api.pickTorrent).not.toHaveBeenCalled()
+      await answer(FILES_ANSWER)
+      expect(screen.getByText('Harbour')).toBeVisible()
+      expect(screen.queryByRole('status')).toBeNull()
+      expect(api.stopTorrentLook).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(waysOut)('stops looking, and then closes, on %s', async (_name, leave) => {
+    const { api } = await addAndWait(LINK)
+    let openThen = false
+    api.stopTorrentLook.mockImplementation(async () => {
+      openThen = screen.queryByRole('dialog') !== null
+    })
+    await leave()
+    expect(api.stopTorrentLook).toHaveBeenCalledTimes(1)
+    expect(openThen).toBe(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it.each(waysOut)('has nothing to stop for a web address, on %s', async (_name, leave) => {
+    const { api } = await addAndWait('https://h/a.zip')
+    expect(screen.getByRole('status')).toHaveTextContent('Checking the address…')
+    await leave()
+    expect(api.stopTorrentLook).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('still stops looking when the text was changed meanwhile', async () => {
+    const { api } = await addAndWait(LINK)
+    await user.clear(screen.getByRole('textbox'))
+    expect(screen.getByRole('status')).toHaveTextContent('Looking for the torrent…')
+    await user.keyboard('{Escape}')
+    expect(api.stopTorrentLook).toHaveBeenCalledTimes(1)
+  })
+
+  it.each<[string, AddResult]>([
+    ['a new row', { ok: true, id: 1 }],
+    ['the files of a torrent', FILES_ANSWER],
+    ['a refusal', { ok: false, message: 'Stopped looking' }]
+  ])('an answer that comes late, %s, leaves the next dialog alone', async (_name, late) => {
+    const { answer } = await addAndWait(LINK)
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Add URL' }))
+    await user.type(screen.getByRole('textbox'), 'https://h/b.zip')
+    await answer(late)
+    expect(screen.getByRole('dialog')).toBeVisible()
+    expect(screen.getByRole('textbox')).toHaveValue('https://h/b.zip')
+    expect(screen.queryByText('Stopped looking')).toBeNull()
+  })
+
+  it('counts what is ticked', async () => {
+    await askForFiles()
+    const allFiles = screen.getByRole('checkbox', { name: 'All files' })
+    await user.click(screen.getByRole('checkbox', { name: 'film.mkv' }))
+    expect(screen.getByText('2 of 3 files · 6 KB')).toBeVisible()
+    expect(tickedFiles()).toEqual(['readme.txt', 'sub/x.srt'])
+    expect(allFiles).toBePartiallyChecked()
+    await user.click(allFiles)
+    expect(screen.getByText('3 of 3 files · 885 KB')).toBeVisible()
+    expect(tickedFiles()).toHaveLength(3)
+    expect(allFiles).toBeChecked()
+    expect(allFiles).not.toBePartiallyChecked()
+    await user.click(allFiles)
+    expect(screen.getByText('0 of 3 files · 0 B')).toBeVisible()
+    expect(tickedFiles()).toEqual([])
+    expect(allFiles).not.toBeChecked()
+    expect(allFiles).not.toBePartiallyChecked()
+  })
+
+  it('ticks and unticks with the keyboard alone', async () => {
+    const api = await askForFiles()
+    await user.keyboard(' ')
+    expect(tickedFiles()).toEqual([])
+    await user.tab()
+    expect(screen.getByRole('checkbox', { name: 'readme.txt' })).toHaveFocus()
+    await user.keyboard(' ')
+    await user.tab()
+    await user.tab()
+    expect(screen.getByRole('checkbox', { name: 'sub/x.srt' })).toHaveFocus()
+    await user.keyboard(' ')
+    await user.tab()
+    expect(screen.getByRole('checkbox', { name: 'Download later' })).toHaveFocus()
+    await user.tab()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Download' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 4], false)
+  })
+
+  it('downloads the ticked files', async () => {
+    const api = await askForFiles()
+    await user.click(screen.getByRole('checkbox', { name: 'film.mkv' }))
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(api.addTorrent).toHaveBeenCalledTimes(1)
+    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 4], false)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('names the files in their own order, however they were ticked', async () => {
+    const api = await askForFiles()
+    await user.click(screen.getByRole('checkbox', { name: 'readme.txt' }))
+    await user.click(screen.getByRole('checkbox', { name: 'readme.txt' }))
+    await user.click(screen.getByLabelText('Download later'))
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 2, 4], true)
+  })
+
+  it('asks for at least one file', async () => {
+    const api = await askForFiles()
+    await user.click(screen.getByRole('checkbox', { name: 'All files' }))
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose at least one file')
+    expect(screen.getByRole('checkbox', { name: 'All files' })).toHaveFocus()
+    expect(api.addTorrent).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('checkbox', { name: 'film.mkv' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows why a torrent was not added, and keeps the list', async () => {
+    const api = await askForFiles()
+    api.addTorrent.mockResolvedValue({
+      ok: false,
+      message: 'This torrent is already in the list'
+    })
+    await user.click(screen.getByRole('checkbox', { name: 'film.mkv' }))
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('This torrent is already in the list')
+    const list = screen.getByRole('group', { name: 'Files' })
+    expect(list.compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(tickedFiles()).toEqual(['readme.txt', 'sub/x.srt'])
+    expect(screen.getByRole('button', { name: 'Download' })).toHaveAttribute(
+      'aria-disabled',
+      'false'
+    )
+  })
+
+  it('says so in plain words when the request itself fails', async () => {
+    const api = await askForFiles()
+    api.addTorrent.mockRejectedValue(new Error('boom'))
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not add the download')
+    expect(tickedFiles()).toHaveLength(3)
+  })
+
+  it('asks once when Download is pressed twice, and Back does nothing meanwhile', async () => {
+    const api = await askForFiles()
+    api.addTorrent.mockReturnValue(new Promise(() => {}))
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(api.addTorrent).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Harbour')).toBeVisible()
+  })
+
+  it('Back goes to the address', async () => {
+    const api = await askForFiles()
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByRole('textbox')).toHaveValue(LINK)
+    expect(screen.getByRole('textbox')).toHaveFocus()
+    expect(screen.queryByText('Harbour')).toBeNull()
+    expect(api.addTorrent).not.toHaveBeenCalled()
+  })
+
+  it('ticks all files again when a torrent is shown anew', async () => {
+    await askForFiles()
+    await user.click(screen.getByRole('checkbox', { name: 'film.mkv' }))
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(await screen.findByText('3 of 3 files · 885 KB')).toBeVisible()
+  })
+
+  describe('opens a torrent file', () => {
+    async function pick(answer: AddResult | null): Promise<FakeApi> {
+      const { api } = renderApp([])
+      api.pickTorrent.mockResolvedValue(answer)
+      await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+      await user.type(screen.getByRole('textbox'), 'https://h/a')
+      await user.click(screen.getByRole('button', { name: 'Open a .torrent file' }))
+      expect(api.pickTorrent).toHaveBeenCalledTimes(1)
+      return api
+    }
+
+    it('and shows its files', async () => {
+      const api = await pick(FILES_ANSWER)
+      await filesStep()
+      expect(tickedFiles()).toHaveLength(3)
+      expect(api.addUrl).not.toHaveBeenCalled()
+    })
+
+    it('and stays as it was when none is chosen', async () => {
+      await pick(null)
+      const open = screen.getByRole('button', { name: 'Open a .torrent file' })
+      await waitFor(() => expect(open).toHaveAttribute('aria-disabled', 'false'))
+      expect(open).toHaveFocus()
+      expect(screen.getByRole('textbox')).toHaveValue('https://h/a')
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('and says under the field why it cannot be used', async () => {
+      await pick({ ok: false, message: 'This is not a torrent file' })
+      expect(await screen.findByRole('alert')).toHaveTextContent('This is not a torrent file')
+      expect(screen.getByRole('textbox')).toHaveValue('https://h/a')
+    })
+
+    it('and says so in plain words when the request itself fails', async () => {
+      const { api } = renderApp([])
+      api.pickTorrent.mockRejectedValue(new Error('boom'))
+      await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+      await user.click(screen.getByRole('button', { name: 'Open a .torrent file' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Could not add the download')
+    })
+
+    it('and lets nothing else start while the Windows dialog is open', async () => {
+      const { api } = renderApp([])
+      api.pickTorrent.mockReturnValue(new Promise(() => {}))
+      await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+      await user.type(screen.getByRole('textbox'), 'https://h/a')
+      await user.click(screen.getByRole('button', { name: 'Open a .torrent file' }))
+      await user.click(screen.getByRole('button', { name: 'Open a .torrent file' }))
+      await user.click(screen.getByRole('button', { name: 'Add' }))
+      expect(api.pickTorrent).toHaveBeenCalledTimes(1)
+      expect(api.addUrl).not.toHaveBeenCalled()
+      // No address is asked about.
+      expect(screen.queryByRole('status')).toBeNull()
+    })
+  })
+})
+
+describe('opens for a torrent that arrived from outside', () => {
+  const offer: OutsideTorrent = { offer: HARBOUR }
+  const magnet: OutsideTorrent = { magnet: LINK }
+
+  describe.each([
+    ['', false],
+    [' in strict mode', true]
+  ])('as the window opens%s', (_name, strict) => {
+    it('at its files', async () => {
+      const { api } = renderApp([], { outside: [offer], strict })
+      await filesStep()
+      expect(screen.getAllByRole('dialog')).toHaveLength(1)
+      expect(tickedFiles()).toHaveLength(3)
+      expect(api.outsideTorrentShown).toHaveBeenCalledTimes(1)
+      expect(api.addUrl).not.toHaveBeenCalled()
+      await user.click(screen.getByRole('button', { name: 'Download' }))
+      expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 2, 4], false)
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    })
+
+    it('with a magnet link, which it adds at once', async () => {
+      const { api } = renderApp([], { outside: [magnet], strict })
+      api.addUrl.mockReturnValue(new Promise(() => {}))
+      expect(await screen.findByRole('textbox')).toHaveValue(LINK)
+      expect(screen.getByRole('status')).toHaveTextContent('Looking for the torrent…')
+      await waitFor(() => expect(api.addUrl).toHaveBeenCalledTimes(1))
+      expect(api.addUrl).toHaveBeenCalledWith(LINK, false)
+      expect(api.outsideTorrentShown).toHaveBeenCalledTimes(1)
+    })
+
+    it('one after the other, and loses none', async () => {
+      const { api } = renderApp([], { outside: [offer, magnet], strict })
+      api.addUrl.mockReturnValue(new Promise(() => {}))
+      await filesStep()
+      expect(screen.getAllByRole('dialog')).toHaveLength(1)
+      expect(api.addUrl).not.toHaveBeenCalled()
+      await user.keyboard('{Escape}')
+      expect(await screen.findByRole('textbox')).toHaveValue(LINK)
+      expect(screen.getAllByRole('dialog')).toHaveLength(1)
+      await waitFor(() => expect(api.addUrl).toHaveBeenCalledTimes(1))
+      expect(api.outsideTorrentShown).toHaveBeenCalledTimes(2)
+      await user.keyboard('{Escape}')
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('and stops looking only when the dialog is closed', async () => {
+      const { api, pushOutside } = renderApp([], { strict })
+      await screen.findByText('No downloads yet')
+      api.addUrl.mockReturnValue(new Promise(() => {}))
+      await pushOutside(magnet)
+      expect(screen.getByRole('status')).toHaveTextContent('Looking for the torrent…')
+      expect(api.stopTorrentLook).not.toHaveBeenCalled()
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(api.stopTorrentLook).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+  })
+
+  it('while the window is open', async () => {
+    const { api, pushOutside } = renderApp([])
+    await screen.findByText('No downloads yet')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(api.outsideTorrentShown).not.toHaveBeenCalled()
+    await pushOutside(offer)
+    expect(screen.getByText('Harbour')).toBeVisible()
+    expect(api.outsideTorrentShown).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes from a found magnet link to its files, and back to the link', async () => {
+    const { api, pushOutside } = renderApp([])
+    await screen.findByText('No downloads yet')
+    api.addUrl.mockResolvedValue(FILES_ANSWER)
+    await pushOutside(magnet)
+    await filesStep()
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByRole('textbox')).toHaveValue(LINK)
+    // The link is not added once more by itself.
+    expect(api.addUrl).toHaveBeenCalledTimes(1)
+  })
+
+  it('only when the open Add dialog has closed', async () => {
+    const { api, pushOutside } = renderApp([])
+    await user.click(await screen.findByRole('button', { name: 'Add URL' }))
+    await user.type(screen.getByRole('textbox'), 'https://h/a.zip')
+    await pushOutside(offer)
+    expect(screen.getByRole('textbox')).toHaveValue('https://h/a.zip')
+    expect(api.outsideTorrentShown).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    await filesStep()
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(api.outsideTorrentShown).toHaveBeenCalledTimes(1)
+  })
+
+  it('once, when it is asked for twice before it was shown', async () => {
+    const { api, pushOutside } = renderApp([])
+    await screen.findByText('No downloads yet')
+    const answers: ((what: OutsideTorrent | null) => void)[] = []
+    api.outsideTorrent.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+    await pushOutside(offer)
+    await pushOutside(magnet)
+    expect(answers).toHaveLength(2)
+    await act(async () => answers.forEach((answer) => answer(offer)))
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(api.outsideTorrentShown).toHaveBeenCalledTimes(1)
+  })
+
+  it('not over a dialog that was opened while the answer was on its way', async () => {
+    const { api, pushOutside } = renderApp([])
+    await screen.findByText('No downloads yet')
+    let answer: (what: OutsideTorrent | null) => void = () => {}
+    api.outsideTorrent.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    await pushOutside(offer)
+    await user.click(screen.getByRole('button', { name: 'Add URL' }))
+    await act(async () => answer(offer))
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(api.outsideTorrentShown).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+    await filesStep()
+  })
+
+  it('above a Delete dialog that is open, and with the keyboard', async () => {
+    const { pushOutside } = renderApp([row({ id: 3, fileName: 'a.zip', status: 'done' })])
+    await user.click(await screen.findByText('a.zip'))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    const below = screen.getByRole('dialog', { name: 'Delete 1 download?' })
+    await pushOutside(offer)
+    const above = screen.getByRole('dialog', { name: 'Add a download' })
+    // Of two dialogs the later one in the page is drawn over the other.
+    expect(below.compareDocumentPosition(above)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.getByRole('checkbox', { name: 'All files' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(above).not.toBeInTheDocument()
+    expect(below).toBeVisible()
+    expect(within(below).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+  })
+
+  it('only after the shut-down countdown, which keeps the keyboard', async () => {
+    const { api, pushCountdown, pushOutside } = renderApp([])
+    await screen.findByText('No downloads yet')
+    pushCountdown(30)
+    await pushOutside(offer)
+    pushCountdown(29)
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    expect(api.outsideTorrentShown).not.toHaveBeenCalled()
+    pushCountdown(null)
+    await filesStep()
+  })
+
+  it('and stays usable when the question fails', async () => {
+    const { api, pushOutside } = renderApp([])
+    await screen.findByText('No downloads yet')
+    api.outsideTorrent.mockRejectedValueOnce(new Error('boom'))
+    await pushOutside(offer)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    await pushOutside(magnet)
+    expect(screen.getByText('Harbour')).toBeVisible()
+  })
+})
+
 describe('the keyboard in a dialog', () => {
   /** Opens the Add dialog and clicks Add; the answer to the address is held back. */
   async function addAndWait(): Promise<{
@@ -939,6 +1435,57 @@ describe('deleting', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
     expect(api.remove).toHaveBeenCalledWith([3, 4], false)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  describe('speaks of files when a torrent is deleted', () => {
+    const torrent = row({
+      id: 5,
+      fileName: 'Harbour',
+      status: 'done',
+      torrentHash: 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a'
+    })
+    const plain = row({ id: 6, fileName: 'a.zip', status: 'done' })
+
+    /** Opens the Delete dialog for the rows with these names. */
+    async function askToDelete(...names: string[]): Promise<HTMLElement> {
+      await screen.findByText(names[0])
+      await user.keyboard('{Control>}')
+      for (const name of names) await user.click(screen.getByText(name))
+      await user.keyboard('{/Control}')
+      await user.click(screen.getByRole('button', { name: 'Delete' }))
+      return screen.getByRole('dialog')
+    }
+
+    it('for one torrent', async () => {
+      const { api } = renderApp([torrent, plain])
+      const dialog = await askToDelete('Harbour')
+      expect(dialog).toHaveTextContent(
+        'It is removed from the list. Its files stay on disk unless you tick the box.'
+      )
+      await user.click(screen.getByRole('checkbox', { name: 'Also delete the files from disk' }))
+      await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+      expect(api.remove).toHaveBeenCalledWith([5], true)
+    })
+
+    it('for a torrent among other rows', async () => {
+      renderApp([torrent, plain])
+      const dialog = await askToDelete('a.zip', 'Harbour')
+      expect(dialog).toHaveTextContent(
+        'They are removed from the list. Their files stay on disk unless you tick the box.'
+      )
+      expect(
+        screen.getByRole('checkbox', { name: 'Also delete the files from disk' })
+      ).toBeVisible()
+    })
+
+    it('and as before for a plain row', async () => {
+      renderApp([torrent, plain])
+      const dialog = await askToDelete('a.zip')
+      expect(dialog).toHaveTextContent(
+        'It is removed from the list. Its file stays on disk unless you tick the box.'
+      )
+      expect(screen.getByRole('checkbox', { name: 'Also delete the file from disk' })).toBeVisible()
+    })
   })
 
   it('deletes nothing on Cancel', async () => {
