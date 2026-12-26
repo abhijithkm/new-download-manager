@@ -990,6 +990,29 @@ The icon of the app, the installer, the tray and the notifications is drawn from
 The programs by others that the installer carries are listed in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
+### Try a built copy
+
+`dist\win-unpacked` holds the app as the installer brings it. **On a PC with the installed app, do
+not start it from there as it is.** When a copy sets up notifications, Electron writes that copy
+into the shortcut **Download Manager** in the Start menu, whatever data folder the copy has. From
+then on the shortcut opens the copy and not the installed app.
+
+Pack the copy under another name, which leaves that shortcut alone, and give it a data folder of its
+own:
+
+```powershell
+npm run build
+npx electron-builder --win --dir --publish never "--config.productName=Download Manager Rehearsal"
+.\dist\win-unpacked\download-manager.exe "--user-data-dir=$env:TEMP\download-manager-try"
+```
+
+Afterwards delete the shortcut **Download Manager Rehearsal** from the Start menu.
+
+If the shortcut of the installed app does open a copy, put the one from the desktop in its place, in
+`%APPDATA%\Microsoft\Windows\Start Menu\Programs`. The installed app probably does the same by
+itself when it next sets up notifications; that was not tried. Running the installer over the
+installed app does not help: it leaves a shortcut that is there as it is.
+
 ## Make a release
 
 Installed apps update from the newest release of this repository, so a release is what ships a
@@ -997,11 +1020,12 @@ new version.
 
 1. Raise `version` in `package.json` (and the two matching lines at the top of
    `package-lock.json`), commit and push.
-2. Build the installer as above.
+2. Build the installer as above. Do not start the app from `dist\win-unpacked` to try it: see
+   [Try a built copy](#try-a-built-copy).
 3. Make the release. The tag is the version with a `v` in front, and all three files go in:
 
    ```powershell
-   gh release create v0.4.0 dist/download-manager-0.4.0-setup.exe dist/download-manager-0.4.0-setup.exe.blockmap dist/latest.yml --title "Download Manager 0.4.0" --notes "What changed"
+   gh release create v0.5.0 dist/download-manager-0.5.0-setup.exe dist/download-manager-0.5.0-setup.exe.blockmap dist/latest.yml --title "Download Manager 0.5.0" --notes "What changed"
    ```
 
 4. Look at the [website](#website) a few minutes later. It takes the new release by itself: the

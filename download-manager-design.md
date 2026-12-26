@@ -187,7 +187,9 @@ by hand inside the window leaves the window as it is. In the two quiet modes
 a Windows notification says "Download started" with the file name, so a
 capture is never silent. A link sent with "Download later" says "Saved for
 later" instead. A link the app cannot take says "Download not added" with
-the reason, in every mode. (Calls.)
+the reason, in every mode. (Calls.) A notification is shown one turn after
+it is asked for, because `Notification.isSupported()` says no the first time
+it is asked inside Electron's `second-instance` event (measured).
 
 A torrent is the exception. Decided on 25 December 2026: a magnet link or a
 `.torrent` file from outside the window always brings the window forward
@@ -1971,10 +1973,24 @@ What covers torrents, as built:
   magnet link with two of four files chosen, their marks, and the address of
   a home network that is left out of the kept file; every port of `aria2` on
   `127.0.0.1`; a torrent file handed to a second copy of the exe, one at a
-  `\\server\share` path, and a damaged one; a quit at a third of a download
+  `\\server\share` path, and a damaged one; a quit in the middle of a download
   and the start after it; a delete with a file of the owner's in the folder;
   a search that is ended; that the four places in the registry read the same
   before and after; and that no `aria2c.exe` is left after a quit.
+- Its result, on 26 December 2026: 61 checks, run twice, and none failed. Of
+  14 things spoiled on purpose all 14 were noticed. The packed app was
+  rehearsed on one PC, with a tracker and a seeder on `127.0.0.1`: a magnet
+  link, a torrent file and an unusable link from outside, choosing files, a
+  quit in the middle and carrying on, deleting, and a torrent with a name of
+  200 characters all did what this design says, and no process of the app was
+  seen to reach or listen to another computer. Not rehearsed are real
+  trackers and peers, the firewall question, the installer, and a click on a
+  magnet link in a browser.
+- A built copy is rehearsed under another product name. When a copy sets up
+  notifications, Electron writes it into the Start menu's shortcut that has
+  the product name of its exe, whatever data folder the copy has, and the
+  installed app's shortcut then opens the copy (measured). Under a name of
+  its own it leaves that shortcut alone (measured). The README says how.
 - Not covered by any test: real trackers and the DHT; what Windows asks about
   `aria2c.exe`; what Windows shows under Default apps, and a program it only
   knows as a choice; whether the window comes to the front for a torrent a
