@@ -202,3 +202,37 @@ export async function probeUrl(
     controller.abort()
   }
 }
+
+/**
+ * The body of a small answer. null when the answer is not a 200, is bigger than maxBytes
+ * (whatever its headers say), takes longer than timeoutMs (15000 unless given), or cannot
+ * be had. Redirects are followed as probeUrl follows them: a cookie goes to its own site only.
+ */
+export async function fetchSmall(
+  url: string,
+  headers: Record<string, string>,
+  maxBytes: number,
+  timeoutMs = 15000
+): Promise<Buffer | null> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs).unref()
+  try {
+    const { res } = await request(url, headers, false, controller.signal)
+    if (res.status !== 200) return null
+    if ((wholeNumber(res.headers.get('content-length')) ?? 0) > maxBytes) return null
+    const parts: Uint8Array[] = []
+    let size = 0
+    for await (const part of res.body ?? []) {
+      size += part.length
+      if (size > maxBytes) return null
+      parts.push(part)
+    }
+    return Buffer.concat(parts)
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    // Whatever has not been read yet is not wanted: this closes the connection.
+    controller.abort()
+  }
+}

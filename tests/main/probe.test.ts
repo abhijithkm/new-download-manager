@@ -1,7 +1,10 @@
+import { createServer as createHttpServer, type RequestListener } from 'node:http'
 import { createServer } from 'node:net'
-import { probeUrl } from '../../src/main/net/probe'
+import { gzipSync } from 'node:zlib'
+import { fetchSmall, probeUrl } from '../../src/main/net/probe'
 import { listenLocal } from '../helpers/local-port'
 import { startRangeServer, type RangeServer, type RouteSpec } from '../helpers/range-server'
+import { until } from '../helpers/wait'
 
 const servers: RangeServer[] = []
 
@@ -308,4 +311,109 @@ it('fails when the server does not answer in time', async () => {
   } finally {
     silent.close()
   }
+})
+
+describe('fetchSmall', () => {
+  const closers: (() => void)[] = []
+
+  afterEach(() => {
+    for (const close of closers.splice(0)) close()
+  })
+
+  /** The address of a server that answers as told, also with what no whole answer looks like. */
+  async function answering(listener: RequestListener): Promise<string> {
+    const server = createHttpServer(listener)
+    closers.push(() => {
+      server.close()
+      server.closeAllConnections()
+    })
+    return `http://127.0.0.1:${await listenLocal(server)}/x`
+  }
+
+  /** How long a question took that has no answer. */
+  async function msToNull(asked: Promise<Buffer | null>): Promise<number> {
+    const from = performance.now()
+    expect(await asked).toBeNull()
+    return performance.now() - from
+  }
+
+  it('gives the bytes of a 200, asked for as a whole', async () => {
+    const body = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 256))
+    const s = await serve({ '/a.torrent': { body } })
+    expect(await fetchSmall(s.url('/a.torrent'), { 'User-Agent': 'UA/1' }, 1000)).toEqual(body)
+    expect(s.requests('/a.torrent')).toHaveLength(1)
+    expect(s.requests('/a.torrent')[0].range).toBeNull()
+    expect(s.requests('/a.torrent')[0].headers['user-agent']).toBe('UA/1')
+  })
+
+  it.each([204, 404, 500])('gives nothing for a %i', async (status) => {
+    const s = await serve({ '/x': { body: Buffer.alloc(0), status } })
+    expect(await fetchSmall(s.url('/x'), {}, 1000)).toBeNull()
+  })
+
+  it('stops in the middle of a body that grows too big, and closes the connection', async () => {
+    let closed = false
+    // It names no length, sends 2000 bytes, and would go on.
+    const url = await answering((_, res) => {
+      res.on('close', () => (closed = true))
+      res.write(Buffer.alloc(2000))
+    })
+    expect(await msToNull(fetchSmall(url, {}, 1000))).toBeLessThan(2000)
+    await until(() => closed)
+  })
+
+  it('does not wait for a body whose length is named and too big', async () => {
+    const url = await answering((_, res) => {
+      res.writeHead(200, { 'Content-Length': '1001' }).flushHeaders()
+    })
+    expect(await msToNull(fetchSmall(url, {}, 1000))).toBeLessThan(2000)
+  })
+
+  it('counts what a packed body unpacks to', async () => {
+    const url = await answering((_, res) => {
+      res.writeHead(200, { 'Content-Encoding': 'gzip' }).end(gzipSync(Buffer.alloc(100_000)))
+    })
+    expect(await fetchSmall(url, {}, 10_000)).toBeNull()
+  })
+
+  it('gives nothing when the body ends before its time', async () => {
+    const url = await answering((_, res) => {
+      res.writeHead(200, { 'Content-Length': '500' })
+      res.write(Buffer.alloc(100), () => res.destroy())
+    })
+    expect(await fetchSmall(url, {}, 1000)).toBeNull()
+  })
+
+  it('gives up on a server that does not answer in time', async () => {
+    const url = await answering(() => {})
+    expect(await msToNull(fetchSmall(url, {}, 1000, 200))).toBeLessThan(2000)
+  })
+
+  it('gives up on a body that does not come in time', async () => {
+    const url = await answering((_, res) => void res.write(Buffer.alloc(10)))
+    expect(await msToNull(fetchSmall(url, {}, 1000, 200))).toBeLessThan(2000)
+  })
+
+  it('follows a redirect to another site, and leaves the cookie behind', async () => {
+    const body = Buffer.from('d4:infoe')
+    const b = await serve({ '/a.torrent': { body } })
+    const a = await serve({ '/go': { body: Buffer.alloc(0), redirectTo: b.url('/a.torrent') } })
+    const headers = { Cookie: 'sid=1', Referer: 'https://page.test/' }
+    expect(await fetchSmall(a.url('/go'), headers, 1000)).toEqual(body)
+    expect(a.requests('/go')[0].headers.cookie).toBe('sid=1')
+    expect(b.requests('/a.torrent')[0].headers).toMatchObject({ referer: 'https://page.test/' })
+    expect(b.requests('/a.torrent')[0].headers).not.toHaveProperty('cookie')
+  })
+
+  it.each(['http://127.0.0.1:9/x', 'ftp://a.example/x', 'no address'])(
+    'gives nothing for %s, and does not reject',
+    async (url) => {
+      expect(await fetchSmall(url, {}, 1000, 5000)).toBeNull()
+    }
+  )
+
+  it('gives nothing when a header cannot be sent', async () => {
+    const s = await serve({ '/x': { body: Buffer.alloc(9) } })
+    expect(await fetchSmall(s.url('/x'), { Cookie: 'a=1\r\nHost: b' }, 1000)).toBeNull()
+  })
 })
