@@ -404,8 +404,9 @@ describe('fromMagnet', () => {
       const stopped = service.fromMagnet(LINK)
       await begun(1)
       service.stopLooking()
-      await stopped
+      // At once, and not only when the engine has ended its search.
       expect(vi.getTimerCount()).toBe(0)
+      await stopped
 
       const failed = service.fromMagnet(LINK)
       await begun(2)

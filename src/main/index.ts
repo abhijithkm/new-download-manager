@@ -31,11 +31,12 @@ import { createYtdlpEngine } from './engine/ytdlp/engine'
 import { versionFrom } from './engine/ytdlp/output'
 import { collect, endTree, imageOf, startTool } from './engine/ytdlp/process'
 import { markFromInternet } from './files/internet-mark'
+import { prune } from './files/prune'
 import { registerIpc } from './ipc'
 import { registerLinkIpc } from './ipc-link'
 import { registerSettingsIpc } from './ipc-settings'
 import { registerVideoIpc } from './ipc-video'
-import { probeUrl } from './net/probe'
+import { fetchSmall, probeUrl } from './net/probe'
 import { createScheduler } from './schedule/schedule'
 import { createShutdownWatch, shutDownNow } from './schedule/shutdown'
 import { applySettings } from './settings/apply'
@@ -50,6 +51,8 @@ import {
   startsHidden
 } from './shell/outside'
 import { openStore } from './store/store'
+import { isPublic, isThisPc } from './torrent/addresses'
+import { createTorrentService } from './torrent/service'
 import { createUpdater, type UpdateBackend } from './updates/updater'
 import { createVideoService } from './video/service'
 import { createTabSearch } from './video/tab'
@@ -242,7 +245,20 @@ async function startApp(): Promise<void> {
     defaultSettings(app.getPath('downloads'))
   )
   const settings = createSettings(store)
-  const engine = createAria2Engine(toolPath('aria2c.exe'))
+
+  // For tests and rehearsals: torrents then ask nobody outside this computer.
+  const torrentsThisPcOnly = process.env['DM_TORRENTS_THIS_PC_ONLY'] === '1'
+  const torrentFolder = join(app.getPath('userData'), 'torrents')
+  const engine = createAria2Engine(toolPath('aria2c.exe'), {
+    torrents: { folder: torrentFolder, onlyThisComputer: torrentsThisPcOnly }
+  })
+  const torrents = createTorrentService({
+    folder: torrentFolder,
+    lookUp: (link) => engine.fetchTorrent(link),
+    fetch: fetchSmall,
+    keep: torrentsThisPcOnly ? isThisPc : isPublic,
+    now: () => new Date()
+  })
 
   // The video engine runs its own copy of yt-dlp, kept in its folder with its notes.
   // The bundled exe is only the spare that copy is made from.
@@ -310,8 +326,10 @@ async function startApp(): Promise<void> {
         await mkdir(path, { recursive: true })
       },
       // A file a browser handed over is marked as the browser would have marked it.
-      markFromInternet: (file, from) => markFromInternet(file, from)
+      markFromInternet: (file, from) => markFromInternet(file, from),
+      prune
     },
+    torrents: { layout: (row) => torrents.layout(row) },
     now: () => new Date(),
     scheduleOpen: () => scheduler.isOpen(),
     // A cookie a browser handed over is stored sealed by Windows data protection.
@@ -320,8 +338,10 @@ async function startApp(): Promise<void> {
       encrypt: (plain) => safeStorage.encryptString(plain),
       decrypt: (sealed) => safeStorage.decryptString(sealed)
     }),
-    // A web page or a list of streams is asked about first: it may hold a video.
-    offerFor: (url, first) => videoService.offerFor(url, first)
+    // A torrent file is read, and its files are offered. A web page or a list of streams is
+    // asked about first: it may hold a video.
+    offerFor: async (url, first) =>
+      (await torrents.offerFor(url, first)) ?? videoService.offerFor(url, first)
   })
 
   // Only the installed app can update itself.
@@ -468,6 +488,10 @@ async function startApp(): Promise<void> {
     })
   })
 
+  // Before the engine is up, and so before the first search: what searches left goes too. A
+  // sweep that fails does not keep the app from starting.
+  const inUse = store.listDownloads().flatMap((row) => row.torrentHash ?? [])
+  await torrents.sweep(inUse).catch(() => {})
   // Never rejects: an engine that cannot start is shown in the window, which stays usable.
   await engine.init()
   // Rows go back into the queue at once. Waiting for them to start would hold the

@@ -26,7 +26,10 @@ import {
 export type TorrentLook = { ok: true; offer: TorrentOffer } | { ok: false; message: string }
 
 export interface TorrentService {
-  /** Once, at the start: removes kept torrent files that no row needs, and whatever a search left. */
+  /**
+   * Once, at the start: removes kept torrent files that no row needs, and whatever a search
+   * left.
+   */
   sweep(hashesInUse: string[]): Promise<void>
   /** A torrent file on this computer. Never rejects. */
   fromFile(path: string): Promise<TorrentLook>
@@ -36,7 +39,10 @@ export interface TorrentService {
   stopLooking(): void
   /** For ManagerDeps.offerFor. null: the address is no torrent file. */
   offerFor(url: string, first: ProbeResult): Promise<AddResult | null>
-  /** A download a browser offers, which by its name or type may be a torrent file. null: it is none. */
+  /**
+   * A download a browser offers, which by its name or type may be a torrent file. null: it is
+   * none.
+   */
   fromBrowser(d: {
     url: string
     referrer: string | null
@@ -93,45 +99,47 @@ interface Search {
   end(message: string): void
 }
 
-function refusal(err: unknown): { ok: false; message: string } {
-  return { ok: false, message: err instanceof Error && err.message ? err.message : UNREADABLE }
+/** What to tell the owner, whichever way it ends. Never rejects. */
+function asLook(found: Promise<TorrentOffer>): Promise<TorrentLook> {
+  return found.then(
+    (offer) => ({ ok: true, offer }),
+    (err: unknown) => ({
+      ok: false,
+      message: err instanceof Error && err.message ? err.message : UNREADABLE
+    })
+  )
 }
 
 function bytesOf(files: { bytes: number }[]): number {
   return files.reduce((sum, file) => sum + file.bytes, 0)
 }
 
-/**
- * A torrent file's bytes. Rejects with an Error for the owner. One that is too big is not
- * read, also when it grows only while it is read.
- */
-async function readFromDisk(file: string): Promise<Buffer> {
-  const parts: Buffer[] = []
-  let size = 0
+/** A file's bytes. null: it holds more than that, also when it grows only while it is read. */
+async function readAtMost(file: string, most: number): Promise<Buffer | null> {
+  const handle = await open(file, 'r')
   try {
-    const handle = await open(file, 'r')
-    try {
-      const about = await handle.stat()
-      // A folder can be opened too, and a device can be read for ever.
-      if (!about.isFile()) throw new Error('not a file')
-      size = about.size
-      if (size <= MAX_TORRENT_BYTES) {
-        size = 0
-        // end is the last byte it reads: one more than a torrent file may have.
-        const stream = handle.createReadStream({ end: MAX_TORRENT_BYTES, autoClose: false })
-        for await (const part of stream) {
-          parts.push(part)
-          size += part.length
-        }
-      }
-    } finally {
-      await handle.close()
-    }
-  } catch {
-    throw new Error(UNREADABLE)
+    const about = await handle.stat()
+    // A folder can be opened too, and a device can be read for ever.
+    if (!about.isFile()) throw new Error('not a file')
+    if (about.size > most) return null
+    const parts: Buffer[] = []
+    // end is the last byte it reads, the first being 0: so it reads one more than is allowed.
+    const stream = handle.createReadStream({ end: most, autoClose: false })
+    for await (const part of stream) parts.push(part)
+    const bytes = Buffer.concat(parts)
+    return bytes.length > most ? null : bytes
+  } finally {
+    await handle.close()
   }
-  if (size > MAX_TORRENT_BYTES) throw new Error(TOO_BIG)
-  return Buffer.concat(parts)
+}
+
+/** A torrent file's bytes. Rejects with an Error for the owner. */
+async function readFromDisk(file: string): Promise<Buffer> {
+  const bytes = await readAtMost(file, MAX_TORRENT_BYTES).catch(() => {
+    throw new Error(UNREADABLE)
+  })
+  if (bytes === null) throw new Error(TOO_BIG)
+  return bytes
 }
 
 /** Puts a file in the place of another, or where there is none. */
@@ -228,7 +236,7 @@ export function createTorrentService(deps: {
     }
   }
 
-  function offerOf(meta: TorrentMeta): TorrentLook {
+  function offerOf(meta: TorrentMeta): TorrentOffer {
     const files = meta.files.flatMap(({ parts, bytes, padding }, at) =>
       padding ? [] : [{ n: at + 1, path: withoutDirectionSigns(parts.join('/')), bytes }]
     )
@@ -243,22 +251,21 @@ export function createTorrentService(deps: {
         at: deps.now().getTime()
       }
     ].slice(-OFFERS_KEPT)
-    return { ok: true, offer }
+    return offer
   }
 
-  /** From a torrent file's bytes to an offer. Rejects when there is something wrong with them. */
-  async function lookAt(bytes: Buffer): Promise<TorrentLook> {
+  /** From a torrent file's bytes to an offer. Rejects with an Error for the owner. */
+  async function lookAt(bytes: Buffer): Promise<TorrentOffer> {
     const meta = readTorrent(bytes)
     await keepFile(meta)
     return offerOf(meta)
   }
 
-  /** What an address gives, when that is a torrent. null: it is something else, or cannot be had. */
+  /** The same for what an address gives. null: that is no torrent, or cannot be had. */
   async function lookAtAnswer(body: Promise<Buffer | null>): Promise<TorrentOffer | null> {
     try {
       const bytes = await body
-      const look = bytes && (await lookAt(bytes))
-      return look?.ok ? look.offer : null
+      return bytes && (await lookAt(bytes))
     } catch {
       return null
     }
@@ -302,7 +309,7 @@ export function createTorrentService(deps: {
     }
 
     // An offer is made only of what was found in time: nobody would see another.
-    return { answer: Promise.race([cut.promise, find()]).then(offerOf).catch(refusal), end }
+    return { answer: asLook(Promise.race([cut.promise, find()]).then(offerOf)), end }
   }
 
   return {
@@ -327,7 +334,7 @@ export function createTorrentService(deps: {
       }
     },
 
-    fromFile: (file) => readFromDisk(file).then(lookAt).catch(refusal),
+    fromFile: (file) => asLook(readFromDisk(file).then(lookAt)),
 
     async fromMagnet(link) {
       const hash = magnetHash(link)
