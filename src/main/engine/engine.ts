@@ -1,6 +1,31 @@
 import type { SiteCookie } from '../../shared/capture'
 import type { EngineKind, EngineStatus } from '../../shared/types'
 
+/** What an engine needs to run a torrent. */
+export interface TorrentJob {
+  /** The kept torrent file. */
+  file: string
+  /** The torrent's hash as the app read it: 40 small hex characters. */
+  hash: string
+  /** One file: it is written as folder\fileName. Several: folder\fileName is their folder. */
+  single: boolean
+  /** aria2's words for the chosen files: "1-3,7". */
+  select: string
+  /**
+   * Where every file of the torrent goes, in the torrent's order: full paths at or inside
+   * folder\fileName.
+   */
+  places: string[]
+  /** What the chosen files hold together. Progress is counted in these bytes. */
+  bytes: number
+}
+
+/**
+ * The job itself is at fault: started again, it would end the same way. Its message is for
+ * the owner.
+ */
+export class JobRefused extends Error {}
+
 export interface EngineJobSpec {
   url: string
   folder: string
@@ -17,9 +42,11 @@ export interface EngineJobSpec {
   videoFormat: string | null
   /** A browser's login, for the video engine. Other engines take no notice of it. */
   cookies?: SiteCookie[]
+  /** Set for a torrent. url is then not asked for. */
+  torrent?: TorrentJob
 }
 
-/** The file a job writes. */
+/** The file a job writes. For a torrent of several files, their folder. */
 export interface JobFile {
   folder: string
   fileName: string
@@ -56,7 +83,11 @@ export interface Engine {
   init(): Promise<void>
   /** 'down' until init succeeds. */
   status(): EngineStatus
-  /** Returns the jobId. Continues a partial file only if the spec says so. */
+  /**
+   * Returns the jobId. Continues a partial file only if the spec says so. Rejects with a
+   * JobRefused when the job itself is at fault. A torrent's start that dispose() cuts off is
+   * never answered.
+   */
   start(spec: EngineJobSpec): Promise<string>
   has(jobId: string): boolean
   pause(jobId: string): Promise<void>
@@ -70,7 +101,10 @@ export interface Engine {
   setSpeedLimit(bytesPerSecond: number | null): Promise<void>
   /** Whether an unfinished job for this file left something on disk to carry on from. */
   hasLeftovers(file: JobFile): boolean
-  /** Removes what an unfinished job for this file keeps beside the file itself. Never the file. */
+  /**
+   * Removes what an unfinished job for this file keeps to carry on from, beside the file or,
+   * for a torrent of several files, in their folder. Never what was downloaded.
+   */
   discard(file: JobFile): Promise<void>
   on(cb: (e: EngineEvent) => void): () => void
   dispose(): Promise<void>

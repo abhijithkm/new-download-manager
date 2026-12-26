@@ -1,5 +1,9 @@
 import { existsSync } from 'node:fs'
-import { createAria2Process, type Aria2Process } from '../../src/main/engine/aria2/process'
+import {
+  argumentsFor,
+  createAria2Process,
+  type Aria2Process
+} from '../../src/main/engine/aria2/process'
 import { connectAria2Rpc } from '../../src/main/engine/aria2/rpc'
 
 const ARIA2 = 'resources/bin/aria2c.exe'
@@ -71,6 +75,90 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     await p.start()
     process.kill(p.pid()!)
     await vi.waitFor(() => expect(seen).toEqual([true]))
+  })
+
+  it('gives an aria2 that is kept on this computer a port of its own, another at each start', async () => {
+    const p = createAria2Process(ARIA2, { folder: 'C:\\nope', onlyThisComputer: true })
+    started.push(p)
+    async function listenPort(): Promise<string> {
+      const rpc = await connectAria2Rpc(await p.start())
+      const options = await rpc.call<Record<string, string>>('aria2.getGlobalOption')
+      rpc.close()
+      return options['listen-port']
+    }
+    const first = await listenPort()
+    await p.stop()
+    // Without one aria2 takes its port from a range, and two of them can have the same.
+    expect(first).toMatch(/^\d+$/)
+    expect(await listenPort()).not.toBe(first)
+  })
+})
+
+describe('what aria2 is started with', () => {
+  /** What it is told about torrents whatever the app gives it. */
+  const ALWAYS = [
+    '--rpc-max-request-size=32M',
+    '--rpc-save-upload-metadata=false',
+    '--seed-time=0',
+    '--bt-remove-unselected-file=true',
+    '--bt-enable-lpd=false',
+    '--enable-dht6=false'
+  ]
+
+  /** The arguments that begin with one of these. */
+  function those(args: string[], ...names: string[]): string[] {
+    return args.filter((arg) => names.some((name) => arg.startsWith(`--${name}`)))
+  }
+
+  it('looks for nobody when it has no folder for torrents', () => {
+    const args = argumentsFor(1, 's')
+    expect(args).toEqual(expect.arrayContaining([...ALWAYS, '--bt-stop-timeout=1800']))
+    expect(those(args, 'enable-dht=', 'dht-', 'interface', 'listen-port')).toEqual([
+      '--enable-dht=false'
+    ])
+  })
+
+  it('stays on this computer when it is told to', () => {
+    const args = argumentsFor(1, 's', {
+      folder: 'C:\\t',
+      onlyThisComputer: true,
+      stopAfterSeconds: 3
+    })
+    expect(args).toEqual(expect.arrayContaining([...ALWAYS, '--bt-stop-timeout=3']))
+    expect(args).not.toContain('--bt-stop-timeout=1800')
+    expect(those(args, 'enable-dht=', 'dht-', 'interface', 'listen-port').sort()).toEqual([
+      '--enable-dht=false',
+      '--interface=127.0.0.1'
+    ])
+  })
+
+  it('asks others who has a torrent, and keeps what it learns of them', () => {
+    const args = argumentsFor(1, 's', { folder: 'C:\\t' })
+    expect(args).toEqual(expect.arrayContaining([...ALWAYS, '--bt-stop-timeout=1800']))
+    expect(those(args, 'enable-dht=', 'dht-', 'interface', 'listen-port').sort()).toEqual([
+      '--dht-entry-point=router.bittorrent.com:6881',
+      '--dht-file-path=C:\\t\\dht.dat',
+      '--enable-dht=true'
+    ])
+    expect(argumentsFor(1, 's', { folder: 'C:\\t', listenPort: 50123 })).toContain(
+      '--listen-port=50123'
+    )
+  })
+
+  it('sends as fast as the line goes, and is otherwise started as before', () => {
+    for (const args of [argumentsFor(7, 'word'), argumentsFor(7, 'word', { folder: 'C:\\t' })]) {
+      expect(args.filter((arg) => /upload-limit|seed-ratio/.test(arg))).toEqual([])
+      expect(args).toEqual(
+        expect.arrayContaining([
+          '--rpc-listen-port=7',
+          '--rpc-secret=word',
+          '--continue=false',
+          '--allow-overwrite=false',
+          '--follow-torrent=false'
+        ])
+      )
+      expect(new Set(args.map((arg) => arg.split('=')[0])).size).toBe(args.length)
+    }
   })
 })
 

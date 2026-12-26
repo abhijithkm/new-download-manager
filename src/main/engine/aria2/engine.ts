@@ -1,16 +1,19 @@
-import { existsSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { existsSync, readdirSync, type Dirent } from 'node:fs'
+import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { win32 as path } from 'node:path'
 import type { EngineStatus } from '../../../shared/types'
+import { MAX_TORRENT_BYTES } from '../../torrent/meta'
 import {
   controlFileFor,
+  JobRefused,
   type Engine,
   type EngineEvent,
   type EngineJobSpec,
-  type JobFile
+  type JobFile,
+  type TorrentJob
 } from '../engine'
-import { isRefusal, reasonFor } from './errors'
-import { createAria2Process } from './process'
+import { isRefusal, isUnshared, reasonFor } from './errors'
+import { createAria2Process, type TorrentSetup } from './process'
 import { connectAria2Rpc, type Aria2Rpc } from './rpc'
 
 const POLL_MS = 1000
@@ -19,23 +22,52 @@ const RESTART_WAIT_MS = 2000
 const MAX_CONNECTIONS = 16
 const STOP_WAIT_MS = 3000
 const STOP_POLL_MS = 50
+const DELETE_TRIES = 5
+
 const NOT_RUNNING = 'Download engine is not running'
+const BAD_TORRENT = 'This torrent cannot be downloaded'
+const FILE_GONE = "This torrent's file is missing. Add the torrent again, then retry this download."
+const NOBODY_SHARES = 'Nobody is sharing this torrent right now. Try again later.'
+const STOPPED_LOOKING = 'Stopped looking'
+const BAD_LINK = 'This magnet link cannot be used'
+const NO_FOLDER = 'Could not create the folder'
+const TOO_BIG = 'This torrent file is too big for this app (16 MB at most)'
+
+/** How aria2 tells that a job ended. The last is for a torrent that got no byte for too long. */
+const ENDINGS = new Set([
+  'aria2.onDownloadComplete',
+  'aria2.onDownloadError',
+  'aria2.onDownloadStop'
+])
 
 const PROGRESS_KEYS = ['gid', 'completedLength', 'totalLength', 'downloadSpeed', 'connections']
-const RESULT_KEYS = [
-  'gid',
-  'status',
-  'completedLength',
-  'totalLength',
-  'files',
-  'errorCode',
-  'errorMessage'
-]
+/** Without "files": asked for the files of a torrent, aria2 can end itself. */
+const RESULT_KEYS = ['gid', 'status', 'completedLength', 'totalLength', 'errorCode', 'errorMessage']
 
 interface Job {
   filePath: string
   /** Whether aria2 ever reported a size for this job while it ran. */
   totalKnown: boolean
+  /** Set for a torrent. */
+  torrent?: TorrentJob
+}
+
+/** A search for the torrent file a magnet link names. */
+export interface TorrentSearch {
+  /** The torrent file's bytes. Rejects when the search ends without one. */
+  torrent: Promise<Buffer>
+  cancel(): void
+}
+
+/** What the engine knows of a search that goes on. */
+interface Search {
+  /** aria2's id for it, once it has one. */
+  gid: string | null
+  /** Why it ends without a torrent file. The first reason stays. */
+  failure: Error | null
+  /** Resolves once aria2 has saved the torrent file, or there is a failure. */
+  over: Promise<void>
+  end(failure: Error | null): void
 }
 
 interface Aria2Status {
@@ -47,11 +79,101 @@ interface Aria2Status {
   connections?: string
   errorCode?: string
   errorMessage?: string
+  /** Only a torrent has one, and a search for a torrent. */
+  infoHash?: string
   files?: { path: string }[]
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function newSearch(): Search {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const search: Search = {
+    gid: null,
+    failure: null,
+    over: promise,
+    end(failure) {
+      search.failure ??= failure
+      resolve()
+    }
+  }
+  return search
+}
+
+/** Whether aria2 itself answered a call with an error. Else the connection to it is gone. */
+function answered(err: unknown): boolean {
+  return typeof (err as { code?: unknown }).code === 'number'
+}
+
+/**
+ * How far a running job is. aria2 counts a torrent in whole pieces, which run over the ends
+ * of the chosen files. The app counts it in the bytes of those files.
+ */
+function countOf(job: Job, s: Aria2Status): { doneBytes: number; totalBytes: number | null } {
+  const completed = Number(s.completedLength)
+  const total = Number(s.totalLength)
+  if (!job.torrent) return { doneBytes: completed, totalBytes: total === 0 ? null : total }
+  const { bytes } = job.torrent
+  return { doneBytes: total === 0 ? 0 : Math.floor((completed * bytes) / total), totalBytes: bytes }
+}
+
+/** Whether a way from a folder ends below it. The names on it may begin with full stops. */
+function leadsInside(way: string): boolean {
+  return way !== '' && !path.isAbsolute(way) && way !== '..' && !way.startsWith('..\\')
+}
+
+/**
+ * Where aria2 is to write each file of a torrent, in its own words: the file's number and its
+ * way from dir. aria2 would follow a way that leads out of dir, so every place is looked at.
+ */
+function indexOut(dir: string, filePath: string, { single, places }: TorrentJob): string[] {
+  const ways = places.map((place) => path.relative(dir, place))
+  const own = single
+    ? places.length === 1 && places[0] === filePath
+    : places.length > 0 && ways.every(leadsInside)
+  if (!own) throw new JobRefused(BAD_TORRENT)
+  return ways.map((way, at) => `${at + 1}=${way.replaceAll('\\', '/')}`)
+}
+
+/**
+ * The control files aria2 keeps for this file or torrent, as far as they are there. That of a
+ * torrent of several files stands in its folder, under the name the torrent gives itself.
+ */
+function controlFilesOf(filePath: string): string[] {
+  const beside = controlFileFor(filePath)
+  let inside: Dirent[] = []
+  try {
+    inside = readdirSync(filePath, { withFileTypes: true })
+  } catch {
+    // It is no folder, or not there yet.
+  }
+  return [
+    ...(existsSync(beside) ? [beside] : []),
+    ...inside
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.aria2'))
+      .map((entry) => path.join(filePath, entry.name))
+  ]
+}
+
+async function removeControlFiles(filePath: string): Promise<void> {
+  for (const file of controlFilesOf(filePath)) await rm(file, { force: true })
+}
+
+/** The torrent file a search has saved in its folder. One that is too big is not read. */
+async function savedTorrent(folder: string): Promise<Buffer> {
+  let torrent: Buffer | null = null
+  try {
+    const name = (await readdir(folder)).find((entry) => entry.endsWith('.torrent'))
+    if (name === undefined) throw new Error('aria2 saved nothing')
+    const file = path.join(folder, name)
+    if ((await stat(file)).size <= MAX_TORRENT_BYTES) torrent = await readFile(file)
+  } catch {
+    throw new Error(BAD_LINK)
+  }
+  if (torrent === null) throw new Error(TOO_BIG)
+  return torrent
 }
 
 /**
@@ -72,11 +194,29 @@ async function waitUntilStopped(rpc: Aria2Rpc, gid: string): Promise<void> {
   }
 }
 
+/** Takes a job out of aria2, whatever became of it, and waits until its files are let go. */
+async function takeOut(rpc: Aria2Rpc, gid: string): Promise<void> {
+  try {
+    await rpc.call('aria2.forceRemove', gid)
+    await waitUntilStopped(rpc, gid)
+  } catch {
+    // Already finished or gone; there is nothing left to stop.
+  }
+  rpc.call('aria2.removeDownloadResult', gid).catch(() => {})
+}
+
 /** The Engine that drives a bundled aria2c.exe over its RPC. */
-export function createAria2Engine(exePath: string): Engine & { pid(): number | null } {
-  const proc = createAria2Process(exePath)
+export function createAria2Engine(
+  exePath: string,
+  { torrents }: { torrents?: TorrentSetup } = {}
+): Engine & { pid(): number | null; fetchTorrent(link: string): TorrentSearch } {
+  const proc = createAria2Process(exePath, torrents)
   const listeners = new Set<(e: EngineEvent) => void>()
   const jobs = new Map<string, Job>()
+  /** The searches that go on, each with its answer. The answer comes when its folder is gone. */
+  const searches = new Map<Search, Promise<Buffer>>()
+  /** The number of the last folder a search was given. */
+  let lastFolder = 0
   let rpc: Aria2Rpc | null = null
   let state: EngineStatus = 'down'
   let pollTimer: ReturnType<typeof setInterval> | null = null
@@ -109,13 +249,11 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
       for (const s of active) {
         const job = jobs.get(s.gid)
         if (!job) continue
-        const total = s.totalLength === '0' ? null : Number(s.totalLength)
-        if (total !== null) job.totalKnown = true
+        if (s.totalLength !== '0') job.totalKnown = true
         emit({
           type: 'progress',
           jobId: s.gid,
-          doneBytes: Number(s.completedLength),
-          totalBytes: total,
+          ...countOf(job, s),
           speedBps: Number(s.downloadSpeed ?? 0),
           connections: Number(s.connections ?? 0)
         })
@@ -127,23 +265,43 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
     }
   }
 
-  /** A job finished or failed: report it and forget it. */
+  /** A search or a job ended. A search is told; a job is reported and forgotten. */
   async function settle(gid: string): Promise<void> {
     const current = rpc
     if (!current) return
     let s: Aria2Status
     try {
-      s = await current.call<Aria2Status>('aria2.tellStatus', gid, RESULT_KEYS)
+      const ask = (...keys: string[]): Promise<Aria2Status> =>
+        current.call<Aria2Status>('aria2.tellStatus', gid, keys)
+      const { status, infoHash } = await ask('status', 'infoHash')
+      // Looked up after a call: a job can end before start() has recorded it.
+      const search = [...searches.keys()].find((one) => one.gid === gid)
+      if (search) return search.end(status === 'complete' ? null : new Error(BAD_LINK))
+      // One the engine took out itself is no longer known.
+      if (!jobs.has(gid)) return
+      s = await ask(...RESULT_KEYS, ...(infoHash === undefined ? ['files'] : []))
     } catch {
       return
     }
-    // Looked up after the call: a job can end before start() has recorded it.
     const job = jobs.get(gid)
     if (!job) return
     jobs.delete(gid)
     current.call('aria2.removeDownloadResult', gid).catch(() => {})
 
-    if (s.status === 'complete') {
+    if (s.status === 'complete' && job.torrent) {
+      const { bytes } = job.torrent
+      // A torrent whose files were not all chosen keeps its control file. One that cannot be
+      // deleted is no reason to call the download anything but done.
+      await removeControlFiles(job.filePath).catch(() => {})
+      if (disposed) return
+      emit({
+        type: 'done',
+        jobId: gid,
+        filePath: job.filePath,
+        doneBytes: bytes,
+        totalBytes: bytes
+      })
+    } else if (s.status === 'complete') {
       emit({
         type: 'progress',
         jobId: gid,
@@ -163,13 +321,19 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
     } else {
       const code = s.errorCode ?? ''
       const message = s.errorMessage ?? ''
+      const unshared = job.torrent !== undefined && isUnshared(code, message)
       emit({
         type: 'failed',
         jobId: gid,
-        reason: reasonFor(code, message),
-        ...(isRefusal(code, message) ? { refused: true } : {})
+        reason: unshared ? NOBODY_SHARES : reasonFor(code, message),
+        ...(!unshared && isRefusal(code, message) ? { refused: true } : {})
       })
     }
+  }
+
+  /** Every search ends: the aria2 that ran them is gone. */
+  function endSearches(): void {
+    for (const search of searches.keys()) search.end(new Error(NOT_RUNNING))
   }
 
   function disconnect(): void {
@@ -198,15 +362,14 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
       throw err
     }
     rpc.onNotification((method, gid) => {
-      if (method === 'aria2.onDownloadComplete' || method === 'aria2.onDownloadError') {
-        void settle(gid)
-      }
+      if (ENDINGS.has(method)) void settle(gid)
     })
     pollTimer = setInterval(() => void poll(), POLL_MS)
   }
 
   async function recover(): Promise<void> {
     disconnect()
+    endSearches()
     jobs.clear()
     setStatus('restarting')
     for (let attempt = 1; attempt <= RESTART_TRIES; attempt++) {
@@ -227,6 +390,114 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
     if (unexpected && !disposed) void recover()
   })
 
+  /**
+   * Starts a torrent. aria2 gets it paused and is asked which torrent it has read before a byte
+   * of it moves: one file can say one thing to the app and another to aria2. What goes wrong
+   * from there on is held against the torrent, also that aria2 ended: the torrent may be what
+   * ended it.
+   */
+  async function startTorrent(spec: EngineJobSpec, torrent: TorrentJob): Promise<string> {
+    const filePath = path.join(spec.folder, spec.fileName)
+    const dir = torrent.single ? spec.folder : filePath
+    const options = {
+      dir,
+      'index-out': indexOut(dir, filePath, torrent),
+      'select-file': torrent.select,
+      pause: 'true',
+      // Without its control file aria2 does not carry on with what is there, unless it checks it.
+      ...(spec.continuePartial &&
+        controlFilesOf(filePath).length === 0 && { 'check-integrity': 'true' })
+    }
+    let file: Buffer
+    try {
+      file = await readFile(torrent.file)
+    } catch {
+      throw new JobRefused(FILE_GONE)
+    }
+    const current = connected()
+    let gid: string | null = null
+    try {
+      gid = await current.call<string>('aria2.addTorrent', file.toString('base64'), [], options)
+      const read = await current.call<Aria2Status>('aria2.tellStatus', gid, [
+        'status',
+        'infoHash',
+        'errorCode',
+        'errorMessage'
+      ])
+      if (read.status === 'error') {
+        throw new JobRefused(reasonFor(read.errorCode ?? '', read.errorMessage ?? ''))
+      }
+      if (read.infoHash !== torrent.hash) throw new JobRefused(BAD_TORRENT)
+      await current.call('aria2.unpause', gid)
+    } catch (err) {
+      if (gid !== null) await takeOut(current, gid)
+      throw err instanceof JobRefused ? err : new JobRefused(BAD_TORRENT, { cause: err })
+    }
+    jobs.set(gid, { filePath, totalKnown: false, torrent })
+    return gid
+  }
+
+  /**
+   * The answer to a start, unless the engine is disposed of first. Then there is none: the
+   * stored row stays "running", and the next start of the app puts it back in the queue. An
+   * answer would leave the owner a list of failed rows after a quit.
+   */
+  function unlessDisposed(started: Promise<string>): Promise<string> {
+    return new Promise((resolve) => {
+      const settled = (): void => {
+        if (!disposed) resolve(started)
+      }
+      started.then(settled, settled)
+    })
+  }
+
+  /** A folder for one search. One that is there already is not the engine's to remove. */
+  async function newFolder(parent: string): Promise<string> {
+    for (;;) {
+      const folder = path.join(parent, String(++lastFolder))
+      const made = await mkdir(folder, { recursive: true }).catch(() => {
+        throw new Error(NO_FOLDER)
+      })
+      // mkdir names what it made: nothing, when the folder was there.
+      if (made !== undefined) return folder
+    }
+  }
+
+  /** Lets aria2 look for a torrent file and save it in this folder, and reads it. */
+  async function lookInto(
+    folder: string,
+    link: string,
+    search: Search,
+    current: Aria2Rpc
+  ): Promise<Buffer> {
+    try {
+      search.gid = await current.call<string>('aria2.addUri', [link], {
+        dir: folder,
+        'bt-metadata-only': 'true',
+        'bt-save-metadata': 'true'
+      })
+    } catch (err) {
+      throw new Error(answered(err) ? BAD_LINK : NOT_RUNNING, { cause: err })
+    }
+    await search.over
+    if (search.failure) throw search.failure
+    return savedTorrent(folder)
+  }
+
+  /** Runs a search to its end. By the time it is answered its folder is gone. */
+  async function look(link: string, search: Search): Promise<Buffer> {
+    const current = connected()
+    if (!torrents) throw new Error(NOT_RUNNING)
+    const folder = await newFolder(path.join(torrents.folder, 'incoming'))
+    const found = await lookInto(folder, link, search, current).catch((err: Error) => err)
+    if (search.gid !== null) await takeOut(current, search.gid)
+    await rm(folder, { recursive: true, force: true, maxRetries: DELETE_TRIES }).catch(() => {})
+    // One that was told to stop has found nothing, even if its file was just being read.
+    if (search.failure) throw search.failure
+    if (found instanceof Error) throw found
+    return found
+  }
+
   return {
     kind: 'aria2',
 
@@ -243,6 +514,7 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
     status: () => state,
 
     async start(spec: EngineJobSpec) {
+      if (spec.torrent) return unlessDisposed(startTorrent(spec, spec.torrent))
       const connections = String(
         Math.min(MAX_CONNECTIONS, Math.max(1, Math.round(spec.connections)))
       )
@@ -271,16 +543,7 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
     },
 
     async cancel(jobId) {
-      if (!jobs.delete(jobId)) return
-      const current = rpc
-      if (!current) return
-      try {
-        await current.call('aria2.forceRemove', jobId)
-        await waitUntilStopped(current, jobId)
-        current.call('aria2.removeDownloadResult', jobId).catch(() => {})
-      } catch {
-        // Already finished or gone; there is nothing left to stop.
-      }
+      if (jobs.delete(jobId) && rpc) await takeOut(rpc, jobId)
     },
 
     async setSpeedLimit(bytesPerSecond) {
@@ -291,10 +554,16 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
 
     // aria2 carries on with a partial file only beside its control file.
     hasLeftovers: (file: JobFile) =>
-      existsSync(controlFileFor(path.join(file.folder, file.fileName))),
+      controlFilesOf(path.join(file.folder, file.fileName)).length > 0,
 
-    async discard(file: JobFile) {
-      await rm(controlFileFor(path.join(file.folder, file.fileName)), { force: true })
+    discard: (file: JobFile) => removeControlFiles(path.join(file.folder, file.fileName)),
+
+    fetchTorrent(link) {
+      const search = newSearch()
+      const torrent = look(link, search)
+      searches.set(search, torrent)
+      void torrent.catch(() => {}).then(() => searches.delete(search))
+      return { torrent, cancel: () => search.end(new Error(STOPPED_LOOKING)) }
     },
 
     on(cb) {
@@ -308,6 +577,9 @@ export function createAria2Engine(exePath: string): Engine & { pid(): number | n
       await proc.stop()
       jobs.clear()
       state = 'down'
+      // Told only now: an aria2 that still ran could write into the folders they remove.
+      endSearches()
+      await Promise.allSettled(searches.values())
     },
 
     pid: () => proc.pid()

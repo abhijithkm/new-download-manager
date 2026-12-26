@@ -14,6 +14,15 @@ interface Pending {
   reject(reason: Error): void
 }
 
+interface AnsweredError {
+  code: number
+  message: string
+}
+
+function errorFrom({ code, message }: AnsweredError): Error {
+  return Object.assign(new Error(message), { code })
+}
+
 /** JSON-RPC over WebSocket to an aria2 on this machine. */
 export function connectAria2Rpc(endpoint: Aria2Endpoint): Promise<Aria2Rpc> {
   return new Promise((resolveConnect, rejectConnect) => {
@@ -63,9 +72,9 @@ export function connectAria2Rpc(endpoint: Aria2Endpoint): Promise<Aria2Rpc> {
     socket.on('close', () => failAll(new Error('aria2 connection closed')))
     socket.on('message', (data) => {
       let message: {
-        id?: number
+        id?: number | null
         result?: unknown
-        error?: { code: number; message: string }
+        error?: AnsweredError
         method?: string
         params?: { gid?: string }[]
       }
@@ -78,13 +87,12 @@ export function connectAria2Rpc(endpoint: Aria2Endpoint): Promise<Aria2Rpc> {
         const waiting = pending.get(message.id)
         if (!waiting) return
         pending.delete(message.id)
-        if (message.error) {
-          waiting.reject(
-            Object.assign(new Error(message.error.message), { code: message.error.code })
-          )
-        } else {
-          waiting.resolve(message.result)
-        }
+        if (message.error) waiting.reject(errorFrom(message.error))
+        else waiting.resolve(message.result)
+      } else if (message.id === null && message.error) {
+        // aria2 could not read a request, such as one that is too big, and cannot tell which.
+        // The call behind it gets no other answer: it would wait for ever.
+        failAll(errorFrom(message.error))
       } else if (message.method) {
         const gid = message.params?.[0]?.gid ?? ''
         for (const cb of listeners) cb(message.method, gid)

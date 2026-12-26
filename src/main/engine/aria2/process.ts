@@ -3,11 +3,29 @@ import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { createServer, type AddressInfo } from 'node:net'
+import { win32 as path } from 'node:path'
 import { connectAria2Rpc } from './rpc'
 
 export interface Aria2Endpoint {
   port: number
   secret: string
+}
+
+export interface TorrentSetup {
+  /**
+   * Where aria2 keeps its table of other computers (dht.dat) and saves the torrent files it
+   * fetches for magnet links (incoming\<n>).
+   */
+  folder: string
+  /**
+   * For tests and rehearsals: every port is opened on 127.0.0.1 only, and nobody outside
+   * this computer is asked.
+   */
+  onlyThisComputer?: boolean
+  /** A torrent that gets no byte for this many seconds stops. Without it, 1800. */
+  stopAfterSeconds?: number
+  /** aria2's port for other computers. Without it aria2 picks one from 6881 to 6999. */
+  listenPort?: number
 }
 
 export interface Aria2Process {
@@ -23,22 +41,35 @@ const START_TIMEOUT_MS = 5000
 const START_RETRY_MS = 100
 const PAUSE_WAIT_MS = 2000
 const PAUSE_POLL_MS = 50
+const STOP_AFTER_SECONDS = 1800
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function freePort(): Promise<number> {
-  const server = createServer()
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const { port } = server.address() as AddressInfo
-  server.close()
-  await once(server, 'close')
-  return port
+/** Ports nobody listens on, no two of them the same: each is held until all are found. */
+async function freePorts(count: number): Promise<number[]> {
+  const servers = Array.from({ length: count }, () => createServer().listen(0, '127.0.0.1'))
+  await Promise.all(servers.map((server) => once(server, 'listening')))
+  const ports = servers.map((server) => (server.address() as AddressInfo).port)
+  await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))))
+  return ports
 }
 
-function argumentsFor(port: number, secret: string): string[] {
+/** Whom aria2 may ask who has a torrent, beside the trackers the torrent names. */
+function searchArguments(torrents?: TorrentSetup): string[] {
+  if (!torrents) return ['--enable-dht=false']
+  if (torrents.onlyThisComputer) return ['--enable-dht=false', '--interface=127.0.0.1']
+  return [
+    '--enable-dht=true',
+    `--dht-file-path=${path.join(torrents.folder, 'dht.dat')}`,
+    // A fresh aria2 knows no other computer. This one tells it of the first few.
+    '--dht-entry-point=router.bittorrent.com:6881'
+  ]
+}
+
+/** What aria2 is started with. Without torrents it asks nobody who has one. */
+export function argumentsFor(port: number, secret: string, torrents?: TorrentSetup): string[] {
   return [
     '--enable-rpc=true',
     '--rpc-listen-all=false',
@@ -61,6 +92,21 @@ function argumentsFor(port: number, secret: string): string[] {
     '--max-tries=5',
     '--retry-wait=5',
     '--min-split-size=1M',
+    // A torrent file of 16 MB fits into one request.
+    '--rpc-max-request-size=32M',
+    // The app keeps the torrent file itself. aria2 must not put a copy beside the download.
+    '--rpc-save-upload-metadata=false',
+    // Sending to others stops when the download is done.
+    '--seed-time=0',
+    // Pieces run over the ends of files: parts of files nobody chose go at the end.
+    '--bt-remove-unselected-file=true',
+    // Nobody in the home network is told what is downloaded here.
+    '--bt-enable-lpd=false',
+    '--enable-dht6=false',
+    // Else a torrent nobody shares would hold its place in the queue for ever.
+    `--bt-stop-timeout=${torrents?.stopAfterSeconds ?? STOP_AFTER_SECONDS}`,
+    ...searchArguments(torrents),
+    ...(torrents?.listenPort === undefined ? [] : [`--listen-port=${torrents.listenPort}`]),
     '--summary-interval=0',
     '--console-log-level=warn'
   ]
@@ -106,7 +152,7 @@ async function pauseEverything(endpoint: Aria2Endpoint): Promise<void> {
 }
 
 /** Starts, stops and watches one aria2c.exe. Can be started again after it ends. */
-export function createAria2Process(exePath: string): Aria2Process {
+export function createAria2Process(exePath: string, torrents?: TorrentSetup): Aria2Process {
   const listeners = new Set<(unexpected: boolean) => void>()
   let child: ChildProcess | null = null
   let endpoint: Aria2Endpoint | null = null
@@ -116,11 +162,14 @@ export function createAria2Process(exePath: string): Aria2Process {
     if (child) throw new Error('aria2 is already running')
     if (!existsSync(exePath)) throw new Error(`aria2c.exe not found at ${exePath}`)
 
-    const candidate: Aria2Endpoint = {
-      port: await freePort(),
-      secret: randomBytes(16).toString('hex')
-    }
-    const proc = spawn(exePath, argumentsFor(candidate.port, candidate.secret), {
+    const [port, listenPort] = await freePorts(2)
+    const candidate: Aria2Endpoint = { port, secret: randomBytes(16).toString('hex') }
+    // Windows lets two aria2 have one port on 127.0.0.1, and then neither hears of the other.
+    const setup =
+      torrents?.onlyThisComputer && torrents.listenPort === undefined
+        ? { ...torrents, listenPort }
+        : torrents
+    const proc = spawn(exePath, argumentsFor(candidate.port, candidate.secret, setup), {
       windowsHide: true,
       stdio: 'ignore'
     })
