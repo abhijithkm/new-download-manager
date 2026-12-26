@@ -751,7 +751,8 @@ In the list:
 - When half an hour passes without a byte while the PC is awake, the row fails with "Nobody is
   sharing this torrent right now. Try again later." **Retry** carries on with what is there.
 - With a speed limit of about 50 KB/s or less, a torrent beside another download can get nothing
-  until that one is done: the first one takes the whole limit. It waits and does not fail.
+  until that one is done: the first one takes the whole limit. It waits and does not fail. A magnet
+  link finds no files then either: pause the other download while you add it.
 - **Delete** leaves the files on the disk unless you tick **Also delete the files from disk**. With
   the tick the torrent's own files go, and its folders when they are empty. A file of yours in such
   a folder stays, and the folder with it. Without the tick, what an unfinished torrent leaves can
