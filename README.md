@@ -998,12 +998,12 @@ not start it from there as it is.** When a copy sets up notifications, Electron 
 into the shortcut **Download Manager** in the Start menu, whatever data folder the copy has. From
 then on the shortcut opens the copy and not the installed app.
 
-Pack the copy under another name, which leaves that shortcut alone, and give it a data folder of its
-own:
+Pack the copy under another name and with another app id, which leaves that shortcut alone, and give
+it a data folder of its own:
 
 ```powershell
 npm run build
-npx electron-builder --win --dir --publish never "--config.productName=Download Manager Rehearsal"
+npx electron-builder --win --dir --publish never "--config.productName=Download Manager Rehearsal" "--config.appId=com.abhijithkm.download-manager.rehearsal"
 .\dist\win-unpacked\download-manager.exe "--user-data-dir=$env:TEMP\download-manager-try"
 ```
 

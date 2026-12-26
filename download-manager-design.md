@@ -2013,23 +2013,27 @@ What covers torrents, as built:
   a home network that is left out of the kept file; every port of `aria2` on
   `127.0.0.1`; a torrent file handed to a second copy of the exe, one at a
   `\\server\share` path, and a damaged one; a quit in the middle of a download
-  and the start after it; a delete with a file of the owner's in the folder;
-  a search that is ended; that the four places in the registry read the same
-  before and after; and that no `aria2c.exe` is left after a quit.
-- Its result, on 26 December 2026: 61 checks, run twice, and none failed. Of
-  14 things spoiled on purpose all 14 were noticed. The packed app was
-  rehearsed on one PC, with a tracker and a seeder on `127.0.0.1`: a magnet
-  link, a torrent file and an unusable link from outside, choosing files, a
-  quit in the middle and carrying on, deleting, and a torrent with a name of
+  and the start after it, also when a chosen file was deleted meanwhile; a
+  restart; a delete with a file of the owner's in the folder; a search that is
+  ended; that the four places in the registry read the same before and after;
+  and that no `aria2c.exe` is left after a quit.
+- Its result, on 26 December 2026: 66 checks, run twice, and none failed. Of
+  16 checks spoiled on purpose all 16 failed, as they had to. The packed app
+  was rehearsed on one PC, with a tracker and a seeder on `127.0.0.1`: a
+  magnet link, a torrent file and an unusable link from outside, choosing
+  files, a quit in the middle and carrying on, also when a chosen file had
+  been deleted meanwhile, a restart, deleting, and a torrent with a name of
   200 characters all did what this design says, and no process of the app was
   seen to reach or listen to another computer. Not rehearsed are real
   trackers and peers, the firewall question, the installer, and a click on a
   magnet link in a browser.
-- A built copy is rehearsed under another product name. When a copy sets up
-  notifications, Electron writes it into the Start menu's shortcut that has
-  the product name of its exe, whatever data folder the copy has, and the
-  installed app's shortcut then opens the copy (measured). Under a name of
-  its own it leaves that shortcut alone (measured). The README says how.
+- A built copy is rehearsed under another product name and packed with another
+  app id. When a copy sets up notifications, Electron writes it into the Start
+  menu's shortcut that has the product name of its exe, whatever data folder
+  the copy has, and the installed app's shortcut then opens the copy
+  (measured). With a name and an id of its own it leaves that shortcut alone
+  (measured); the name alone is probably enough, which was not tried. The
+  README says how.
 - Not covered by any test: real trackers and the DHT; what Windows asks about
   `aria2c.exe`; what Windows shows under Default apps, and a program it only
   knows as a choice; whether the window comes to the front for a torrent a
