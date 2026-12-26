@@ -1,4 +1,4 @@
-import type { Settings } from '../../shared/types'
+import type { Settings, Theme } from '../../shared/types'
 import type { DownloadManager } from '../downloads/manager'
 import type { Engine } from '../engine/engine'
 import type { Updater } from '../updates/updater'
@@ -14,6 +14,8 @@ export interface ApplyDeps {
   setStartWithWindows(on: boolean): void
   /** Whether Windows may open magnet links and torrent files with the app. */
   setTorrentLinks(on: boolean): void
+  /** The colours of the window. */
+  setTheme(theme: Theme): void
 }
 
 type Key = keyof Settings
@@ -36,6 +38,7 @@ export function applySettings(deps: ApplyDeps): () => void {
   }
 
   const start = settings.get()
+  deps.setTheme(start.theme)
   speedLimit(start)
   updater.setAutomatic(start.autoUpdate)
   deps.setStartWithWindows(start.startWithWindows)
@@ -44,6 +47,7 @@ export function applySettings(deps: ApplyDeps): () => void {
 
   return settings.onChange((now, changed) => {
     const any = (keys: Key[]): boolean => keys.some((key) => changed.includes(key))
+    if (any(['theme'])) deps.setTheme(now.theme)
     if (any(SPEED)) speedLimit(now)
     if (any(['maxSimultaneous'])) manager.settingsChanged()
     if (any(SCHEDULE)) scheduler.check()

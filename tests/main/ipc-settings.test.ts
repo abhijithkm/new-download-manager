@@ -14,7 +14,7 @@ import {
 import { openStore, type Store } from '../../src/main/store/store'
 import type { Updater } from '../../src/main/updates/updater'
 import { CHANNELS } from '../../src/shared/api'
-import type { Settings, TorrentLinkStatus, UpdateStatus } from '../../src/shared/types'
+import type { Settings, Theme, TorrentLinkStatus, UpdateStatus } from '../../src/shared/types'
 import { createFakeEngine, type FakeEngine } from '../helpers/fake-engine'
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown
@@ -236,6 +236,7 @@ describe('applySettings', () => {
   let updater: { setAutomatic: ReturnType<typeof vi.fn> }
   let setStartWithWindows: ReturnType<typeof vi.fn>
   let setTorrentLinks: ReturnType<typeof vi.fn>
+  let setTheme: ReturnType<typeof vi.fn>
 
   function apply(engines: FakeEngine[] = [createFakeEngine()]): () => void {
     engine = engines[0]
@@ -244,6 +245,7 @@ describe('applySettings', () => {
     updater = { setAutomatic: vi.fn() }
     setStartWithWindows = vi.fn()
     setTorrentLinks = vi.fn()
+    setTheme = vi.fn()
     return applySettings({
       settings,
       engines,
@@ -251,7 +253,8 @@ describe('applySettings', () => {
       scheduler,
       updater,
       setStartWithWindows,
-      setTorrentLinks
+      setTorrentLinks,
+      setTheme
     })
   }
 
@@ -262,7 +265,8 @@ describe('applySettings', () => {
       scheduler.check,
       updater.setAutomatic,
       setStartWithWindows,
-      setTorrentLinks
+      setTorrentLinks,
+      setTheme
     ]) {
       mock.mockClear()
     }
@@ -357,6 +361,25 @@ describe('applySettings', () => {
     expect(setStartWithWindows).not.toHaveBeenCalled()
   })
 
+  it.each<Theme>(['system', 'light', 'dark'])(
+    'the theme, saved as %s: once at the start',
+    (theme) => {
+      settings.update({ theme })
+      apply()
+      expect(setTheme.mock.calls).toEqual([[theme]])
+    }
+  )
+
+  it('and again whenever the theme changes', () => {
+    apply()
+    forget()
+    settings.update({ theme: 'dark' })
+    settings.update({ theme: 'dark' })
+    settings.update({ theme: 'system' })
+    expect(setTheme.mock.calls).toEqual([['dark'], ['system']])
+    expect(setTorrentLinks).not.toHaveBeenCalled()
+  })
+
   it.each<Partial<Settings>>([
     { connectionsPerDownload: 4 },
     { baseFolder: 'D:\\dl' },
@@ -374,13 +397,20 @@ describe('applySettings', () => {
     expect(updater.setAutomatic).not.toHaveBeenCalled()
     expect(setStartWithWindows).not.toHaveBeenCalled()
     expect(setTorrentLinks).not.toHaveBeenCalled()
+    expect(setTheme).not.toHaveBeenCalled()
   })
 
   it('stops applying after the returned function is called', () => {
     const stop = apply()
     forget()
     stop()
-    settings.update({ speedLimitOn: true, maxSimultaneous: 5, autoUpdate: false })
+    settings.update({
+      speedLimitOn: true,
+      maxSimultaneous: 5,
+      autoUpdate: false,
+      theme: 'dark'
+    })
+    expect(setTheme).not.toHaveBeenCalled()
     expect(engine.calls).toEqual([])
     expect(manager.settingsChanged).not.toHaveBeenCalled()
     expect(updater.setAutomatic).not.toHaveBeenCalled()

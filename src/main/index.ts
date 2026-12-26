@@ -437,10 +437,12 @@ async function startApp(): Promise<void> {
     scheduler,
     updater,
     setStartWithWindows,
-    setTorrentLinks: (on) => void torrentLinks.apply(on)
+    setTorrentLinks: (on) => void torrentLinks.apply(on),
+    // The page asks prefers-color-scheme, and that is what this answers.
+    setTheme: (theme) => void (nativeTheme.themeSource = theme)
   })
-  // After a change in Windows. A window in the tray changes too, so it comes up in the right
-  // colours.
+  // After a change in Settings, and with "System" after one in Windows. A window in the tray
+  // changes too, so it comes up in the right colours.
   nativeTheme.on('updated', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       paintWindow(mainWindow, nativeTheme.shouldUseDarkColors)
