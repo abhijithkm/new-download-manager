@@ -49,10 +49,16 @@ export function factsLine(row: DownloadRow, scheduleOn = false): string {
   }
   switch (row.status) {
     case 'running': {
+      // A torrent is loaded from peers: its connections are counted as those.
+      const isTorrent = row.torrentHash !== null
+      if (isTorrent && row.speedBps === 0 && row.connections === 0) {
+        return received(row) + SEPARATOR + 'looking for peers'
+      }
       const parts = [received(row), formatSpeed(row.speedBps)]
       const eta = formatEta(row.doneBytes, row.totalBytes, row.speedBps)
       if (eta) parts.push(eta)
-      parts.push(row.connections === 1 ? '1 connection' : `${row.connections} connections`)
+      const kind = isTorrent ? 'peer' : 'connection'
+      parts.push(row.connections === 1 ? `1 ${kind}` : `${row.connections} ${kind}s`)
       return parts.join(SEPARATOR)
     }
     case 'paused':

@@ -106,6 +106,30 @@ it('writes the facts line for the less common states', () => {
   expect(factsLine(row({ status: 'failed', error: null }))).toBe('Download failed')
 })
 
+it('counts the peers of a running torrent, and says when it looks for them', () => {
+  const base = {
+    status: 'running' as const,
+    doneBytes: 12 * MB,
+    totalBytes: 58 * MB,
+    speedBps: 6.4 * MB,
+    connections: 14
+  }
+  const torrent = { ...base, torrentHash: 'a'.repeat(40) }
+  expect(factsLine(row(torrent))).toBe('12 MB of 58 MB · 6.4 MB/s · 8 s left · 14 peers')
+  expect(factsLine(row({ ...torrent, connections: 1 }))).toMatch(/ · 1 peer$/)
+  expect(factsLine(row({ ...torrent, speedBps: 0, connections: 0 }))).toBe(
+    '12 MB of 58 MB · looking for peers'
+  )
+  // Somebody is there, and nothing comes yet: that is no search.
+  expect(factsLine(row({ ...torrent, speedBps: 0, connections: 3 }))).toBe(
+    '12 MB of 58 MB · 0 KB/s · 3 peers'
+  )
+  expect(factsLine(row({ ...torrent, status: 'paused', speedBps: 0, connections: 0 }))).toBe(
+    '12 MB of 58 MB · paused'
+  )
+  expect(factsLine(row({ ...base, connections: 8 }))).toMatch(/ · 8 connections$/)
+})
+
 it('says what a waiting "Download later" row waits for', () => {
   const waiting = row({ status: 'paused', later: true, totalBytes: 85 * MB, doneBytes: 0 })
   expect(factsLine(waiting, true)).toBe('85 MB · waits for the schedule')
