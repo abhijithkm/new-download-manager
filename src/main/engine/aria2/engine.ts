@@ -13,7 +13,7 @@ import {
   type JobFile,
   type TorrentJob
 } from '../engine'
-import { isRefusal, isUnshared, reasonFor } from './errors'
+import { isRefusal, reasonFor } from './errors'
 import { createAria2Process, type TorrentSetup } from './process'
 import { connectAria2Rpc, NeverSent, UNREADABLE, type Aria2Rpc } from './rpc'
 
@@ -40,7 +40,15 @@ const BAD_LINK = 'This magnet link cannot be used'
 const NO_FOLDER = 'Could not create the folder'
 const TOO_BIG = 'This torrent file is too big for this app (16 MB at most)'
 
-/** How aria2 tells that a job ended. The last is for a torrent that got no byte for too long. */
+/**
+ * So many polls in a row without a byte end a torrent: half an hour, at one a second. Else one
+ * nobody shares would hold its place in the queue for ever. aria2 has a limit of its own, but
+ * that goes by the clock: a PC that wakes from a longer sleep would lose every torrent it was
+ * downloading. A PC that sleeps does not poll.
+ */
+const STOP_AFTER_POLLS = 1800
+
+/** How aria2 tells that a job ended. The last is for one that was taken out. */
 const ENDINGS = new Set([
   'aria2.onDownloadComplete',
   'aria2.onDownloadError',
@@ -65,6 +73,10 @@ interface Job {
   totalKnown: boolean
   /** Set for a torrent. */
   torrent?: TorrentJob
+  /** The bytes a torrent had at the last poll, and how many polls in a row brought none. */
+  quiet?: { bytes: string; polls: number }
+  /** The engine takes the torrent out of aria2, because it got no byte for too long. */
+  givenUp?: boolean
 }
 
 /** A search for the torrent file a magnet link names. */
@@ -145,6 +157,13 @@ function countOf(job: Job, s: Aria2Status): { doneBytes: number; totalBytes: num
  */
 function isChecking({ verifiedLength, verifyIntegrityPending }: Aria2Status): boolean {
   return verifiedLength !== undefined || verifyIntegrityPending !== undefined
+}
+
+/** Counts the polls in a row in which a torrent got nothing, and answers with their number. */
+function quietPolls(job: Job, { completedLength: bytes, downloadSpeed }: Aria2Status): number {
+  const isQuiet = job.quiet?.bytes === bytes && Number(downloadSpeed ?? 0) === 0
+  job.quiet = { bytes, polls: isQuiet ? job.quiet!.polls + 1 : 0 }
+  return job.quiet.polls
 }
 
 /** Whether a way from a folder ends below it. The names on it may begin with full stops. */
@@ -332,6 +351,7 @@ export function createAria2Engine(
   { torrents }: { torrents?: TorrentSetup } = {}
 ): Engine & { pid(): number | null; fetchTorrent(link: string): TorrentSearch } {
   const proc = createAria2Process(exePath, torrents)
+  const stopAfterPolls = torrents?.stopAfterPolls ?? STOP_AFTER_POLLS
   const listeners = new Set<(e: EngineEvent) => void>()
   const jobs = new Map<string, Job>()
   /** The searches that go on, each with its answer. The answer comes when its folder is gone. */
@@ -369,9 +389,12 @@ export function createAria2Engine(
       const active = await current.call<Aria2Status[]>('aria2.tellActive', PROGRESS_KEYS)
       for (const s of active) {
         const job = jobs.get(s.gid)
-        if (!job) continue
+        if (!job || job.givenUp) continue
         // Nothing is told of a torrent that is being checked: the row keeps the count it had.
-        if (job.torrent && isChecking(s)) continue
+        if (job.torrent && isChecking(s)) {
+          job.quiet = undefined
+          continue
+        }
         if (s.totalLength !== '0') job.totalKnown = true
         emit({
           type: 'progress',
@@ -380,6 +403,11 @@ export function createAria2Engine(
           speedBps: Number(s.downloadSpeed ?? 0),
           connections: Number(s.connections ?? 0)
         })
+        if (job.torrent && quietPolls(job, s) >= stopAfterPolls) {
+          job.givenUp = true
+          // aria2 tells when it is out, and settle() reports it.
+          current.call('aria2.forceRemove', s.gid).catch(() => {})
+        }
       }
     } catch {
       // aria2 went away mid-call; its exit is handled by recover().
@@ -444,12 +472,11 @@ export function createAria2Engine(
     } else {
       const code = s.errorCode ?? ''
       const message = s.errorMessage ?? ''
-      const unshared = job.torrent !== undefined && isUnshared(code, message)
       emit({
         type: 'failed',
         jobId: gid,
-        reason: unshared ? NOBODY_SHARES : reasonFor(code, message),
-        ...(!unshared && isRefusal(code, message) ? { refused: true } : {})
+        reason: job.givenUp ? NOBODY_SHARES : reasonFor(code, message),
+        ...(!job.givenUp && isRefusal(code, message) ? { refused: true } : {})
       })
     }
   }
@@ -680,6 +707,7 @@ export function createAria2Engine(
         // and writes none while it checks. It then goes on only if it checks what is there. With
         // one, and all its files, it need not, not even if it had to at the start.
         const check = mustCheck(job.filePath, job.torrent)
+        job.quiet = undefined
         calls.push(current.call('aria2.changeOption', jobId, { 'check-integrity': String(check) }))
       }
       // Both go out at once, and aria2 takes them in turn: nothing comes between them.

@@ -38,16 +38,3 @@ export function isRefusal(errorCode: string, errorMessage: string): boolean {
   if (errorCode === '3' || errorCode === '23' || errorCode === '24') return true
   return errorCode === '22' && !SERVER_TROUBLE.test(errorMessage)
 }
-
-/** The codes that tell what went wrong with a server, or on the way to it. */
-const OF_A_SERVER = new Set(['2', '3', '6', '8', '19', '21', '22', '23', '24', '29'])
-
-/**
- * Whether aria2 stopped a torrent because no byte of it came for too long. It says so with 7
- * and no message. A torrent can name servers too: aria2 then reports what one of them did
- * wrong instead, and "No URI available." once none is left to ask.
- */
-export function isUnshared(errorCode: string, errorMessage: string): boolean {
-  if (errorCode === '7') return errorMessage === ''
-  return OF_A_SERVER.has(errorCode) || errorMessage === 'No URI available.'
-}

@@ -22,8 +22,8 @@ export interface TorrentSetup {
    * this computer is asked.
    */
   onlyThisComputer?: boolean
-  /** A torrent that gets no byte for this many seconds stops. Without it, 1800. */
-  stopAfterSeconds?: number
+  /** The engine stops a torrent that got no byte in so many polls in a row. Without it, 1800. */
+  stopAfterPolls?: number
   /** aria2's port for other computers. Without it aria2 picks one from 6881 to 6999. */
   listenPort?: number
 }
@@ -41,7 +41,6 @@ const START_TIMEOUT_MS = 5000
 const START_RETRY_MS = 100
 const PAUSE_WAIT_MS = 2000
 const PAUSE_POLL_MS = 50
-const STOP_AFTER_SECONDS = 1800
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -103,8 +102,8 @@ export function argumentsFor(port: number, secret: string, torrents?: TorrentSet
     // Nobody in the home network is told what is downloaded here.
     '--bt-enable-lpd=false',
     '--enable-dht6=false',
-    // Else a torrent nobody shares would hold its place in the queue for ever.
-    `--bt-stop-timeout=${torrents?.stopAfterSeconds ?? STOP_AFTER_SECONDS}`,
+    // Never by itself: aria2 would count the time in which the PC sleeps. The engine sees to it.
+    '--bt-stop-timeout=0',
     ...searchArguments(torrents),
     ...(torrents?.listenPort === undefined ? [] : [`--listen-port=${torrents.listenPort}`]),
     '--summary-interval=0',

@@ -1,4 +1,4 @@
-import { isRefusal, isUnshared, reasonFor } from '../../src/main/engine/aria2/errors'
+import { isRefusal, reasonFor } from '../../src/main/engine/aria2/errors'
 
 const STATUS = 'The response status is not successful. status='
 
@@ -23,40 +23,6 @@ it.each([
   ['', '']
 ])('isRefusal(%s, %j): not a refusal', (code, message) =>
   expect(isRefusal(code, message)).toBe(false)
-)
-
-/** aria2's last word on a torrent of which nobody gave it a byte, and which names a server. */
-const NONE_LEFT = 'No URI available.'
-
-it.each([
-  ['7', ''],
-  ['1', NONE_LEFT],
-  ['3', NONE_LEFT],
-  ['8', NONE_LEFT],
-  ['22', NONE_LEFT],
-  ['24', NONE_LEFT],
-  ['29', NONE_LEFT],
-  ['3', 'Resource not found'],
-  ['22', `${STATUS}500`],
-  ['2', 'Timeout.'],
-  ['19', ''],
-  ['21', '']
-])('isUnshared(%s, %j): the torrent got no byte', (code, message) =>
-  expect(isUnshared(code, message)).toBe(true)
-)
-
-it.each([
-  ['7', 'something odd'],
-  ['1', 'something odd'],
-  ['1', ''],
-  ['9', ''],
-  ['12', ''],
-  ['13', ''],
-  ['16', ''],
-  ['26', ''],
-  ['', '']
-])('isUnshared(%s, %j): the torrent ended for another reason', (code, message) =>
-  expect(isUnshared(code, message)).toBe(false)
 )
 
 it.each([

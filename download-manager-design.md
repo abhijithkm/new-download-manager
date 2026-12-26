@@ -405,10 +405,10 @@ As built (calls, but for the first line of this list):
 - A torrent that is in the list and not done is refused a second time with
   "This torrent is already in the list". A done one is taken again, into a
   name with a number.
-- A torrent of which no byte comes for 30 minutes fails with "Nobody is
-  sharing this torrent right now. Try again later." Else it would hold a
-  place in the queue for ever and keep "Shut down when done" from firing.
-  "Retry" carries on with what is there.
+- A torrent of which no byte comes for 30 minutes while the PC is awake fails
+  with "Nobody is sharing this torrent right now. Try again later." Else it
+  would hold a place in the queue for ever and keep "Shut down when done"
+  from firing. "Retry" carries on with what is there.
 - "Copy address" gives a magnet link made of the torrent's hash and name.
 - "Download later" on a link to a `.torrent` file in the browser saves that
   file, as before. On a magnet link it adds nothing: the notification
@@ -601,7 +601,9 @@ As built for torrents (calls). The code that knows torrents is in
   - `--seed-time=0`: sending stops when the download is done;
   - `--bt-remove-unselected-file=true`: pieces run over the ends of files,
     and the parts of files nobody chose go at the end;
-  - `--bt-stop-timeout=1800`: half an hour without a byte ends a torrent;
+  - `--bt-stop-timeout=0`: `aria2` never ends a torrent for want of bytes. Its
+    limit goes by the clock, so a PC that slept longer than that lost every
+    running torrent when it woke;
   - `--bt-enable-lpd=false` and `--enable-dht6=false`: nobody in the home
     network is told what is downloaded, and there is no DHT over IPv6;
   - `--enable-dht=true`, its table in `dht.dat` in the folder `torrents` of
@@ -637,6 +639,10 @@ As built for torrents (calls). The code that knows torrents is in
   cannot be downloaded", and it is not started again by itself. The app
   never asks `aria2` for a torrent's `files`, because some torrents end it
   that way.
+- The engine counts, once a second, the answers in a row in which a torrent
+  got nothing. At 1800 it takes the torrent out of `aria2` and reports it as
+  failed. A byte, a pause and a check of what is on the disk set the count
+  back. A PC that sleeps asks nothing, so sleep does not count.
 - When `aria2` ends, a running torrent starts again with the engine, like
   any job. One whose job is lost twice running, without coming past the
   bytes it had, fails with "This torrent cannot be downloaded": it may be
@@ -2357,12 +2363,14 @@ The rest are calls:
   again.
 - A search of 120 seconds for a magnet link, with `router.bittorrent.com` as
   the way into the DHT.
-- Half an hour without a byte ends a torrent; so does a job that is lost
-  twice running with `aria2`, without coming past the bytes it had.
+- Half an hour without a byte while the PC is awake ends a torrent; so does a
+  job that is lost twice running with `aria2`, without coming past the bytes
+  it had.
 - Carrying on goes from the control file when every chosen file is there, else
-  from a check of what is on the disk, at a new job and at a resume alike. Another download's control file
-  in the same folder is not deleted while its file stands beside it: that
-  download would else end "done" with wrong content, and nobody would know.
+  from a check of what is on the disk, at a new job and at a resume alike.
+  Another download's control file in the same folder is not deleted while its
+  file stands beside it: that download would else end "done" with wrong
+  content, and nobody would know.
 - Progress is counted in the bytes of the chosen files. A row counts peers.
 - The mark of a file from the internet goes on every file of a torrent, by
   hand or not, because a torrent brings files from strangers. A round of

@@ -55,6 +55,7 @@ type EventOf<T extends EngineEvent['type']> = Extract<EngineEvent, { type: T }>
 
 const CANNOT = 'This torrent cannot be downloaded'
 const NOT_RUNNING = 'Download engine is not running'
+const NOBODY_SHARES = 'Nobody is sharing this torrent right now. Try again later.'
 const NOBODY = 'cd'.repeat(20)
 
 const HARBOUR = {
@@ -213,6 +214,15 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
       const [name] = readdirSync(incoming)
       if (name === undefined) throw new Error('no search has a folder yet')
       return path.join(incoming, name)
+    }, PATIENCE)
+  }
+
+  /** aria2's id for the search that goes on, once it has one. */
+  function runningSearch(): Promise<string> {
+    return vi.waitFor(async () => {
+      const [job] = await ask<{ gid: string }[]>('aria2.tellActive', ['gid'])
+      if (!job) throw new Error('no search yet')
+      return job.gid
     }, PATIENCE)
   }
 
@@ -651,34 +661,147 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
 
   it('stops a torrent nobody shares', async () => {
     await engine.dispose()
-    await launch({ stopAfterSeconds: 3 })
+    await launch({ stopAfterPolls: 3 })
     const made = makeTorrent(FILM.name, FILM.files, { announce: tracker.announce })
     const from = Date.now()
     const id = await engine.start(film(made))
     expect(await eventOf('failed', id)).toEqual({
       type: 'failed',
       jobId: id,
-      reason: 'Nobody is sharing this torrent right now. Try again later.'
+      reason: NOBODY_SHARES
     })
     expect(Date.now() - from).toBeLessThan(10000)
     expect(engine.has(id)).toBe(false)
+    // It is gone from aria2 too: the same torrent can start again.
+    await expect(ask('aria2.tellStatus', id, ['status'])).rejects.toThrow('is not found')
+    const again = await engine.start(film(made))
+    expect(engine.has(again)).toBe(true)
+    expect(allOf('failed')).toHaveLength(1)
+  })
+
+  describe('a torrent of which no byte comes', () => {
+    let id: string
+
+    /** The engine asks how its jobs are only when a test has it ask. Three in a row end a job. */
+    beforeEach(async () => {
+      await engine.dispose()
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      await launch({ stopAfterPolls: 3 })
+      id = await engine.start(film(makeTorrent(FILM.name, FILM.files)))
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    /** The engine asks once. aria2's answer is made up: this one job, with these values. */
+    async function poll(over: Record<string, string> = {}): Promise<void> {
+      const quiet = { completedLength: '0', totalLength: '100000', downloadSpeed: '0' }
+      wire.before = (method) =>
+        method === 'aria2.tellActive'
+          ? Promise.resolve([{ gid: id, connections: '0', ...quiet, ...over }])
+          : undefined
+      vi.advanceTimersByTime(1000)
+      await pause(0)
+    }
+
+    async function pollTimes(times: number, over?: Record<string, string>): Promise<void> {
+      for (let n = 0; n < times; n++) await poll(over)
+    }
+
+    /** aria2 needs a moment to let a job go: about 20 ms. */
+    async function expectToGoOn(): Promise<void> {
+      await pause(300)
+      expect(allOf('failed')).toEqual([])
+      expect(engine.has(id)).toBe(true)
+    }
+
+    async function expectToBeOver(): Promise<void> {
+      const end = Date.now() + PATIENCE.timeout
+      while (allOf('failed').length === 0 && Date.now() < end) await pause(PATIENCE.interval)
+      expect(allOf('failed')).toEqual([{ type: 'failed', jobId: id, reason: NOBODY_SHARES }])
+      expect(engine.has(id)).toBe(false)
+    }
+
+    it('is stopped, and said to be so once', async () => {
+      // The first answer has none before it that it could be the same as.
+      await pollTimes(3)
+      await expectToGoOn()
+      // aria2 can still name it as running while it is being taken out.
+      await pollTimes(3)
+      await expectToBeOver()
+      await poll()
+      expect(allOf('failed')).toHaveLength(1)
+      const takenOut = wire.calls.filter(({ method }) => method === 'aria2.forceRemove')
+      expect(takenOut.map(({ params }) => params)).toEqual([[id]])
+    })
+
+    it('is not stopped for the time in which the PC sleeps', async () => {
+      await pollTimes(3)
+      // The PC sleeps: there are no polls. aria2's own limit would go on counting.
+      await pause(4500)
+      await expectToGoOn()
+      await poll()
+      await expectToBeOver()
+    })
+
+    it('begins to count anew with a byte', async () => {
+      await pollTimes(3)
+      await pollTimes(3, { completedLength: '1' })
+      await expectToGoOn()
+      await poll({ completedLength: '1' })
+      await expectToBeOver()
+    })
+
+    it('begins to count anew when something is on its way', async () => {
+      await pollTimes(3)
+      await poll({ downloadSpeed: '1' })
+      await pollTimes(2)
+      await expectToGoOn()
+      await poll()
+      await expectToBeOver()
+    })
+
+    it.each(['verifiedLength', 'verifyIntegrityPending'])(
+      'does not count while it is checked, and begins anew then: %s',
+      async (key) => {
+        await pollTimes(3)
+        await pollTimes(5, { [key]: '0' })
+        await pollTimes(3)
+        await expectToGoOn()
+        await poll()
+        await expectToBeOver()
+      }
+    )
+
+    it('does not count while it is paused, and begins anew then', async () => {
+      await pollTimes(3)
+      await engine.pause(id)
+      // aria2 does not name it any more.
+      wire.before = undefined
+      vi.advanceTimersByTime(1000)
+      await engine.resume(id)
+      await pollTimes(3)
+      await expectToGoOn()
+      await poll()
+      await expectToBeOver()
+    })
   })
 
   it('says the same when a server the torrent names does not have the file either', async () => {
     const server = await startRangeServer({})
     stops.push(server.close)
     await engine.dispose()
-    await launch({ stopAfterSeconds: 3 })
+    await launch({ stopAfterPolls: 3 })
     const made = makeTorrent(FILM.name, FILM.files, {
       top: { 'url-list': [server.url('/theirs.mkv')] }
     })
     const id = await engine.start(film(made))
-    // aria2 gives that server's answer as the reason: not found. It is no refusal: others who
-    // have the file may turn up.
+    // That server says: not found. It is no refusal: others who have the file may turn up.
     expect(await eventOf('failed', id)).toEqual({
       type: 'failed',
       jobId: id,
-      reason: 'Nobody is sharing this torrent right now. Try again later.'
+      reason: NOBODY_SHARES
     })
     expect(server.requests('/theirs.mkv').length).toBeGreaterThan(0)
   })
@@ -717,12 +840,7 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
 
   it('ends a search when told to', async () => {
     const search = engine.fetchTorrent(linkFor(NOBODY))
-    const running = await vi.waitFor(async () => {
-      const [job] = await ask<{ gid: string }[]>('aria2.tellActive', ['gid'])
-      if (!job) throw new Error('no search yet')
-      return job.gid
-    }, PATIENCE)
-    expect(engine.has(running)).toBe(false)
+    expect(engine.has(await runningSearch())).toBe(false)
     search.cancel()
     await expect(search.torrent).rejects.toThrow('Stopped looking')
     expect(readdirSync(incoming)).toEqual([])
@@ -767,12 +885,12 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     expect(readdirSync(incoming)).toEqual([])
   })
 
-  it('says so of a search that aria2 gives up', async () => {
-    await engine.dispose()
-    await launch({ stopAfterSeconds: 1 })
-    await expect(engine.fetchTorrent(linkFor(NOBODY)).torrent).rejects.toThrow(
+  it('says so of a search that ends in aria2 without a torrent', async () => {
+    const ended = expect(engine.fetchTorrent(linkFor(NOBODY)).torrent).rejects.toThrow(
       'This magnet link cannot be used'
     )
+    await ask('aria2.forceRemove', await runningSearch())
+    await ended
     expect(readdirSync(incoming)).toEqual([])
   })
 

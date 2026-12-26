@@ -102,7 +102,8 @@ describe('what aria2 is started with', () => {
     '--seed-time=0',
     '--bt-remove-unselected-file=true',
     '--bt-enable-lpd=false',
-    '--enable-dht6=false'
+    '--enable-dht6=false',
+    '--bt-stop-timeout=0'
   ]
 
   /** The arguments that begin with one of these. */
@@ -112,20 +113,15 @@ describe('what aria2 is started with', () => {
 
   it('looks for nobody when it has no folder for torrents', () => {
     const args = argumentsFor(1, 's')
-    expect(args).toEqual(expect.arrayContaining([...ALWAYS, '--bt-stop-timeout=1800']))
+    expect(args).toEqual(expect.arrayContaining(ALWAYS))
     expect(those(args, 'enable-dht=', 'dht-', 'interface', 'listen-port')).toEqual([
       '--enable-dht=false'
     ])
   })
 
   it('stays on this computer when it is told to', () => {
-    const args = argumentsFor(1, 's', {
-      folder: 'C:\\t',
-      onlyThisComputer: true,
-      stopAfterSeconds: 3
-    })
-    expect(args).toEqual(expect.arrayContaining([...ALWAYS, '--bt-stop-timeout=3']))
-    expect(args).not.toContain('--bt-stop-timeout=1800')
+    const args = argumentsFor(1, 's', { folder: 'C:\\t', onlyThisComputer: true })
+    expect(args).toEqual(expect.arrayContaining(ALWAYS))
     expect(those(args, 'enable-dht=', 'dht-', 'interface', 'listen-port').sort()).toEqual([
       '--enable-dht=false',
       '--interface=127.0.0.1'
@@ -134,7 +130,7 @@ describe('what aria2 is started with', () => {
 
   it('asks others who has a torrent, and keeps what it learns of them', () => {
     const args = argumentsFor(1, 's', { folder: 'C:\\t' })
-    expect(args).toEqual(expect.arrayContaining([...ALWAYS, '--bt-stop-timeout=1800']))
+    expect(args).toEqual(expect.arrayContaining(ALWAYS))
     expect(those(args, 'enable-dht=', 'dht-', 'interface', 'listen-port').sort()).toEqual([
       '--dht-entry-point=router.bittorrent.com:6881',
       '--dht-file-path=C:\\t\\dht.dat',
