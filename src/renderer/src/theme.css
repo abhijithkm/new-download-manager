@@ -1033,8 +1033,8 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
-/* In a low window the names of the steps go and the words stand beside the name, so that the whole
-   list fits the smallest window there is. */
+/* In a low window the names of the steps go, so that the whole list fits the smallest window there
+   is. */
 @media (max-height: 719px) {
   .step {
     gap: 0;
@@ -1046,11 +1046,11 @@ select {
   }
 
   .step:first-child::before {
-    top: 20px;
+    top: 22px;
   }
 
   .step:nth-last-child(2)::before {
-    bottom: 20px;
+    bottom: 22px;
   }
 
   .step-name {
@@ -1058,23 +1058,12 @@ select {
   }
 
   .entry {
-    padding: 5px 10px 5px 8px;
+    padding: 4px 10px 4px 8px;
   }
 
   .entry .icon-tile {
     width: 30px;
     height: 30px;
-  }
-
-  .entry-text {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 10px;
-  }
-
-  .entry-name {
-    flex: none;
   }
 }
 
@@ -1094,7 +1083,7 @@ select {
   margin-bottom: 18px;
 }
 
-.section h2 {
+.section-head h2 {
   font-size: 24px;
   font-weight: 600;
   line-height: 1.2;
@@ -1478,9 +1467,15 @@ select {
   color: var(--blue-text);
 }
 
+/* What is chosen, and what is drawn, is told by its ground: the contrast themes would take it away. */
 .segment:has(input:checked),
 .day:has(input:checked),
-.preset[aria-pressed='true'] {
+.preset[aria-pressed='true'],
+.entry[aria-current],
+.piece,
+.piece-fill,
+.hours,
+.stretch {
   forced-color-adjust: none;
 }
 
@@ -1504,23 +1499,27 @@ select {
   padding: 16px 20px 14px;
 }
 
+/* As high for ten downloads as for one: the buttons that change the number stand under it, and must
+   not move away from the mouse. */
+.lanes {
+  display: grid;
+  grid-auto-rows: minmax(0, 44px);
+  align-content: center;
+  height: 242px;
+}
+
 .lane {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr);
   align-items: center;
   gap: 14px;
-  height: 38px;
-}
-
-.picture.close .lane {
-  height: 26px;
 }
 
 .picture.close .icon-tile {
-  width: 22px;
-  height: 22px;
-  margin: 0 3px;
-  border-radius: 6px;
+  width: 18px;
+  height: 18px;
+  margin: 0 5px;
+  border-radius: 5px;
 }
 
 .pieces {

@@ -262,6 +262,29 @@ describe('a list of tags', () => {
     expect(field()).toHaveFocus()
   })
 
+  it('loses one by its cross also while another is being typed, which stays in the field', async () => {
+    const { asked, answer } = show(['pdf', 'txt'])
+    await user.type(field(), 'zip')
+    await user.click(screen.getByRole('button', { name: 'Remove pdf' }))
+    expect(asked).toEqual([['txt']])
+    expect(field()).toHaveValue('zip')
+    expect(field()).toHaveFocus()
+    await answer()
+    await user.tab()
+    expect(asked).toEqual([['txt'], ['txt', 'zip']])
+  })
+
+  it('loses the reason with the refused one', async () => {
+    const { answer } = show()
+    await user.type(field(), 'a/b{Enter}')
+    await answer('No')
+    expect(screen.getByRole('alert')).toHaveTextContent('No')
+    await user.clear(field())
+    await user.tab()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(field()).toBeValid()
+  })
+
   it('leaves a refused one in the field, with the reason', async () => {
     const { answer } = show(['pdf'])
     await user.type(field(), 'a/b{Enter}')

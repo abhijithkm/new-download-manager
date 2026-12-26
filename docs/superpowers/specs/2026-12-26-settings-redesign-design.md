@@ -50,8 +50,8 @@ The step that holds Speed is called Fetch, so that the same word does not stand 
 - The header says Settings instead of the app's name, and its Settings button becomes
   "Downloads", which leads back. The row with "Back to downloads" goes.
 - The page opens on Browser. While the app runs, it opens on the section that was open last.
-- In a window lower than 720 pixels the names of the steps go, and each value stands beside its
-  section's name. So the whole list fits the smallest window, 900 by 600.
+- In a window lower than 720 pixels the names of the steps go, so the whole list fits the smallest
+  window, 900 by 600.
 - At 1180 by 900 no section scrolls. In a smaller window only the section scrolls, not the list.
 
 ## Where every setting goes

@@ -268,14 +268,25 @@ function App(): React.JSX.Element {
     }
   }
 
+  /**
+   * Why a value was refused since the last key or mouse button went down. A field is left when the
+   * button goes down, and its reason can be there before the button is up: the click must not
+   * hide it.
+   */
+  const justRefused = useRef<string | null>(null)
+  function forgetRefusal(): void {
+    justRefused.current = null
+  }
+
   /** Saves settings. A refused value rejects with its plain reason, for the field to show. */
   async function saveSettings(patch: Partial<Settings>): Promise<void> {
     try {
       setSettings(await window.api.updateSettings(patch))
     } catch (err) {
       const reason = reasonOf(err)
+      if (settingsShown.current) justRefused.current = reason
       // Settings was left before the answer came: there is no field any more to show it.
-      if (!settingsShown.current) setNotice(reason)
+      else setNotice(reason)
       throw new Error(reason, { cause: err })
     }
   }
@@ -292,13 +303,22 @@ function App(): React.JSX.Element {
     settingsShown.current = showSettings
   }, [showSettings])
 
+  function leaveSettings(): void {
+    if (justRefused.current !== null) setNotice(justRefused.current)
+    setScreen('downloads')
+  }
+
+  function openSection(id: SectionId): void {
+    if (justRefused.current === null) setSection(id)
+  }
+
   const empty =
     all.length === 0
       ? { title: 'No downloads yet', line: 'Add a web address or magnet link to start one.' }
       : { title: `No downloads in ${filter === 'all' ? 'All' : CATEGORY_LABELS[filter]}` }
 
   return (
-    <div className="app">
+    <div className="app" onPointerDownCapture={forgetRefusal} onKeyDownCapture={forgetRefusal}>
       {/* Stands in for the title bar: drags the window. Windows draws its buttons over the right end. */}
       <div className="titlebar" aria-hidden="true" />
       <Header
@@ -308,7 +328,7 @@ function App(): React.JSX.Element {
         inSettings={showSettings}
         onAdd={() => setAdding({})}
         onSettings={() => setScreen('settings')}
-        onBack={() => setScreen('downloads')}
+        onBack={leaveSettings}
       />
       {showSettings && (
         <SettingsScreen
@@ -316,7 +336,8 @@ function App(): React.JSX.Element {
           update={update}
           active={summary.active}
           section={section}
-          onSection={setSection}
+          onSection={openSection}
+          onReopen={setSection}
           onChange={saveSettings}
           onQuestion={setUpdateQuestion}
         />

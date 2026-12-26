@@ -237,7 +237,10 @@ export function SavedInput({
           autoComplete="off"
           placeholder={placeholder}
           value={field.text}
-          onChange={(e) => field.edit(e.target.value)}
+          onChange={(e) => {
+            setProblem(null)
+            field.edit(e.target.value)
+          }}
           onBlur={() => void field.save(field.text)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') void field.save(field.text)
@@ -468,7 +471,14 @@ export function TagsLine({
           {tags.map((tag) => (
             <li className="token" key={tag}>
               <span title={tag}>{tag}</span>
-              <button type="button" aria-label={`Remove ${tag}`} onClick={() => remove(tag)}>
+              <button
+                type="button"
+                aria-label={`Remove ${tag}`}
+                // The field keeps the keyboard. Left, it would add what is typed in it, and the
+                // cross would move away from the mouse before the button is up again.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => remove(tag)}
+              >
                 <X size={13} aria-hidden="true" />
               </button>
             </li>

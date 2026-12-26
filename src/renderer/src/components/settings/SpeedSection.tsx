@@ -45,9 +45,9 @@ function Drawing({ settings }: { settings: Settings }): React.JSX.Element {
     ? ` Together they get ${limitInWords(settings.speedLimitKbps)} at most.`
     : ''
   return (
-    // With many downloads the bars stand closer, so that the section still fits the window.
+    // With many downloads the bars stand closer, in a drawing of the same height.
     <div className={lanes > 5 ? 'picture close' : 'picture'}>
-      <div aria-hidden="true">
+      <div className="lanes" aria-hidden="true">
         {Array.from({ length: lanes }, (_, lane) => (
           <Lane key={lane} lane={lane} pieces={pieces} />
         ))}

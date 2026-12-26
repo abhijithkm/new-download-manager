@@ -183,3 +183,30 @@ describe.each(['light', 'dark'] as const)('the primary colour, %s', (theme) => {
     expect(contrast(letters, token(theme, 'card-bg'))).toBeGreaterThanOrEqual(4.5)
   })
 })
+
+/** The rules for this selector, alone or in a list, that hold in every window. */
+function rulesFor(selector: string): [name: string, value: string][] {
+  return RULES.filter(
+    (one) => one.at === null && one.selector.split(',').some((part) => part.trim() === selector)
+  ).flatMap((one) => one.declarations)
+}
+
+describe('the Settings page', () => {
+  // The buttons that change the number stand under the drawing. If it grew with the number, the
+  // button would move away from the mouse, and the second of two clicks would miss it.
+  it('draws ten downloads as high as one', () => {
+    expect(rulesFor('.lanes').find(([name]) => name === 'height')?.[1]).toMatch(/^\d+px$/)
+    expect(rulesFor('.lane').map(([name]) => name)).not.toContain('height')
+  })
+
+  it('leaves the heading of a dialog that a section opens as it is in every dialog', () => {
+    expect(rulesFor('.dialog h2').length).toBeGreaterThan(0)
+    expect(rulesFor('.section h2')).toEqual([])
+  })
+
+  it("keeps its marks and drawings in Windows' contrast themes", () => {
+    for (const shape of ['.entry[aria-current]', '.hours', '.stretch', '.piece', '.piece-fill']) {
+      expect(rulesFor(shape), shape).toContainEqual(['forced-color-adjust', 'none'])
+    }
+  })
+})

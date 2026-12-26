@@ -147,6 +147,7 @@ function show(
         active={over.active ?? 0}
         section={at}
         onSection={setAt}
+        onReopen={setAt}
         onChange={onChange}
         onQuestion={onQuestion}
       />
@@ -351,6 +352,45 @@ describe('fields that are typed in', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it.each([
+    {
+      name: 'Downloads at the same time',
+      setting: 'maxSimultaneous',
+      most: 10,
+      hint: 'From 1 to 10. The others wait in the queue.'
+    },
+    {
+      name: 'Connections per download',
+      setting: 'connectionsPerDownload',
+      most: 16,
+      hint: 'From 1 to 16. Used by downloads that start after the change.'
+    }
+  ])('$name goes from 1 to $most, by its buttons too', async ({ name, setting, most, hint }) => {
+    const { onChange, saved } = show({ settings: { [setting]: most - 1 } })
+    const what = name.charAt(0).toLowerCase() + name.slice(1)
+    const field = screen.getByLabelText(name)
+    expect(field).toHaveAttribute('min', '1')
+    expect(field).toHaveAttribute('max', String(most))
+    expect(field).toHaveAccessibleDescription(hint)
+    await user.click(screen.getByRole('button', { name: `More ${what}` }))
+    expect(onChange).toHaveBeenLastCalledWith({ [setting]: most })
+    saved({ [setting]: 2 })
+    await user.click(screen.getByRole('button', { name: `Fewer ${what}` }))
+    expect(onChange).toHaveBeenLastCalledWith({ [setting]: 1 })
+  })
+
+  it('marks a short field whose value was refused', async () => {
+    const { onChange } = show({ settings: { speedLimitOn: true } })
+    onChange.mockRejectedValue(new Error('Not like that'))
+    const field = screen.getByLabelText('Speed limit (KB/s)')
+    expect(field).toBeValid()
+    await user.clear(field)
+    await user.tab()
+    await screen.findByRole('alert')
+    expect(field).toBeInvalid()
+    expect(field).toHaveAccessibleDescription(/Not like that$/)
+  })
+
   it('leaves an empty number to be refused, rather than guessing one', async () => {
     const { onChange } = show({ settings: { speedLimitOn: true } })
     await user.clear(screen.getByLabelText('Speed limit (KB/s)'))
@@ -474,6 +514,14 @@ describe('the schedule', () => {
     show({ settings: { scheduleDays: [1], scheduleStart: '18:00', scheduleStop: '00:00' } })
     expect(drawn()).toEqual([['75% to 100%'], [], [], [], [], [], []])
     expect(screen.getByLabelText('Stop time')).not.toHaveAccessibleDescription()
+  })
+
+  it('draws its hours paler while it is switched off', () => {
+    const { saved } = show({ settings: { scheduleOn: false } })
+    const week = document.querySelector('.week')
+    expect(week).toHaveClass('off')
+    saved({ scheduleOn: true })
+    expect(week).not.toHaveClass('off')
   })
 
   it('can be set while it is switched off', async () => {
@@ -624,6 +672,17 @@ describe('folders', () => {
     api.pickFolder.mockResolvedValue(null)
     await user.click(screen.getByRole('button', { name: 'Browse for Download folder' }))
     expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('no longer says why Browse failed once a folder is typed', async () => {
+    const { api } = show()
+    api.pickFolder.mockRejectedValue(new Error('Could not open the folder window'))
+    await user.click(screen.getByRole('button', { name: 'Browse for Download folder' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not open the folder window')
+    const field = screen.getByLabelText('Download folder')
+    await user.type(field, 's')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(field).toBeValid()
   })
 
   it('a typed folder is saved as typed, for the main process to check', async () => {
@@ -1291,5 +1350,8 @@ describe('updates', () => {
     show({ update: { state: 'off', message: 'Updates work in the installed app' } })
     expect(line()).toHaveTextContent('Updates work in the installed app')
     expect(screen.getByRole('button', { name: 'Check now' })).toBeDisabled()
+    expect(screen.getByLabelText('Start with Windows')).toHaveAccessibleDescription(
+      'Starts in the tray, without a window. Works in the installed app.'
+    )
   })
 })

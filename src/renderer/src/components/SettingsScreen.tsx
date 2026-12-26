@@ -29,6 +29,8 @@ interface Props {
   /** The section that is open. */
   section: SectionId
   onSection(id: SectionId): void
+  /** Opens a section again: a value typed in it was refused after it had been left. */
+  onReopen(id: SectionId): void
   /** Saves the given settings. Rejects with the reason when a value is refused. */
   onChange(patch: Partial<Settings>): Promise<void>
   /** Told when the question "Restart and update?" opens, and when it has gone. */
@@ -42,6 +44,7 @@ export function SettingsScreen({
   active,
   section,
   onSection,
+  onReopen,
   onChange,
   onQuestion
 }: Props): React.JSX.Element {
@@ -66,7 +69,7 @@ export function SettingsScreen({
   }
 
   function state(id: SectionId): SectionState {
-    return { open: id === section, onReopen: () => onSection(id) }
+    return { open: id === section, onReopen: () => onReopen(id) }
   }
   const shared = { settings, onChange }
 

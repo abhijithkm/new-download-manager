@@ -1927,6 +1927,52 @@ describe('settings', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(reason)
   })
 
+  // The field loses the keyboard when the mouse button goes down. The reason can come before the
+  // button is up again, and the click after that.
+  describe('refuses a value while the mouse button is still down', () => {
+    const reason = 'Downloads at the same time must be a whole number from 1 to 10'
+
+    /** Types a bad value in Speed, and clicks a button slower than the answer comes. */
+    async function clickSlowly(name: string | RegExp): Promise<HTMLElement> {
+      const { api } = renderApp([])
+      api.updateSettings.mockRejectedValue(new Error(reason))
+      await openSettings('Speed')
+      const field = screen.getByLabelText('Downloads at the same time')
+      await user.clear(field)
+      await user.type(field, '99')
+      const target = screen.getByRole('button', { name })
+      await user.pointer({ keys: '[MouseLeft>]', target })
+      expect(await screen.findByRole('alert')).toHaveTextContent(reason)
+      await user.pointer({ keys: '[/MouseLeft]', target })
+      return field
+    }
+
+    it('and stays in the section, so that the reason is seen', async () => {
+      const field = await clickSlowly(/^Folders\b/)
+      expect(field).toBeVisible()
+      expect(screen.getByRole('alert')).toHaveTextContent(reason)
+      await user.click(screen.getByRole('button', { name: /^Folders\b/ }))
+      expect(field).not.toBeVisible()
+    })
+
+    it('and says why above the downloads when the click leads there', async () => {
+      const field = await clickSlowly('Downloads')
+      expect(field).not.toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent(reason)
+    })
+  })
+
+  it('does not say again above the downloads what was read in Settings', async () => {
+    const { api } = renderApp([])
+    api.updateSettings.mockRejectedValue(new Error('Not like that'))
+    await openSettings('Speed')
+    await user.click(screen.getByLabelText('Limit download speed'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not like that')
+    await user.click(screen.getByRole('button', { name: 'Downloads' }))
+    expect(screen.getByText('No downloads yet')).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('saves a change through the main process and shows what was saved', async () => {
     const { api } = renderApp([])
     await openSettings('Speed')
