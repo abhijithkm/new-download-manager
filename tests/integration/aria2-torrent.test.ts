@@ -918,10 +918,10 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
     await eventOf('progress', first)
     const id = await engine.start(film(made))
     // aria2 knows who has it, and does not call while the limit is used up.
-    await vi.waitFor(() => {
-      expect(allOf('progress').filter((e) => e.jobId === id).length).toBeGreaterThan(10)
-    }, PATIENCE)
+    const heard = (): EventOf<'progress'>[] => allOf('progress').filter((e) => e.jobId === id)
+    await vi.waitFor(() => expect(heard().length).toBeGreaterThan(10), PATIENCE)
     expect(allOf('failed')).toEqual([])
+    expect(heard().filter((e) => e.doneBytes > 0 || e.connections > 0)).toEqual([])
     // With the other one gone the limit is the torrent's.
     await engine.cancel(first)
     await engine.setSpeedLimit(null)

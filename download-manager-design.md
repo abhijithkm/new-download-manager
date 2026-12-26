@@ -681,9 +681,9 @@ As built for torrents (calls). The code that knows torrents is in
   want of speed. Whether it has a peer is not asked. `aria2` calls nobody for
   it in that state, so on a PC that nobody can call it has none, although
   others share it (measured at 20 and 50 KB/s). At 20 to 100 KB/s the others
-  used 101 to 106 % of the limit in the median poll, and 40 % in the lowest
-  one. Single polls below 80 % do no harm, because the next one above it sets
-  the count back. The price: a torrent that nobody shares keeps its place in
+  used about all of the limit in the median poll, and less than half of it in
+  single ones. Those do no harm, because the next poll above 80 % sets the
+  count back. The price: a torrent that nobody shares keeps its place in
   the queue until the others leave some of the limit, and half an hour more.
 - When `aria2` ends, a running torrent starts again with the engine, like
   any job. One whose job is lost twice running, without coming past the
@@ -1642,7 +1642,8 @@ Known limits of torrents, beside the ones above:
 
 - At a low speed limit `aria2` gives everything to the download that came
   first. Beside one plain file, a torrent with a peer got no byte in 494 polls
-  at 20 and at 50 KB/s (measured). At 100 KB/s the longest gap was 21 polls.
+  at 20 and at 50 KB/s (measured). At 100 KB/s the longest gap was 32 polls
+  beside one file, and beside three it got nothing in 75.
   The torrent waits until the other one is done.
 - The search for a magnet link gets nothing in that state either: at 20 and at
   50 KB/s it found nothing in 80 seconds, and the torrent 3 seconds after the
