@@ -448,8 +448,8 @@ works are calls.
 - The dark theme has the same layout, on deep navy: the page `#10141D`, the
   cards `#181E2A` with a thin border, light text. The pastel pairs are
   turned round: a deep tile with a pale icon on it. The solid blue button
-  stays as it is. The same blue as text or as a thin line would be too dark
-  on a dark card, so there it is lighter.
+  stays as it is. The same blue as text, as a thin line or as the bar of a
+  download would be too dark on a dark card, so there it is lighter.
 - "Theme" in Settings is System, Light or Dark. System is the default, also
   for an installation that is updated, and follows Windows, also when Windows
   changes while the app runs. So an update turns the window dark on a PC that
@@ -459,11 +459,13 @@ works are calls.
   `prefers-color-scheme` and nothing else: it holds no script and no
   attribute for the theme. Scroll bars, tick boxes and lists, which the
   browser draws by itself, follow through `color-scheme`.
-- The window is made with the page's colour of that theme as its background,
-  so nothing of the other theme is seen while it opens. At a change a window
-  that is there gets the new colours for its background and for the strip
-  with the three buttons, also while it is in the tray.
-- Contrast is held by a test, for both themes: 4.5 for text and 3 for icons.
+- The window is made with the page's colour of that theme as its background
+  and for the strip with the three buttons, so that it does not open in the
+  other theme's. At a change a window that is there gets the new colours for
+  both, also while it is in the tray. Whether Windows shows the old picture
+  of such a window for a moment when it comes up was not tried.
+- Contrast is held by a test, for both themes and for the pairs the test
+  lists: 4.5 for text and 3 for icons.
   Two pairs of the light theme are below that and stay as they were: the
   ring around what the keyboard is on (2.1 to 2.4, where 3 is wanted), and
   the blue text of a dialog's main button under the pointer (4.28, where 4.5

@@ -159,3 +159,27 @@ describe.each([
     expect(contrast(token(theme, drawn), token(theme, ground))).toBeGreaterThanOrEqual(3)
   })
 })
+
+/** The token a rule names for a property: "track" for "background: var(--track)". */
+function used(selector: string, property: string): string {
+  const rule = RULES.find((one) => one.at === null && one.selector === selector)
+  const value = rule?.declarations.find(([name]) => name === property)?.[1] ?? ''
+  const named = /^var\(--([\w-]+)\)$/.exec(value)?.[1]
+  if (named === undefined) throw new Error(`${selector} names no token for ${property}`)
+  return named
+}
+
+// Asked of the rules, and not of the tokens alone: --primary and --primary-ink are the same in
+// light, so a rule that names the wrong one shows in dark only.
+describe.each(['light', 'dark'] as const)('the primary colour, %s', (theme) => {
+  it('can be seen as the bar of a running download', () => {
+    const bar = token(theme, used('.progress-fill', 'background'))
+    const track = token(theme, used('.progress', 'background'))
+    expect(contrast(bar, track)).toBeGreaterThanOrEqual(3)
+  })
+
+  it("can be read on a dialog's main button", () => {
+    const letters = token(theme, used('.button.strong', 'color'))
+    expect(contrast(letters, token(theme, 'card-bg'))).toBeGreaterThanOrEqual(4.5)
+  })
+})

@@ -1125,11 +1125,12 @@ a torrent gets its number at the very end, as in `Ubuntu 24.04 (1)`.
 - `src/preload` gives the window a small, typed set of calls. The window has no access to Node.
 - `src/renderer` is the window, written in React. All colours and sizes are in
   `src/renderer/src/theme.css`, each colour as a token with a light and a dark value; a test
-  finds a colour that has only one, and a pair that is hard to read. The main process tells
-  Electron the theme chosen in Settings, and the page only asks `prefers-color-scheme`. The window
-  has no Windows title bar: a strip at the top of the page drags it, and Windows draws its three
-  buttons over that strip. The main process holds the strip's height, and its colours for both
-  themes, in `src/main/shell/chrome.ts`, and a test keeps the two files in step.
+  finds a colour that has only one. It also checks the contrast of the pairs it lists: add yours
+  there. The main process tells Electron the theme chosen in Settings, and the page only asks
+  `prefers-color-scheme`. The window has no Windows title bar: a strip at the top of the page drags
+  it, and Windows draws its three buttons over that strip. The main process holds the strip's
+  height, and its colours for both themes, in `src/main/shell/chrome.ts`, and a test keeps the two
+  files in step.
 - `src/shared` holds the types both sides use. `src/shared/capture.ts` is what the app and the
   extension share: the extension's fixed ID, the messages between them and the capture rules.
 - `src/extension` is the browser extension (Manifest V3): the decision whether to offer a

@@ -3,8 +3,8 @@
  * Components carry class names only; every colour and size is set here.
  *
  * Every colour is a token with a light and a dark value, and no rule below the two lists says a
- * colour of its own. Which list holds is the main process's to say: it tells Electron the theme
- * chosen in Settings, and the page asks prefers-color-scheme.
+ * colour of its own, but for the tile of the app icon. Which list holds is the main process's to
+ * say: it tells Electron the theme chosen in Settings, and the page asks prefers-color-scheme.
  */
 :root {
   /* What the browser draws by itself, like scroll bars, tick boxes and lists, follows as well. */
@@ -24,8 +24,8 @@
   --primary: #2f6fed;
   --primary-hover: #2660d6;
   --primary-text: #ffffff;
-  /* The primary colour as text or as a thin line on a card. As a fill it is dark enough for white
-     letters on it, and on a dark card that is too dark to read. */
+  /* The primary colour as text, as a thin line on a card and as the bar of a download. As a fill it
+     is dark enough for white letters on it, and that is too dark on a dark ground. */
   --primary-ink: var(--primary);
   --focus-ring: #7ea6f6;
 
@@ -614,7 +614,7 @@ select {
 .progress-fill {
   height: 100%;
   border-radius: 3px;
-  background: var(--primary);
+  background: var(--primary-ink);
   transition: width 300ms ease-out;
 }
 
