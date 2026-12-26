@@ -168,6 +168,15 @@ export interface Settings {
   captureOffSites: string[]
   /** The quality chosen first when an address offers several. */
   videoQuality: VideoQuality
+  /** Windows opens magnet links and torrent files with the app, where no other program has them. */
+  openTorrentLinks: boolean
+}
+
+/** Who opens magnet links, and who opens torrent files, on this PC. unknown: the registry could not be asked. */
+export type LinkOwner = 'this app' | 'another program' | 'nobody' | 'unknown'
+export interface TorrentLinkStatus {
+  magnet: LinkOwner
+  file: LinkOwner
 }
 
 /**

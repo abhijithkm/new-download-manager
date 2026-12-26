@@ -80,7 +80,8 @@ export function defaultSettings(downloadsFolder: string): Settings {
     captureMinSizeOn: false,
     captureMinSizeKb: 1024,
     captureOffSites: [],
-    videoQuality: '1080p'
+    videoQuality: '1080p',
+    openTorrentLinks: true
   }
 }
 
@@ -238,6 +239,7 @@ export function checkSettings(patch: unknown, current: Settings): Partial<Settin
       case 'autoUpdate':
       case 'captureOn':
       case 'captureMinSizeOn':
+      case 'openTorrentLinks':
         out[key] = onOrOff(value)
         break
       case 'captureMinSizeKb':

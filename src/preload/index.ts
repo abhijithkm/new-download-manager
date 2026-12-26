@@ -47,6 +47,7 @@ const api: Api = {
   showExtensionFolder: () => ipcRenderer.invoke(CHANNELS.showExtensionFolder),
   videoEngineStatus: () => ipcRenderer.invoke(CHANNELS.videoStatus),
   updateVideoEngine: () => ipcRenderer.invoke(CHANNELS.videoUpdate),
+  torrentLinkStatus: () => ipcRenderer.invoke(CHANNELS.torrentLinks),
   onDownloadsChanged: (cb) => subscribe(CHANNELS.changed, cb),
   onEngineStatus: (cb) => subscribe(CHANNELS.engineChanged, cb),
   onSettingsChanged: (cb) => subscribe(CHANNELS.settingsChanged, cb),

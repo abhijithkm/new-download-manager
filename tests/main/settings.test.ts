@@ -50,7 +50,8 @@ it('starts with the defaults', () => {
     captureMinSizeOn: false,
     captureMinSizeKb: 1024,
     captureOffSites: [],
-    videoQuality: '1080p'
+    videoQuality: '1080p',
+    openTorrentLinks: true
   })
   expect(now.categoryRules.video).toContain('mp4')
   expect(now.categoryFolders).toEqual({
@@ -196,7 +197,8 @@ describe('refuses, and saves nothing', () => {
     ['a quality as a number', { videoQuality: 1080 }, QUALITY],
     ['no quality', { videoQuality: null }, QUALITY],
     ['capture that is not on or off', { captureOn: 'yes' }, 'Choose on or off'],
-    ['a smallest-size switch that is not on or off', { captureMinSizeOn: 1 }, 'Choose on or off']
+    ['a smallest-size switch that is not on or off', { captureMinSizeOn: 1 }, 'Choose on or off'],
+    ['a torrent link switch that is no flag', { openTorrentLinks: 'yes' }, 'Choose on or off']
   ])('%s', (_name, patch, message) => {
     const before = settings.get()
     const cb = vi.fn()
@@ -270,6 +272,13 @@ it.each(['best', '2160p', '1440p', '1080p', '720p', '480p', '360p'] as const)(
     expect(createSettings(store).get().videoQuality).toBe(quality)
   }
 )
+
+it('saves whether Windows opens magnet links and torrent files with the app', () => {
+  expect(settings.update({ openTorrentLinks: false }).openTorrentLinks).toBe(false)
+  store.close()
+  store = openStore(file, defaultSettings(DOWNLOADS))
+  expect(createSettings(store).get().openTorrentLinks).toBe(false)
+})
 
 describe('capture', () => {
   it.each([1, 1000000])('saves a smallest size of %d KB', (kb) => {

@@ -14,7 +14,7 @@ import {
 import { openStore, type Store } from '../../src/main/store/store'
 import type { Updater } from '../../src/main/updates/updater'
 import { CHANNELS } from '../../src/shared/api'
-import type { Settings, UpdateStatus } from '../../src/shared/types'
+import type { Settings, TorrentLinkStatus, UpdateStatus } from '../../src/shared/types'
 import { createFakeEngine, type FakeEngine } from '../helpers/fake-engine'
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown
@@ -64,6 +64,8 @@ describe('settings and update channels', () => {
   let handlers: Map<string, Handler>
   let updater: ReturnType<typeof fakeUpdater>
   let shutdown: { cancel: ReturnType<typeof vi.fn> }
+  const LINKS: TorrentLinkStatus = { magnet: 'this app', file: 'another program' }
+  const torrentLinks = { status: vi.fn(async () => LINKS) }
   let pickFolder: ReturnType<typeof vi.fn>
   let send: ReturnType<typeof vi.fn>
   const ipcMain = {
@@ -86,7 +88,11 @@ describe('settings and update channels', () => {
     shutdown = { cancel: vi.fn() }
     pickFolder = vi.fn(async () => 'D:\\Films')
     send = vi.fn()
-    registerSettingsIpc({ ipcMain, settings, updater, shutdown, pickFolder, send })
+    registerSettingsIpc({ ipcMain, settings, updater, shutdown, torrentLinks, pickFolder, send })
+  })
+
+  it('says who has magnet links and torrent files', async () => {
+    expect(await invoke(CHANNELS.torrentLinks)).toEqual(LINKS)
   })
 
   it('together with the download and browser link channels, answers every request channel exactly once', () => {
@@ -229,6 +235,7 @@ describe('applySettings', () => {
   let scheduler: { check: ReturnType<typeof vi.fn> }
   let updater: { setAutomatic: ReturnType<typeof vi.fn> }
   let setStartWithWindows: ReturnType<typeof vi.fn>
+  let setTorrentLinks: ReturnType<typeof vi.fn>
 
   function apply(engines: FakeEngine[] = [createFakeEngine()]): () => void {
     engine = engines[0]
@@ -236,7 +243,16 @@ describe('applySettings', () => {
     scheduler = { check: vi.fn() }
     updater = { setAutomatic: vi.fn() }
     setStartWithWindows = vi.fn()
-    return applySettings({ settings, engines, manager, scheduler, updater, setStartWithWindows })
+    setTorrentLinks = vi.fn()
+    return applySettings({
+      settings,
+      engines,
+      manager,
+      scheduler,
+      updater,
+      setStartWithWindows,
+      setTorrentLinks
+    })
   }
 
   function forget(): void {
@@ -245,7 +261,8 @@ describe('applySettings', () => {
       manager.settingsChanged,
       scheduler.check,
       updater.setAutomatic,
-      setStartWithWindows
+      setStartWithWindows,
+      setTorrentLinks
     ]) {
       mock.mockClear()
     }
@@ -325,6 +342,21 @@ describe('applySettings', () => {
     expect(setStartWithWindows).toHaveBeenCalledWith(true)
   })
 
+  it.each([true, false])('magnet links and torrent files, saved as %s: once at the start', (on) => {
+    settings.update({ openTorrentLinks: on })
+    apply()
+    expect(setTorrentLinks.mock.calls).toEqual([[on]])
+  })
+
+  it('and again whenever that switch changes', () => {
+    apply()
+    forget()
+    settings.update({ openTorrentLinks: false })
+    settings.update({ openTorrentLinks: true })
+    expect(setTorrentLinks.mock.calls).toEqual([[false], [true]])
+    expect(setStartWithWindows).not.toHaveBeenCalled()
+  })
+
   it.each<Partial<Settings>>([
     { connectionsPerDownload: 4 },
     { baseFolder: 'D:\\dl' },
@@ -341,6 +373,7 @@ describe('applySettings', () => {
     expect(scheduler.check).not.toHaveBeenCalled()
     expect(updater.setAutomatic).not.toHaveBeenCalled()
     expect(setStartWithWindows).not.toHaveBeenCalled()
+    expect(setTorrentLinks).not.toHaveBeenCalled()
   })
 
   it('stops applying after the returned function is called', () => {

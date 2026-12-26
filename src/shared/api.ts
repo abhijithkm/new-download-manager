@@ -5,6 +5,7 @@ import type {
   EngineStatus,
   OutsideTorrent,
   Settings,
+  TorrentLinkStatus,
   UpdateStatus,
   VideoEngineStatus,
   VideoUpdateResult
@@ -71,6 +72,9 @@ export interface Api {
   /** Updates the video engine. Rejects with the reason, in plain words, when it could not. */
   updateVideoEngine(): Promise<VideoUpdateResult>
 
+  /** Who opens magnet links and torrent files on this PC. Waits while the app writes them down. */
+  torrentLinkStatus(): Promise<TorrentLinkStatus>
+
   /** Each returns a function that stops the updates. */
   onDownloadsChanged(cb: (rows: DownloadRow[]) => void): () => void
   onEngineStatus(cb: (s: EngineStatus) => void): () => void
@@ -119,6 +123,7 @@ export const CHANNELS = {
   showExtensionFolder: 'link:showFolder',
   videoStatus: 'video:status',
   videoUpdate: 'video:update',
+  torrentLinks: 'torrents:links',
   /** Main to window: the whole list after a change. */
   changed: 'downloads:changed',
   /** Main to window: the engine's new status. */

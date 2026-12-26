@@ -54,6 +54,7 @@ import {
 } from './shell/outside'
 import { openStore } from './store/store'
 import { isPublic, isThisPc } from './torrent/addresses'
+import { createTorrentLinks } from './torrent/links'
 import { createTorrentService } from './torrent/service'
 import { createWaitingTorrents } from './torrent/waiting'
 import { createUpdater, type UpdateBackend } from './updates/updater'
@@ -230,12 +231,16 @@ function shutDownWindows(holdUpdate: () => void): void {
   })
 }
 
-/** Runs reg.exe, hidden, and gives what it printed. ok: it ended in time and without an error. */
-function runReg(args: string[]): Promise<{ ok: boolean; out: string }> {
+/**
+ * Runs reg.exe, hidden, and gives what it printed. ok: it ended in time and without an error.
+ * ran: it ended by itself with a yes or a no, which is 1. Not so when it could not be started,
+ * was ended for its time or broke down: then "not ok" does not say that a key is missing.
+ */
+function runReg(args: string[]): Promise<{ ok: boolean; out: string; ran: boolean }> {
   const exe = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'reg.exe')
   return new Promise((resolve) => {
     execFile(exe, args, { windowsHide: true, timeout: REG_MS }, (err, out) =>
-      resolve({ ok: !err, out })
+      resolve({ ok: !err, out, ran: !err || err.code === 1 })
     )
   })
 }
@@ -397,6 +402,14 @@ async function startApp(): Promise<void> {
     now: () => new Date(),
     gone: () => notify('Download not added', 'That list is out of date. Add the torrent again.')
   })
+  // Only the installed app with its usual profile writes the registry: a copy under
+  // test must not take the browsers, magnet links and torrent files away from it.
+  const ownsLink = app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')
+  const torrentLinks = createTorrentLinks({
+    exe: process.execPath,
+    reg: runReg,
+    readOnly: !ownsLink
+  })
 
   registerIpc({
     ipcMain,
@@ -412,7 +425,15 @@ async function startApp(): Promise<void> {
     shell,
     send: sendToWindow
   })
-  registerSettingsIpc({ ipcMain, settings, updater, shutdown, pickFolder, send: sendToWindow })
+  registerSettingsIpc({
+    ipcMain,
+    settings,
+    updater,
+    shutdown,
+    torrentLinks,
+    pickFolder,
+    send: sendToWindow
+  })
   registerVideoIpc({ ipcMain, tool: videoTool, send: sendToWindow })
   const stopApplying = applySettings({
     settings,
@@ -420,7 +441,8 @@ async function startApp(): Promise<void> {
     manager,
     scheduler,
     updater,
-    setStartWithWindows
+    setStartWithWindows,
+    setTorrentLinks: (on) => void torrentLinks.apply(on)
   })
 
   // A download that starts from outside the window: the window does what Settings says.
@@ -457,9 +479,6 @@ async function startApp(): Promise<void> {
   // While an installer replaces the app's files, the launcher in that folder starts no relay.
   const relays = createRelayHold(linkFolder)
   const extensionFolder = join(app.getPath('userData'), 'extension')
-  // Only the installed app with its usual profile writes the registry: a copy under
-  // test must not take the browsers away from it.
-  const ownsLink = app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')
   const link = createBrowserLink({
     linkFile,
     onMessage: (peer, raw) => capture.message(peer, raw),

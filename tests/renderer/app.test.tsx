@@ -106,6 +106,8 @@ function renderApp(
       videoListeners.add(cb)
       return () => videoListeners.delete(cb)
     }),
+    // The answer never comes: the Torrents group stays as it is first drawn.
+    torrentLinkStatus: vi.fn<Api['torrentLinkStatus']>(() => new Promise(() => {})),
     onSettingsChanged: vi.fn<Api['onSettingsChanged']>((cb) => {
       settingsChanged = cb
       return () => {

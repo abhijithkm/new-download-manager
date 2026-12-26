@@ -12,6 +12,8 @@ export interface ApplyDeps {
   scheduler: { check(): void }
   updater: Pick<Updater, 'setAutomatic'>
   setStartWithWindows(on: boolean): void
+  /** Whether Windows may open magnet links and torrent files with the app. */
+  setTorrentLinks(on: boolean): void
 }
 
 type Key = keyof Settings
@@ -37,6 +39,7 @@ export function applySettings(deps: ApplyDeps): () => void {
   speedLimit(start)
   updater.setAutomatic(start.autoUpdate)
   deps.setStartWithWindows(start.startWithWindows)
+  deps.setTorrentLinks(start.openTorrentLinks)
   scheduler.check()
 
   return settings.onChange((now, changed) => {
@@ -46,5 +49,6 @@ export function applySettings(deps: ApplyDeps): () => void {
     if (any(SCHEDULE)) scheduler.check()
     if (any(['autoUpdate'])) updater.setAutomatic(now.autoUpdate)
     if (any(['startWithWindows'])) deps.setStartWithWindows(now.startWithWindows)
+    if (any(['openTorrentLinks'])) deps.setTorrentLinks(now.openTorrentLinks)
   })
 }

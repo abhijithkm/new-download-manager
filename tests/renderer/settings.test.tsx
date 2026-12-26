@@ -5,6 +5,7 @@ import { SettingsScreen } from '../../src/renderer/src/components/SettingsScreen
 import type {
   BrowserLinkStatus,
   Settings,
+  TorrentLinkStatus,
   UpdateStatus,
   VideoEngineStatus
 } from '../../src/shared/types'
@@ -48,6 +49,7 @@ interface Shown {
     onVideoEngineStatus: ReturnType<typeof vi.fn>
     /** What the screen calls to stop hearing about the video engine. */
     stopVideoStatus: ReturnType<typeof vi.fn>
+    torrentLinkStatus: ReturnType<typeof vi.fn>
   }
   /** Shows the screen again with other saved settings, as after a save. */
   saved(settings: Partial<Settings>): void
@@ -68,6 +70,8 @@ function show(
     link?: BrowserLinkStatus
     /** Where the video engine stands. Without it the answer never comes. */
     video?: VideoEngineStatus | Promise<VideoEngineStatus>
+    /** Who has magnet links and torrent files. Without it the answer never comes. */
+    torrents?: TorrentLinkStatus | Promise<TorrentLinkStatus>
   } = {}
 ): Shown {
   const onChange = vi.fn(async () => {})
@@ -103,7 +107,10 @@ function show(
       videoChanged = cb
       return stopVideoStatus
     }),
-    stopVideoStatus
+    stopVideoStatus,
+    torrentLinkStatus: vi.fn(() =>
+      over.torrents ? Promise.resolve(over.torrents) : new Promise<TorrentLinkStatus>(() => {})
+    )
   }
   window.api = api as never
   const update = { ...UPDATE, ...over.update }
@@ -145,6 +152,7 @@ describe('the screen', () => {
       'Capture',
       'Browser link',
       'Video',
+      'Torrents',
       'Folders by type',
       'Updates'
     ])
@@ -776,6 +784,89 @@ describe('video', () => {
     expect(api.onVideoEngineStatus).toHaveBeenCalledTimes(1)
     close()
     expect(api.stopVideoStatus).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('torrents', () => {
+  const MAGNET_LINE = /Another program opens magnet links on this PC\./
+  const FILE_LINE = /Another program opens \.torrent files on this PC\./
+  const WINDOWS_LINE = /Windows decides which: Settings > Apps > Default apps\./
+  const group = (): HTMLElement => screen.getByRole('region', { name: 'Torrents' })
+  const box = (): HTMLElement =>
+    screen.getByLabelText('Open magnet links and .torrent files with this app')
+
+  it('has the switch, as it is saved, and says what a torrent does while it downloads', () => {
+    const { saved } = show()
+    expect(within(group()).getByRole('checkbox')).toBe(box())
+    expect(box()).toBeChecked()
+    expect(
+      within(group()).getByText(
+        'While a torrent downloads, parts of it are sent to others, and they can see your internet address. Sending stops when the download is done.'
+      )
+    ).toBeVisible()
+    saved({ openTorrentLinks: false })
+    expect(box()).not.toBeChecked()
+  })
+
+  it('says so when another program has the links', async () => {
+    show({ torrents: { magnet: 'another program', file: 'this app' } })
+    expect(await within(group()).findByText(MAGNET_LINE)).toBeVisible()
+    expect(within(group()).getByText(WINDOWS_LINE)).toBeVisible()
+    expect(screen.queryByText(FILE_LINE)).toBeNull()
+    // Read out with the switch: it says why the switch alone does not do it.
+    expect(box()).toHaveAccessibleDescription(
+      'Another program opens magnet links on this PC. Windows decides which: Settings > Apps > Default apps.'
+    )
+  })
+
+  it('says it for torrent files alone, and for each when another program has both', async () => {
+    const { api } = show({ torrents: { magnet: 'nobody', file: 'another program' } })
+    expect(await screen.findByText(FILE_LINE)).toBeVisible()
+    expect(screen.queryByText(MAGNET_LINE)).toBeNull()
+    api.torrentLinkStatus.mockResolvedValue({ magnet: 'another program', file: 'another program' })
+    await user.click(box())
+    expect(await screen.findByText(MAGNET_LINE)).toBeVisible()
+    expect(screen.getByText(FILE_LINE)).toBeVisible()
+    expect(screen.getAllByText(WINDOWS_LINE)).toHaveLength(2)
+  })
+
+  it.each<[string, TorrentLinkStatus | null]>([
+    ['could not be found out', { magnet: 'unknown', file: 'unknown' }],
+    ['is this app or nobody', { magnet: 'this app', file: 'nobody' }],
+    ['cannot be asked', null]
+  ])('says nothing about another program when who has the links %s', async (_name, found) => {
+    const torrents = found ?? Promise.reject(new Error('No handler registered'))
+    const { api } = show({ torrents })
+    await act(async () => {})
+    expect(api.torrentLinkStatus).toHaveBeenCalledTimes(1)
+    for (const line of [MAGNET_LINE, FILE_LINE, WINDOWS_LINE]) {
+      expect(screen.queryByText(line)).toBeNull()
+    }
+    expect(box()).not.toHaveAccessibleDescription()
+  })
+
+  it('saves the switch and asks again how it stands', async () => {
+    const { api, onChange } = show({ torrents: { magnet: 'another program', file: 'this app' } })
+    await screen.findByText(MAGNET_LINE)
+    expect(api.torrentLinkStatus).toHaveBeenCalledTimes(1)
+    let saved: () => void = () => {}
+    onChange.mockReturnValue(new Promise<void>((resolve) => (saved = resolve)))
+    api.torrentLinkStatus.mockResolvedValue({ magnet: 'this app', file: 'this app' })
+    await user.click(box())
+    expect(onChange).toHaveBeenCalledWith({ openTorrentLinks: false })
+    // Not before it is saved: until then the registry is as it was.
+    expect(api.torrentLinkStatus).toHaveBeenCalledTimes(1)
+    await act(async () => saved())
+    expect(api.torrentLinkStatus).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(screen.queryByText(MAGNET_LINE)).toBeNull())
+  })
+
+  it('shows the reason when the switch is refused, and does not ask again', async () => {
+    const { api, onChange } = show()
+    onChange.mockRejectedValue(new Error('Choose on or off'))
+    await user.click(box())
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose on or off')
+    expect(api.torrentLinkStatus).toHaveBeenCalledTimes(1)
   })
 })
 

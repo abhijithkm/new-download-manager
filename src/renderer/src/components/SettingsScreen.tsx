@@ -7,6 +7,7 @@ import {
   FolderTree,
   Gauge,
   Globe,
+  Magnet,
   Puzzle,
   RefreshCw,
   type LucideIcon
@@ -245,7 +246,8 @@ function Field({ label, hint, ...input }: FieldProps): React.JSX.Element {
 
 interface TickProps {
   label: string
-  hint?: string
+  /** One paragraph, or several. */
+  hint?: string | string[]
   checked: boolean
   onSave(checked: boolean): Promise<void>
 }
@@ -255,7 +257,8 @@ function Tick({ label, hint, checked, onSave }: TickProps): React.JSX.Element {
   const hintId = useId()
   const errorId = useId()
   const [error, setError] = useState<string | null>(null)
-  const described = [hint ? hintId : undefined, error ? errorId : undefined]
+  const hints = [hint ?? []].flat()
+  const described = [hints.length > 0 ? hintId : undefined, error ? errorId : undefined]
     .filter(Boolean)
     .join(' ')
 
@@ -277,10 +280,14 @@ function Tick({ label, hint, checked, onSave }: TickProps): React.JSX.Element {
         />
         {label}
       </label>
-      {hint && (
-        <p id={hintId} className="setting-hint">
-          {hint}
-        </p>
+      {hints.length > 0 && (
+        <div id={hintId}>
+          {hints.map((text) => (
+            <p className="setting-hint" key={text}>
+              {text}
+            </p>
+          ))}
+        </div>
       )}
       {error && (
         <p id={errorId} role="alert" className="field-error">
@@ -705,6 +712,51 @@ function Video({ quality, onSave }: VideoProps): React.JSX.Element {
   )
 }
 
+const WINDOWS_DECIDES = 'Windows decides which: Settings > Apps > Default apps.'
+
+interface TorrentsProps {
+  open: boolean
+  onSave(patch: Partial<Settings>): Promise<void>
+}
+
+/** Whether Windows opens magnet links and torrent files with the app, and which of them another program has. */
+function Torrents({ open, onSave }: TorrentsProps): React.JSX.Element {
+  /** null until the main process has said who has them. It changes only with the switch. */
+  const [owners, setOwners] = useLiveStatus(
+    () => window.api.torrentLinkStatus(),
+    () => () => {}
+  )
+
+  async function save(on: boolean): Promise<void> {
+    await onSave({ openTorrentLinks: on })
+    window.api.torrentLinkStatus().then(setOwners, () => {})
+  }
+
+  const elsewhere: string[] = []
+  if (owners?.magnet === 'another program') {
+    elsewhere.push(`Another program opens magnet links on this PC. ${WINDOWS_DECIDES}`)
+  }
+  if (owners?.file === 'another program') {
+    elsewhere.push(`Another program opens .torrent files on this PC. ${WINDOWS_DECIDES}`)
+  }
+
+  return (
+    <Group
+      title="Torrents"
+      lead="While a torrent downloads, parts of it are sent to others, and they can see your internet address. Sending stops when the download is done."
+      icon={Magnet}
+      tone="tone-green"
+    >
+      <Tick
+        label="Open magnet links and .torrent files with this app"
+        hint={elsewhere}
+        checked={open}
+        onSave={save}
+      />
+    </Group>
+  )
+}
+
 // ---- The screen -------------------------------------------------------------
 
 export function SettingsScreen({
@@ -866,6 +918,8 @@ export function SettingsScreen({
         <BrowserLink />
 
         <Video quality={settings.videoQuality} onSave={onChange} />
+
+        <Torrents open={settings.openTorrentLinks} onSave={onChange} />
 
         <Group
           title="Folders by type"
