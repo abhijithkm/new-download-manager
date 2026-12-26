@@ -7,7 +7,8 @@ const EXE = 'C:\\Apps\\dm\\download-manager.exe'
 const COMMAND = '"C:\\Apps\\dm\\download-manager.exe" -- "%1"'
 /** From before the app was moved. */
 const OLD_COMMAND = '"C:\\Old\\download-manager.exe" -- "%1"'
-const OTHER_COMMAND = '"C:\\Other\\other.exe" "%1"'
+/** Another program's. It ends just as the app's does: only the name of the exe tells them apart. */
+const OTHER_COMMAND = '"C:\\Other\\other.exe" -- "%1"'
 
 const CLASSES = 'HKCU\\Software\\Classes'
 const MACHINE = 'HKLM\\Software\\Classes'
@@ -134,6 +135,8 @@ function registry(start: Keys, words = ENGLISH): Registry {
 
   return {
     run([verb, path, ...rest]) {
+      // "HKCR\" and "HKCR\\shell" are invalid names to reg.exe, and read just like "not there".
+      if (path.split('\\').includes('')) throw new Error('that is no name of a key')
       // Without /f reg.exe asks "are you sure" and waits for ever. HKCR is only ever read.
       if (verb !== 'query' && rest.pop() !== '/f') throw new Error('it would ask, and wait')
       if (verb !== 'query' && !path.startsWith('HKCU\\')) throw new Error("not the user's own")
@@ -284,6 +287,11 @@ describe('takes what nobody has', () => {
   it.each<[string, Keys]>([
     ['from a registry that holds only the key of the classes', {}],
     ['with a .torrent key that is there with nothing in it', { [DOT_TORRENT]: {} }],
+    ['with a .torrent key whose own value is set and empty', { [DOT_TORRENT]: { '': '' } }],
+    [
+      "with the owner's choices set and empty",
+      { [MAGNET_CHOICE]: { ProgId: '' }, [TORRENT_CHOICE]: { ProgId: '' } }
+    ],
     [
       'with the names of programs that are gone',
       {
@@ -565,6 +573,86 @@ describe('knows itself by its command', () => {
   })
 })
 
+// The name of the app's exe is a common one. By it alone a program may count as this app, but the
+// key all programs share is only changed or deleted when its command is what the app writes.
+describe('leaves the magnet key of another maker alone whose exe has the same name', () => {
+  it.each([
+    '"C:\\Vendor\\download-manager.exe" "%1"',
+    '"C:\\Vendor\\download-manager.exe"',
+    '"C:\\Vendor\\download-manager.exe" --open -- "%1"',
+    '"C:\\Vendor\\download-manager.exe" -- "%1" --quiet',
+    '"C:\\Vendor\\download-manager.exe" --"%1"',
+    // At the app's own place too: this is not how the app writes it.
+    '"C:\\Apps\\dm\\download-manager.exe" "%1"'
+  ])('%s', async (command) => {
+    // It lacks "URL Protocol", which the app would add to a key of its own.
+    const start = plus(NOTHING, {
+      [MAGNET]: { '': 'URL:Vendor', Info: 'theirs' },
+      [`${MAGNET}\\DefaultIcon`]: { '': 'C:\\Vendor\\link.ico' },
+      [`${MAGNET}\\shell\\open\\command`]: { '': command }
+    })
+    const r = rig(start)
+    expect(await r.links.apply(true)).toEqual(OURS)
+    expect(r.registry.all()).toEqual(registry(plus(start, choice(), TORRENT_LINK)).all())
+    expect((await r.links.apply(false)).magnet).toBe('this app')
+    expect(r.registry.all()).toMatchObject(registry(start).all())
+    expect(writesUnder(r, MAGNET)).toEqual([])
+  })
+})
+
+// HKCR shows the user's keys laid over the machine's. What the app writes is the user's, so
+// what it finds there decides, whatever the machine's keys say.
+describe("goes by the user's own keys where the machine's differ", () => {
+  const inMachine = (keys: Keys): Keys =>
+    Object.fromEntries(
+      Object.entries(keys).map(([path, values]) => [path.replace(CLASSES, MACHINE), values])
+    )
+
+  it("writes the choice when only the machine's classes are right", async () => {
+    const classes = Object.entries(choice()).filter(([path]) => path.startsWith(CLASSES))
+    const start = plus(NOTHING, inMachine(Object.fromEntries(classes)), {
+      [REGISTERED]: choice()[REGISTERED]
+    })
+    const r = rig(start)
+    await r.links.apply(true)
+    expect(r.registry.all()).toEqual(
+      registry(plus(start, choice(), magnetLink(), TORRENT_LINK)).all()
+    )
+  })
+
+  it("mends nothing for a magnet command that is only the machine's", async () => {
+    const r = rig(plus(NOTHING, inMachine(magnetLink(OLD_COMMAND))))
+    expect((await r.links.apply(true)).magnet).toBe('this app')
+    expect(writesUnder(r, MAGNET)).toEqual([])
+  })
+
+  it("adds the values its own magnet key lacks, also when the machine's has them", async () => {
+    const machine = { [`${MACHINE}\\magnet`]: { '': 'URL:Magnet', 'URL Protocol': '' } }
+    const cut = { [`${MAGNET}\\shell\\open\\command`]: { '': COMMAND } }
+    const r = rig(plus(NOTHING, choice(), machine, cut))
+    await r.links.apply(true)
+    expect(r.registry.all()).toEqual(
+      registry(plus(NOTHING, choice(), machine, magnetLink(), TORRENT_LINK)).all()
+    )
+  })
+
+  it("deletes no magnet key for a command that is only the machine's", async () => {
+    const start = plus(NOTHING, inMachine(magnetLink()), { [MAGNET]: { Info: 'theirs' } })
+    const r = rig(start)
+    await r.links.apply(false)
+    expect(writesUnder(r, MAGNET)).toEqual([])
+    expect(r.registry.all()).toEqual(registry(start).all())
+  })
+
+  it("deletes no value of .torrent for one that is only the machine's", async () => {
+    const start = plus(NOTHING, inMachine(TORRENT_LINK), { [DOT_TORRENT]: { Info: 'theirs' } })
+    const r = rig(start)
+    await r.links.apply(false)
+    expect(writesUnder(r, DOT_TORRENT)).toEqual([])
+    expect(r.registry.all()).toEqual(registry(start).all())
+  })
+})
+
 describe("gives back only what is the app's", () => {
   /** Other programs' things, as close as can be to everything the app writes. */
   const NEIGHBOURS = plus(NOTHING, {
@@ -668,6 +756,13 @@ describe('writes its command again when the exe has moved', () => {
     expect(writesUnder(r, MAGNET)).toHaveLength(1)
   })
 
+  it.each([MAGNET_CLASS, TORRENT_CLASS])('under %s alone', async (name) => {
+    const whole = plus(NOTHING, choice(), magnetLink(), TORRENT_LINK)
+    const r = rig(plus(whole, { [`${name}\\shell\\open\\command`]: { '': OLD_COMMAND } }))
+    await r.links.apply(true)
+    expect(r.registry.all()).toEqual(registry(whole).all())
+  })
+
   it('but not for a path that differs only in its capitals', async () => {
     const whole = plus(
       NOTHING,
@@ -728,29 +823,62 @@ describe('reads a value whatever Windows calls it', () => {
 
 describe('finishes a choice that was cut off', () => {
   const NAME = 'Abhijithkm.DownloadManager'
+  const WHOLE = plus(NOTHING, choice(), magnetLink(), TORRENT_LINK)
+  /** Everything is there, from before the exe moved. */
+  const MOVED = plus(NOTHING, choice(OLD_COMMAND), magnetLink(OLD_COMMAND), TORRENT_LINK)
 
-  it.each(Array.from({ length: ALL_WRITES }, (_, n) => n))('after %i writes', async (whole) => {
+  /** Applies over it until that many writes are done. From the next on nothing answers any more. */
+  async function cutOff(start: Keys, whole: number): Promise<Registry> {
     let writes = 0
     let gone = false
-    const cut = rig(NOTHING, {
+    const cut = rig(start, {
       answer: (args) => {
-        // From that write on nothing answers any more, as when the app was ended.
         if (isWrite(args) && writes++ === whole) gone = true
         return gone ? NOT_RUN : undefined
       }
     })
     await cut.links.apply(true)
     expect(gone).toBe(true)
+    return cut.registry
+  }
+
+  it.each(Array.from({ length: ALL_WRITES }, (_, n) => n))('after %i writes', async (whole) => {
+    const within = await cutOff(NOTHING, whole)
     // Windows is told of the app only when everything else of the choice is there.
-    const left = cut.registry.all()
+    const left = within.all()
     if (left[REGISTERED]?.[NAME]) expect(left).toMatchObject(registry(choice()).all())
     else expect(whole).toBeLessThan(CHOICE_WRITES)
 
-    const next = rig(cut.registry)
-    expect(await next.links.apply(true)).toEqual(OURS)
-    expect(next.registry.all()).toEqual(
-      registry(plus(NOTHING, choice(), magnetLink(), TORRENT_LINK)).all()
-    )
+    expect(await rig(within).links.apply(true)).toEqual(OURS)
+    expect(within.all()).toEqual(registry(WHOLE).all())
+  })
+
+  // The whole choice again, and the command under magnet.
+  it.each(Array.from({ length: CHOICE_WRITES + 1 }, (_, n) => n))(
+    'after %i writes, when the exe had moved',
+    async (whole) => {
+      const within = await cutOff(MOVED, whole)
+      expect(await rig(within).links.apply(true)).toEqual(OURS)
+      expect(within.all()).toEqual(registry(WHOLE).all())
+    }
+  )
+
+  it.each([
+    `${MAGNET_CLASS}\\shell\\open\\command`,
+    `${TORRENT_CLASS}\\shell\\open\\command`,
+    REGISTERED
+  ])('also when it could not find out how the choice stands: %s', async (key) => {
+    const r = rig(NOTHING, {
+      answer: (args) => (!isWrite(args) && args[1] === key ? NOT_RUN : undefined)
+    })
+    await r.links.apply(true)
+    expect(r.registry.all()).toEqual(registry(WHOLE).all())
+  })
+
+  it("and gives the app's own magnet key its name where that is set and empty", async () => {
+    const r = rig(plus(WHOLE, { [MAGNET]: { '': '' } }))
+    await r.links.apply(true)
+    expect(r.registry.all()).toEqual(registry(WHOLE).all())
   })
 
   it.each(Array.from({ length: CHOICE_WRITES - 1 }, (_, n) => n))(
@@ -763,9 +891,7 @@ describe('finishes a choice that was cut off', () => {
       expect(await r.links.apply(true)).toEqual(NOBODYS)
       expect(r.registry.all()[REGISTERED]?.[NAME]).toBeUndefined()
       expect(await r.links.apply(true)).toEqual(OURS)
-      expect(r.registry.all()).toEqual(
-        registry(plus(NOTHING, choice(), magnetLink(), TORRENT_LINK)).all()
-      )
+      expect(r.registry.all()).toEqual(registry(WHOLE).all())
     }
   )
 })

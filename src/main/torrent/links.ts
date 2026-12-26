@@ -61,6 +61,12 @@ const TORRENT_CHOICE =
 /** Below a class: the command that opens it. */
 const COMMAND = '\\shell\\open\\command'
 
+/**
+ * What the app writes after its own quoted path in such a command. What follows "--" is never
+ * read as a switch, whatever a web page put into its link.
+ */
+const COMMAND_END = ' -- "%1"'
+
 /** A value to write: its key, its name (null is the key's own value) and its text. */
 type Entry = [key: string, name: string | null, text: string]
 
@@ -79,8 +85,7 @@ function valuesIn(out: string): { name: string; type: string; text: string }[] {
 
 export function createTorrentLinks(deps: TorrentLinksDeps): TorrentLinks {
   const exeName = win32.basename(deps.exe).toLowerCase()
-  // What follows "--" is never read as a switch, whatever a web page put into its link.
-  const command = `"${deps.exe}" -- "%1"`
+  const command = `"${deps.exe}"${COMMAND_END}`
 
   /**
    * What makes a key open magnet links. The command first: cut off before it, the key would
@@ -144,10 +149,21 @@ export function createTorrentLinks(deps: TorrentLinksDeps): TorrentLinks {
     return ran && ok
   }
 
-  /** A quoted path to an exe of the app's name, here or at an older place, whatever follows it. */
+  /**
+   * A quoted path to an exe of the app's name, here or at an older place, whatever follows it.
+   * Enough to say who has a link, and no more: another maker's exe can have that name too.
+   */
   function isOurs(found: string | null): boolean {
     const path = /^"([^"]+)"/.exec(found ?? '')
     return path !== null && win32.basename(path[1]).toLowerCase() === exeName
+  }
+
+  /**
+   * Such a path, and after it exactly what the app writes. The key all programs share is
+   * changed or deleted only for this: a class Windows made or another maker's ends otherwise.
+   */
+  function isOurWriting(found: string | null): boolean {
+    return isOurs(found) && found?.replace(/^"[^"]+"/, '') === COMMAND_END
   }
 
   /** Windows paths do not tell capitals from small letters. */
@@ -220,8 +236,9 @@ export function createTorrentLinks(deps: TorrentLinksDeps): TorrentLinks {
   /** The app's own magnet link: a command from an older place, and what a cut-off left out. */
   async function mendMagnetLink(): Promise<void> {
     const found = await read(`${MAGNET_LINK}${COMMAND}`)
-    // The app can have the links through the owner's choice while this key is another program's.
-    if (!isOurs(found)) return
+    // The app can have the links through the owner's choice, or seem to have them through the
+    // name of an exe, while this key is another program's.
+    if (!isOurWriting(found)) return
     const [itsCommand, itsName, itsProtocol] = magnetKey(MAGNET_LINK)
     if (!isRight(found)) await write([itsCommand])
     if ((await read(MAGNET_LINK)) === null) await write([itsName])
@@ -244,7 +261,7 @@ export function createTorrentLinks(deps: TorrentLinksDeps): TorrentLinks {
     // The two shared keys, and only on a clear answer that the app is what stands in them.
     if (await answers()) {
       const magnet = await read(`${MAGNET_LINK}${COMMAND}`).catch(() => null)
-      if (isOurs(magnet)) await reg(['delete', MAGNET_LINK, '/f'])
+      if (isOurWriting(magnet)) await reg(['delete', MAGNET_LINK, '/f'])
       const torrent = await read(TORRENT_LINK).catch(() => null)
       // Its own value and no more: the key can hold other programs' entries.
       if (torrent === TORRENT_CLASS) await reg(['delete', TORRENT_LINK, '/ve', '/f'])
