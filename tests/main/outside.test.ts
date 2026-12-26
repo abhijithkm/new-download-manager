@@ -148,11 +148,19 @@ describe('handoverFrom', () => {
     'C:\\a\\x"y.torrent',
     'C:\\a\\b.txt:x.torrent',
     'C:\\a\\x\ny.torrent',
-    pathOf(261)
+    `\\\\server\\share${pathOf(261).slice(2)}`
   ])('refuses a torrent file at %j', (path) => {
     const refused = { kind: 'refused', text: path, reason: NOT_ON_A_DRIVE }
     expect(handoverFrom(['app.exe', '--', path])).toEqual(refused)
     expect(handoverFrom(['app.exe', path])).toEqual(refused)
+  })
+
+  it('says of a path on a drive that is too long just that, and another way', () => {
+    expect(handoverFrom(['app.exe', '--', pathOf(261)])).toEqual({
+      kind: 'refused',
+      text: pathOf(261),
+      reason: 'The path of this torrent file is too long. Use Add URL and Open a .torrent file.'
+    })
   })
 
   it.each([

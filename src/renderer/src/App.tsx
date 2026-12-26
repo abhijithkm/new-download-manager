@@ -376,6 +376,7 @@ function App(): React.JSX.Element {
         <RestartDialog
           fileName={restarting.fileName}
           finished={restarting.status === 'done'}
+          isTorrent={restarting.torrentHash !== null}
           onConfirm={() => {
             const id = restarting.id
             setRestarting(null)

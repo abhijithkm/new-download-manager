@@ -833,9 +833,9 @@ describe('torrents', () => {
 
   it.each<[string, TorrentLinkStatus | null]>([
     ['could not be found out', { magnet: 'unknown', file: 'unknown' }],
-    ['is this app or nobody', { magnet: 'this app', file: 'nobody' }],
+    ['is this app', { magnet: 'this app', file: 'this app' }],
     ['cannot be asked', null]
-  ])('says nothing about another program when who has the links %s', async (_name, found) => {
+  ])('says nothing about it when who has the links %s', async (_name, found) => {
     const torrents = found ?? Promise.reject(new Error('No handler registered'))
     const { api } = show({ torrents })
     await act(async () => {})
@@ -844,6 +844,34 @@ describe('torrents', () => {
       expect(screen.queryByText(line)).toBeNull()
     }
     expect(box()).not.toHaveAccessibleDescription()
+  })
+
+  // The app takes what nobody has. Where nobody has it all the same, that did not work.
+  it.each<[string, TorrentLinkStatus]>([
+    ['magnet links or .torrent files', { magnet: 'nobody', file: 'nobody' }],
+    ['magnet links', { magnet: 'nobody', file: 'this app' }],
+    ['.torrent files', { magnet: 'unknown', file: 'nobody' }]
+  ])('says so when nobody opens %s although the switch is on', async (what, torrents) => {
+    const { saved } = show({ torrents })
+    const line = `No program opens ${what} on this PC. To try again, switch this off and on.`
+    expect(await within(group()).findByText(line)).toBeVisible()
+    expect(box()).toHaveAccessibleDescription(line)
+    saved({ openTorrentLinks: false })
+    expect(screen.queryByText(line)).toBeNull()
+  })
+
+  it('does not say so while the app is still taking them', async () => {
+    const nobody: TorrentLinkStatus = { magnet: 'nobody', file: 'nobody' }
+    const { api, saved } = show({ torrents: nobody, settings: { openTorrentLinks: false } })
+    await act(async () => {})
+    let answer: (status: TorrentLinkStatus) => void = () => {}
+    api.torrentLinkStatus.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    await user.click(box())
+    saved({ openTorrentLinks: true })
+    expect(box()).toBeChecked()
+    expect(box()).not.toHaveAccessibleDescription()
+    await act(async () => answer(nobody))
+    expect(screen.getByText(/^No program opens/)).toBeVisible()
   })
 
   it('saves the switch and asks again how it stands', async () => {

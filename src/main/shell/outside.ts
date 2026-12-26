@@ -16,6 +16,9 @@ const PATH_ON_A_DRIVE = /^[a-z]:\\[^:<>"|?*\u0000-\u001f\u007f]*$/i
 const NOT_ADDED = 'Download not added'
 const NO_MAGNET = 'This magnet link cannot be used'
 const NOT_ON_A_DRIVE = 'This torrent file is not on a drive of this PC'
+/** With the names of the two buttons that lead to the same file. */
+const PATH_TOO_LONG =
+  'The path of this torrent file is too long. Use Add URL and Open a .torrent file.'
 
 /** What the app was handed on its command line. */
 export type Handover =
@@ -46,9 +49,10 @@ function handoverOf(text: string): Handover | null {
   if (!TORRENT_FILE.test(text)) return null
   // A path to another computer is not even looked at: Windows would greet that computer
   // with the owner's name and a proof of the password.
-  return text.length <= MAX_PATH_LENGTH && PATH_ON_A_DRIVE.test(text)
+  if (!PATH_ON_A_DRIVE.test(text)) return { kind: 'refused', text, reason: NOT_ON_A_DRIVE }
+  return text.length <= MAX_PATH_LENGTH
     ? { kind: 'torrentFile', text }
-    : { kind: 'refused', text, reason: NOT_ON_A_DRIVE }
+    : { kind: 'refused', text, reason: PATH_TOO_LONG }
 }
 
 /**

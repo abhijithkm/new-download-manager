@@ -1715,6 +1715,14 @@ describe('the row menu', () => {
       expect(api.restart).toHaveBeenCalledWith([4])
     })
 
+    // Its folder can hold files of the owner's too, and those stay.
+    it('and speaks of its files when it is done', async () => {
+      await restart({ status: 'done', torrentStarted: true, doneBytes: 1000 })
+      expect(screen.getByRole('dialog')).toHaveTextContent(
+        'The files of Harbour are deleted from disk and downloaded again from zero.'
+      )
+    })
+
     it('at once when it never began', async () => {
       const api = await restart({ status: 'queued', torrentStarted: false })
       expect(screen.queryByRole('dialog')).toBeNull()

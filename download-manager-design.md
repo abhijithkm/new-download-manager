@@ -1336,8 +1336,11 @@ Same card style as the main window. Groups:
   writes). Where another program has one of the two, the line under the
   switch says "Another program opens magnet links on this PC." or "Another
   program opens .torrent files on this PC.", each with "Windows decides
-  which: Settings > Apps > Default apps." When the app could not find out, it
-  says nothing.
+  which: Settings > Apps > Default apps." Where nobody has them although the
+  switch is on, the registry could not be written, and the line says "No
+  program opens magnet links or .torrent files on this PC. To try again,
+  switch this off and on.", or names the one of the two that is meant. When
+  the app could not find out, it says nothing.
 - Browser link: for each of Chrome, Edge and Brave one of "Connected", "Not
   connected" (linked, but the browser is closed or has no extension loaded)
   and "Not linked" (the registry value is missing or names another copy);
@@ -1522,8 +1525,9 @@ Torrents, as built (calls):
   another computer (`\\server\share`) is not even looked at, because Windows
   would greet that computer with the owner's name and a proof of the
   password; the notification says "This torrent file is not on a drive of
-  this PC". A refused link or path is not repeated in the notification.
-  Known limit: a drive letter can stand for a network drive.
+  this PC". Of a longer path on a drive it says "The path of this torrent file
+  is too long. Use Add URL and Open a .torrent file." A refused link or path is
+  not repeated in the notification. Known limit: a drive letter can stand for a network drive.
 - The registry. Everything is written for the current user, by `reg.exe`,
   and only by the installed app with its usual profile. The app makes itself
   a choice that Windows offers under Default apps, which takes nothing from
@@ -1718,8 +1722,9 @@ As built for torrents (calls):
   for this app (5000 at most)", "This torrent is in a newer format this app
   cannot use", "This torrent has file names this app cannot use", "The path
   of the Torrents folder is too long for this torrent", "This torrent file
-  is not on a drive of this PC", "Could not read the torrent file", "Could
-  not save the torrent file", "This torrent is already in the list" and
+  is not on a drive of this PC", "The path of this torrent file is too long.
+  Use Add URL and Open a .torrent file.", "Could not read the torrent file",
+  "Could not save the torrent file", "This torrent is already in the list" and
   "This torrent cannot be downloaded". A torrent file a browser offers that
   is refused goes on as a download of the file itself (section 7.7).
 - A magnet link: "This magnet link cannot be used", "Nobody who has this

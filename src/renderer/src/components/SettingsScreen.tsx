@@ -736,25 +736,44 @@ interface TorrentsProps {
   onSave(patch: Partial<Settings>): Promise<void>
 }
 
-/** Whether Windows opens magnet links and torrent files with the app, and which of them another program has. */
+/** Whether Windows opens magnet links and torrent files with the app, and which of them it does not open with it. */
 function Torrents({ open, onSave }: TorrentsProps): React.JSX.Element {
   /** null until the main process has said who has them. It changes only with the switch. */
   const [owners, setOwners] = useLiveStatus(
     () => window.api.torrentLinkStatus(),
     () => () => {}
   )
+  /** How the switch stood when they were asked for. */
+  const [askedWhenOn, setAskedWhenOn] = useState(open)
 
   async function save(on: boolean): Promise<void> {
     await onSave({ openTorrentLinks: on })
-    window.api.torrentLinkStatus().then(setOwners, () => {})
+    window.api.torrentLinkStatus().then(
+      (next) => {
+        setOwners(next)
+        setAskedWhenOn(on)
+      },
+      () => {}
+    )
   }
 
-  const elsewhere: string[] = []
+  const lines: string[] = []
   if (owners?.magnet === 'another program') {
-    elsewhere.push(`Another program opens magnet links on this PC. ${WINDOWS_DECIDES}`)
+    lines.push(`Another program opens magnet links on this PC. ${WINDOWS_DECIDES}`)
   }
   if (owners?.file === 'another program') {
-    elsewhere.push(`Another program opens .torrent files on this PC. ${WINDOWS_DECIDES}`)
+    lines.push(`Another program opens .torrent files on this PC. ${WINDOWS_DECIDES}`)
+  }
+  // With the switch on the app takes what nobody has. Where nobody has it all the same, the
+  // registry could not be written.
+  if (open && askedWhenOn) {
+    const nobodys = [
+      ...(owners?.magnet === 'nobody' ? ['magnet links'] : []),
+      ...(owners?.file === 'nobody' ? ['.torrent files'] : [])
+    ].join(' or ')
+    if (nobodys !== '') {
+      lines.push(`No program opens ${nobodys} on this PC. To try again, switch this off and on.`)
+    }
   }
 
   return (
@@ -766,7 +785,7 @@ function Torrents({ open, onSave }: TorrentsProps): React.JSX.Element {
     >
       <Tick
         label="Open magnet links and .torrent files with this app"
-        hint={elsewhere}
+        hint={lines}
         checked={open}
         onSave={save}
       />
