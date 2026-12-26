@@ -2952,6 +2952,23 @@ describe('torrents', () => {
       expect(refused.m.list()[0]).toMatchObject({ status: 'failed', error: REFUSED })
     })
 
+    // By the hash the engine knows what in the torrent's folder is this torrent's.
+    it('names its hash to the engine, and a plain download names none', async () => {
+      const rig = await running()
+      await rig.m.addUrl('https://h/a.zip')
+      const asked = vi.spyOn(rig.engine, 'hasLeftovers')
+      const discarded = vi.spyOn(rig.engine, 'discard')
+      await rig.m.restart(rig.m.list().map((row) => row.id))
+      for (const { mock } of [asked, discarded]) {
+        // The two rows start again side by side, in no fixed order.
+        const named = mock.calls.map(([file]) => [file.fileName, file.torrentHash]).sort()
+        expect(named).toEqual([
+          ['Harbour', H],
+          ['a.zip', null]
+        ])
+      }
+    })
+
     it('asks for the layout when it starts a job, not when it resumes one', async () => {
       const rig = await running()
       await rig.m.pause([rig.id])

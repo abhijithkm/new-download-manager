@@ -192,7 +192,7 @@ function fullPath(row: DownloadRow): string {
 }
 
 function jobFile(row: DownloadRow): JobFile {
-  return { folder: row.folder, fileName: row.fileName }
+  return { folder: row.folder, fileName: row.fileName, torrentHash: row.torrentHash }
 }
 
 function isTorrent(row: DownloadRow): boolean {
