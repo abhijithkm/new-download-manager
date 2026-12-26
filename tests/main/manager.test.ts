@@ -3173,8 +3173,31 @@ describe('torrents', () => {
         await cancel(jobId)
         await lag()
       }
-      rig.files.markFromInternet.mockImplementation(lag)
+      // Each mark takes a turn at least, so that progress comes while a torrent gets its marks.
+      rig.files.markFromInternet.mockImplementation(async () => {
+        await settle()
+        await lag()
+      })
       rig.files.remove.mockImplementation(lag)
+
+      const runningJobs = (): string[] =>
+        [...engine.jobs].filter(([, state]) => state === 'runs').map(([jobId]) => jobId)
+
+      /**
+       * Nobody clicks any more, and the downloads go on. Whether the marks come to an end: each
+       * round of them asks for the layout, and one that is cut off makes way for another.
+       */
+      const marksEnd = async (): Promise<boolean> => {
+        let turnsWithout = 0
+        for (let turn = 0; turn < 150; turn++) {
+          const asked = rig.layout.mock.calls.length
+          for (const jobId of runningJobs()) progress(rig, jobId, Math.floor(random() * 700))
+          await settle()
+          turnsWithout = rig.layout.mock.calls.length === asked ? turnsWithout + 1 : 0
+          if (turnsWithout === 15) return true
+        }
+        return false
+      }
 
       const calls: Promise<unknown>[] = []
       const click = (): void => {
@@ -3182,6 +3205,8 @@ describe('torrents', () => {
         if (!row) return
         const what = pick<Click>(['pause', 'pause', 'resume', 'resume', 'retry', 'restart'])
         calls.push(m[what]([row.id]))
+        // A double click on the button that pauses and resumes.
+        if (what === 'pause' && random() < 0.4) calls.push(m.resume([row.id]))
       }
       const add = (): void => {
         const torrent = pick([HARBOUR, FILM, null])
@@ -3190,7 +3215,7 @@ describe('torrents', () => {
       add()
       for (let step = 1; step <= 40; step++) {
         const what = random()
-        const job = pick([...engine.jobs].filter(([, state]) => state === 'runs'))?.[0]
+        const job = pick(runningJobs())
         if (what < 0.12) add()
         else if (what < 0.6) click()
         else if (what < 0.68) {
@@ -3208,9 +3233,10 @@ describe('torrents', () => {
         else if (job) engine.emit({ type: 'done', jobId: job, filePath: 'x' })
         await lag()
         if (step % 8 !== 0) continue
+        const bad = (await marksEnd()) ? [] : ['marks are begun again and again']
         await Promise.all(calls.splice(0))
         await quiet()
-        const bad = untrue(rig)
+        bad.push(...untrue(rig))
         if (bad.length > 0) return bad.map((what) => `order ${seed}, step ${step}: ${what}`)
       }
       return []
@@ -3432,6 +3458,34 @@ describe('torrents', () => {
         expect(rig.log).toEqual(each('mark', many))
       })
 
+      it('and come to an end when progress falls between a double click and its pause', async () => {
+        const rig = await runningMany()
+        const { pause } = rig.engine
+        // The engine takes a moment to pause, and its job runs on until then.
+        rig.engine.pause = async (jobId) => {
+          await settle()
+          await pause(jobId)
+        }
+        let count = 0
+        rig.files.markFromInternet.mockImplementation(async (file) => {
+          rig.log.push(`mark:${file}`)
+          // Twenty more while the marks are put on. Without a limit a fault would never end.
+          if (++count % 200 === 0 && count <= 4000) progress(rig, 'job-1', 1000 + count)
+        })
+        rig.layout.mockClear()
+        const clicks = [rig.m.pause([rig.id]), rig.m.resume([rig.id])]
+        progress(rig, 'job-1', 1000)
+        await Promise.all(clicks)
+        await settle()
+        expect(count).toBe(5000)
+        expect(rig.log).toEqual(['pause:job-1', 'resume:job-1', ...each('mark', many)])
+        // Once for the marks of the pause, which gave way to the resume, and once for these.
+        expect(rig.layout).toHaveBeenCalledTimes(2)
+        progress(rig, 'job-1', 9000)
+        await settle()
+        expect(count).toBe(5000)
+      })
+
       it('nor a resume that comes at once with the pause', async () => {
         const rig = await runningMany()
         progress(rig, 'job-1', 1000)
@@ -3456,6 +3510,34 @@ describe('torrents', () => {
         progress(rig, 'job-1', 2000)
         await settle()
         expect(rig.log).toHaveLength(1 + 5000 + 1)
+      })
+
+      it('and what was cut short is not owed any more once the layout cannot be had', async () => {
+        const rig = await runningMany()
+        progress(rig, 'job-1', 1000)
+        await settle()
+        await Promise.all([rig.m.pause([rig.id]), rig.m.resume([rig.id])])
+        rig.layout.mockRejectedValue(new Error(GONE))
+        await rig.m.pause([rig.id])
+        await rig.m.resume([rig.id])
+        rig.layout.mockClear()
+        progress(rig, 'job-1', 2000)
+        await settle()
+        expect(rig.layout).not.toHaveBeenCalled()
+      })
+
+      it('and are put on once after a restart, whatever the end of the download left', async () => {
+        const rig = await atSecondMark((r) => {
+          r.engine.emit({ type: 'done', jobId: 'job-1', filePath: place })
+        })
+        await rig.m.restart([rig.id])
+        let count = 0
+        rig.files.markFromInternet.mockImplementation(async () => {
+          if (++count % 200 === 0 && count <= 4000) progress(rig, 'job-2', 1000 + count)
+        })
+        progress(rig, 'job-2', 1000)
+        await settle()
+        expect(count).toBe(5000)
       })
 
       it('nor a Retry behind those of a failure', async () => {

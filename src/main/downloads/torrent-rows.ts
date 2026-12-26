@@ -175,11 +175,13 @@ export function createTorrentRows(host: TorrentHost): TorrentRows {
         // A drive that cannot hold the mark is no reason to stop.
       }
     }
-    marksOwed.delete(row.id)
   }
 
   async function markAll(row: DownloadRow, newerWaits: () => boolean): Promise<void> {
     if (!files.markFromInternet || !row.torrentStarted) return
+    // This round makes good what was owed. Were it owed until the round is through, the next
+    // progress would bring another round, which cuts this one short, and so on without end.
+    marksOwed.delete(row.id)
     const layout = await layoutOrNull(row)
     if (!layout) return
     await putMarks(row, host.isFinished(row) ? layout.chosen : layout.all, newerWaits)
