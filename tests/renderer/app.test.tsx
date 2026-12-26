@@ -1004,6 +1004,18 @@ describe('choosing the files of a torrent', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
+  it('ticks two files one by one whose cut paths are the same', async () => {
+    const { api } = renderApp([])
+    const files = [1, 2, 3].map((n) => ({ n, path: 'film.mkv', bytes: 1024 * n }))
+    api.addUrl.mockResolvedValue({ ok: false, message: '', torrent: { ...HARBOUR, files } })
+    await add(LINK)
+    await filesStep()
+    await user.click(screen.getAllByRole('checkbox', { name: 'film.mkv' })[1])
+    expect(screen.getByText('2 of 3 files · 4 KB')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 3], false)
+  })
+
   it('names the files in their own order, however they were ticked', async () => {
     const api = await askForFiles()
     await user.click(screen.getByRole('checkbox', { name: 'readme.txt' }))

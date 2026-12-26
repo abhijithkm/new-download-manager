@@ -43,16 +43,23 @@ function cleanedOrNull(raw: string): string | null {
   return name === '' ? null : apartFromDevices(name)
 }
 
+/** The first max characters of a text, without half a character at the end. */
+export function startOf(text: string, max: number): string {
+  // The first half of a character whose second half is cut off.
+  return text.slice(0, max).replace(/[\ud800-\udbff]$/, '')
+}
+
+/** The ending of a name, with its full stop, or '' when it has none. */
+export function endingOf(name: string): string {
+  const found = path.extname(name)
+  return found.length > MAX_ENDING_LENGTH ? '' : found
+}
+
 /** What cutName does, or null when the cut leaves nothing usable. */
 function cutOrNull(name: string, max: number, hasEnding: boolean): string | null {
   if (name.length <= max) return name
-  const found = hasEnding ? path.extname(name) : ''
-  const ending = found.length > MAX_ENDING_LENGTH ? '' : found
-  const start = name
-    .slice(0, max - ending.length)
-    // The first half of a character whose second half is cut off.
-    .replace(/[\ud800-\udbff]$/, '')
-  const kept = withoutLooseEnd(start)
+  const ending = hasEnding ? endingOf(name) : ''
+  const kept = withoutLooseEnd(startOf(name, max - ending.length))
   if (kept === '') return null
   // The sign before a device's name can make it too long again. Then one more character goes.
   return cutOrNull(apartFromDevices(kept + ending), max, hasEnding)

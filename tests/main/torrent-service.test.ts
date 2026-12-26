@@ -62,6 +62,20 @@ const HARBOUR_FILES = [
 const LINK = magnetFor(HARBOUR.hash, 'Harbour')
 /** Another one, of a single file. */
 const PIER = makeTorrent('pier.mkv', Buffer.alloc(500))
+/** A character that takes the place of two. */
+const FILM = '\u{1F3AC}'
+/** Names without end, of which two differ only at the very end. */
+const ENDLESS = makeTorrent(
+  't'.repeat(100_000),
+  [1, 2].map((n) => ({
+    parts: ['d'.repeat(100_000), `${'n'.repeat(100_000)}${n}.mkv`],
+    data: Buffer.alloc(n * 1000)
+  }))
+)
+const ENDLESS_OFFER = {
+  name: 't'.repeat(300),
+  files: [1, 2].map((n) => ({ n, path: `${'n'.repeat(296)}.mkv`, bytes: n * 1000 }))
+}
 
 /** What the app keeps of a torrent. */
 function keptBytes(torrent: MadeTorrent): Buffer {
@@ -259,6 +273,46 @@ describe('fromFile', () => {
     })
   })
 
+  it('hands on no name without end, and tells files apart that then look alike', async () => {
+    const { service } = rig()
+    const look = await service.fromFile(await onDisk(ENDLESS.bytes))
+    expect(look).toMatchObject({ ok: true, offer: ENDLESS_OFFER })
+    expect(service.resolve(idOf(look), [2])).toMatchObject({
+      ok: true,
+      torrent: { select: '2', bytes: 2000 }
+    })
+  })
+
+  it.each<[what: string, parts: string[], shown: string]>([
+    ['nothing of 300 characters', ['f'.repeat(291), 'film.mkv'], `${'f'.repeat(291)}/film.mkv`],
+    [
+      'the folders first',
+      ['Season 1', 'f'.repeat(400), 'film.mkv'],
+      `Season 1/${'f'.repeat(282)}/film.mkv`
+    ],
+    [
+      'folders not through a character',
+      [FILM.repeat(200), 'film.mkv'],
+      `${FILM.repeat(145)}/film.mkv`
+    ],
+    ['folders there is no room for', ['sub', `${'n'.repeat(295)}.mkv`], `${'n'.repeat(295)}.mkv`],
+    ['the name and not its ending', ['sub', `${'n'.repeat(400)}.mkv`], `${'n'.repeat(296)}.mkv`],
+    [
+      'a name not through a character',
+      ['sub', `a${FILM.repeat(200)}.mkv`],
+      `a${FILM.repeat(147)}.mkv`
+    ],
+    ['what only looks like an ending', [`a.${'b'.repeat(400)}`], `a.${'b'.repeat(298)}`],
+    ['the space before an ending', [`${' '.repeat(400)}.exe`], `${' '.repeat(296)}.exe`],
+    ['nothing that signs of direction made long', [`sub${'\u202E'.repeat(400)}`, 'a'], 'sub/a']
+  ])('of a long path cuts %s', async (_, parts, shown) => {
+    const { service } = rig()
+    const torrent = makeTorrent('Harbour', [{ parts, data: Buffer.alloc(1) }])
+    expect(await service.fromFile(await onDisk(torrent.bytes))).toMatchObject({
+      offer: { files: [{ n: 1, path: shown, bytes: 1 }] }
+    })
+  })
+
   it('says so when the file cannot be kept, and leaves the one that is there as it was', async () => {
     const { service } = rig()
     await putKept(HARBOUR.hash, 'what was there')
@@ -361,6 +415,14 @@ describe('fromMagnet', () => {
     expect(await look).toMatchObject({ ok: true, offer: { name: 'Harbour', files: HARBOUR_FILES } })
     expect(service.resolve(idOf(await look), [1]).ok).toBe(true)
     expect(await readFile(keptPath(HARBOUR.hash))).toEqual(keptBytes(HARBOUR))
+  })
+
+  it('hands on no name without end', async () => {
+    const { service, searches } = rig()
+    const look = service.fromMagnet(magnetFor(ENDLESS.hash, 'Harbour'))
+    await until(() => searches.length === 1)
+    searches[0].resolve(ENDLESS.bytes)
+    expect(await look).toMatchObject({ ok: true, offer: ENDLESS_OFFER })
   })
 
   it('gives up after two minutes', async () => {

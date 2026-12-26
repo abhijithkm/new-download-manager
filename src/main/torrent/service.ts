@@ -11,7 +11,7 @@ import {
 } from '../downloads/manager'
 import { TORRENT_REFUSED } from '../downloads/torrent-rows'
 import type { TorrentSearch } from '../engine/aria2/engine'
-import { cleanFileName, withoutDirectionSigns } from '../files/names'
+import { cleanFileName, endingOf, startOf, withoutDirectionSigns } from '../files/names'
 import type { fetchSmall, ProbeResult } from '../net/probe'
 import { numbersOf, placesOf, selectWords, topNameOf } from './layout'
 import {
@@ -74,7 +74,8 @@ const BROWSER_FETCH_MS = 3000
 /** An offer can be chosen from for this long. */
 const OFFER_LIFE_MS = 30 * 60_000
 const OFFERS_KEPT = 20
-const MAX_SHOWN_NAME = 300
+/** Characters of a torrent's name, and of the way to each of its files, that the window gets. */
+const MAX_SHOWN = 300
 /** How often, and how far apart, a file is tried that another program holds. */
 const HELD_TRIES = 20
 const HELD_WAIT_MS = 50
@@ -164,12 +165,25 @@ async function patiently<T>(work: () => Promise<T>): Promise<T> {
 }
 
 function shownName(meta: TorrentMeta): string {
-  return (
-    withoutDirectionSigns(meta.name)
-      .slice(0, MAX_SHOWN_NAME)
-      // The first half of a character whose second half is cut off.
-      .replace(/[\ud800-\udbff]$/, '')
-  )
+  return startOf(withoutDirectionSigns(meta.name), MAX_SHOWN)
+}
+
+/**
+ * The way to a file, for the window. One name can have millions of characters, and to draw them
+ * holds the window up for a minute. The folders are cut first, and of the file's name what
+ * stands before its ending. Two files can read the same then: the window tells them apart by
+ * their numbers.
+ */
+function shownPath({ parts }: TorrentFile): string {
+  const whole = withoutDirectionSigns(parts.join('/'))
+  if (whole.length <= MAX_SHOWN) return whole
+  const file = whole.slice(whole.lastIndexOf('/') + 1)
+  if (file.length > MAX_SHOWN) {
+    const ending = endingOf(file)
+    return startOf(file, MAX_SHOWN - ending.length) + ending
+  }
+  const roomForFolders = MAX_SHOWN - file.length - 1
+  return roomForFolders < 1 ? file : `${startOf(whole, roomForFolders)}/${file}`
 }
 
 /**
@@ -259,8 +273,8 @@ export function createTorrentService(deps: {
   }
 
   function offerOf(meta: TorrentMeta): TorrentOffer {
-    const files = meta.files.flatMap(({ parts, bytes, padding }, at) =>
-      padding ? [] : [{ n: at + 1, path: withoutDirectionSigns(parts.join('/')), bytes }]
+    const files = meta.files.flatMap((file, at) =>
+      file.padding ? [] : [{ n: at + 1, path: shownPath(file), bytes: file.bytes }]
     )
     const offer: TorrentOffer = { id: ++lastId, name: shownName(meta), files }
     offers = [

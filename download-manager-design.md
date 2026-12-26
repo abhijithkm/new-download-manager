@@ -1486,6 +1486,10 @@ Torrents, as built (calls):
   never chosen. A torrent with nothing else in it is refused with "This
   torrent cannot be downloaded". Signs in a name that turn the direction of
   writing are taken out before it is shown.
+- The window gets at most 300 characters of a torrent's name and of the path
+  of each file: the folders are cut first, and the ending of a file's name
+  stays. A name of a million characters held the window up for a minute
+  (measured). The names on the disk are not touched by this.
 - A magnet link holds at most 8192 characters and must name a torrent, by 40
   hex digits or 32 of base 32. Else it is refused with "This magnet link
   cannot be used". Of the rest of it only the trackers are used.
