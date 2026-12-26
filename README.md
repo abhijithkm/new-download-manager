@@ -659,7 +659,7 @@ replaces only that copy, with the newest yt-dlp from yt-dlp's own releases. The 
 Deno stay as they are.
 
 - It says "Video engine is up to date." or "Video engine updated to <version>.", and the line
-  above the button shows the version and the day of the last check.
+  beside the button shows the version and the day of the last check.
 - While a video downloads or waits to be started again, or the app looks for video at an address or
   for the browser, it says "Pause the video downloads first". Paused videos do not count.
 - While the update runs, videos wait, and a page address is answered with "The video engine is
@@ -711,7 +711,7 @@ once with an installed app, version 0.3.0 or newer, and again after a change to 
 7. Switch the speed limit on and add one of the two streams above. Its speed stays near the
    limit, or below it when the server is slow.
 8. Click **Update video engine** with no video running. It says the engine is up to date or names
-   the new version, and the line above shows today's date.
+   the new version, and the line beside it shows today's date.
 9. Paste the page of a film on Prime Video. The dialog says "Protected video, can't download", and
    nothing is added. (Another service may give "No video found on this page" or "This video needs
    a login"; what counts is that nothing is added.)
