@@ -975,7 +975,7 @@ This makes three files in `dist`:
   find out whether a newer version exists.
 
 The video programs make the app much larger. Unpacked (`dist\win-unpacked`), the app folder is
-about 709 MB, of which its tools folder `resources\bin` is about 335 MB. The installer of 0.4.0 is
+about 709 MB, of which its tools folder `resources\bin` is about 335 MB. The installer of 0.5.0 is
 228 MB, against 117 MB for 0.2.0, which came without yt-dlp, FFmpeg and Deno. These two are the
 sizes Windows and the browsers show, where 1 MB is 1,048,576 bytes.
 
