@@ -455,7 +455,12 @@ Before you uninstall the app, switch off **Open magnet links and .torrent files 
 uninstaller does not. If the app is gone already, see
 [Remove the entries for torrents by hand](#remove-the-entries-for-torrents-by-hand).
 
-Remove the extension on each browser's Extensions page. Uninstalling the app leaves its folder
+Remove the extension on each browser's Extensions page, and close the browsers before you uninstall:
+the extension keeps a small part of the app running, and the uninstaller cannot delete the files that
+part uses. Files it left are in `%LOCALAPPDATA%\Programs`, in the folder `otter-download-manager` or
+`download-manager`. Close the browsers and delete that folder.
+
+Uninstalling the app leaves its folder
 `%APPDATA%\otter-download-manager` behind, with your settings, the list of downloads, the torrent
 files of the torrents in the list and the extension; delete that folder if you do not want to keep
 them. On a PC that had the app before version 0.10.0 it is `%APPDATA%\download-manager`. The files
@@ -1173,8 +1178,9 @@ GitHub are links only. The tests in `tests/main/website-page.test.ts` hold it to
 
 On a PC that had the app before version 0.10.0, the folder in `%APPDATA%` is still called
 `download-manager`, and the app goes on using it. Uninstalling and installing the app again does not
-change that. To give it the new name, choose **Quit** in the tray, rename the folder to
-`otter-download-manager` and start the app: the list and the settings are there as before. Then
+change that. To give it the new name, choose **Quit** in the tray, close the browsers, which use the
+folder too, rename it to `otter-download-manager` and start the app: the list and the settings are
+there as before. Then
 [load the extension](#load-the-extension) again in each browser, from the new folder.
 
 Nothing is overwritten: a second file with the same name is saved as `name (1).ext`. The folder of
