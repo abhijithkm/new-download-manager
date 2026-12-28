@@ -27,6 +27,7 @@ import { createBrowserLink } from './capture/link'
 import { createRegistration, createRelayHold } from './capture/register'
 import { createSecrets } from './capture/secrets'
 import { createCapture } from './capture/service'
+import { dataFolder, removeOldUpdates } from './data-folder'
 import { createDetails } from './downloads/details'
 import { createDownloadManager } from './downloads/manager'
 import { createAria2Engine } from './engine/aria2/engine'
@@ -401,7 +402,7 @@ async function startApp(): Promise<void> {
   })
   // Only the installed app with its usual profile writes the registry: a copy under
   // test must not take the browsers, magnet links and torrent files away from it.
-  const ownsLink = app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')
+  const ownsLink = app.isPackaged && usesOwnFolder
   const torrentLinks = createTorrentLinks({
     exe: process.execPath,
     reg: runReg,
@@ -595,6 +596,7 @@ async function startApp(): Promise<void> {
   void link.start().catch(() => {})
   void (ownsLink ? registration.repair() : registration.writeFiles()).catch(() => {})
   void syncExtension(join(__dirname, '../extension'), extensionFolder).catch(() => {})
+  if (ownsLink) void removeOldUpdates(process.env['LOCALAPPDATA'])
 
   const first = handoverFrom(process.argv)
   started = true
@@ -604,6 +606,11 @@ async function startApp(): Promise<void> {
     addFromOutside(handover)
   }
 }
+
+// Before anything asks for the data folder. One named on the command line, as tests and rehearsals
+// do, is meant as it is.
+const usesOwnFolder = !app.commandLine.hasSwitch('user-data-dir')
+if (usesOwnFolder) app.setPath('userData', dataFolder(app.getPath('appData')))
 
 if (!app.requestSingleInstanceLock()) {
   // Another copy is already running. It gets this one's arguments and acts on them.
