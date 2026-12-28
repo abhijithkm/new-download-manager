@@ -163,6 +163,15 @@ export interface TorrentOffer {
 /** A torrent that arrived from outside the window. Each opens the Add dialog. */
 export type OutsideTorrent = { offer: TorrentOffer } | { magnet: string }
 
+/** The folder a download is to go to, as the Add dialog shows it. */
+export interface FolderInfo {
+  folder: string
+  /** What is free on its drive. null when Windows does not say. */
+  freeBytes: number | null
+  /** Why nothing can be saved there, in plain words. */
+  problem: string | null
+}
+
 /** What adding a download answers: the new row's id, or a message to show. */
 export type AddResult =
   | { ok: true; id: number }

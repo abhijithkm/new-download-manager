@@ -15,6 +15,8 @@ export interface NewTorrent {
   /** What the chosen files hold together. */
   bytes: number
   later?: boolean
+  /** For this download alone. Without it the folder for torrents. */
+  folder?: string
 }
 
 /** What of a row tells where its torrent's files go. */

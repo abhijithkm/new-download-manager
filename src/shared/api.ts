@@ -1,9 +1,11 @@
 import type {
   AddResult,
   BrowserLinkStatus,
+  Category,
   DownloadDetails,
   DownloadRow,
   EngineStatus,
+  FolderInfo,
   OutsideTorrent,
   Settings,
   TorrentLinkStatus,
@@ -17,15 +19,23 @@ export interface Api {
   listDownloads(): Promise<DownloadRow[]>
   /** What there is to see of one download, as it is now. null when it has gone from the list. */
   downloadDetails(id: number): Promise<DownloadDetails | null>
-  /** later: mark it "Download later", so it waits for the schedule. */
-  addUrl(url: string, later?: boolean): Promise<AddResult>
+  /**
+   * What there is to say of the folder a download is to go to. folder: null for the one downloads
+   * of this category go to.
+   */
+  folderInfo(folder: string | null, category: Category): Promise<FolderInfo>
+  /**
+   * later: mark it "Download later", so it waits for the schedule. folder: for this download
+   * alone; without it the folder for its type. The same for the two below.
+   */
+  addUrl(url: string, later?: boolean, folder?: string): Promise<AddResult>
   /**
    * Adds the quality chosen from the offer an address gave (VideoOffer.id and one
    * VideoChoice.format). An offer that has gone stale answers with a message.
    */
-  addVideo(offerId: number, format: string, later?: boolean): Promise<AddResult>
+  addVideo(offerId: number, format: string, later?: boolean, folder?: string): Promise<AddResult>
   /** Adds the files chosen from a torrent's offer. files: their numbers (TorrentOffer.files[].n). */
-  addTorrent(offerId: number, files: number[], later?: boolean): Promise<AddResult>
+  addTorrent(offerId: number, files: number[], later?: boolean, folder?: string): Promise<AddResult>
   /** Opens the Windows file dialog for a torrent file. null when it is closed without a choice. */
   pickTorrent(): Promise<AddResult | null>
   /** Stops looking for a magnet link's torrent. */
@@ -96,6 +106,7 @@ export interface Api {
 export const CHANNELS = {
   list: 'downloads:list',
   details: 'downloads:details',
+  folderInfo: 'downloads:folderInfo',
   add: 'downloads:add',
   addVideo: 'downloads:addVideo',
   addTorrent: 'downloads:addTorrent',

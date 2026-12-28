@@ -75,6 +75,7 @@ let torrents: { [K in keyof IpcDeps['torrents']]: Mock<TorrentService[K]> }
 let pickTorrent: Mock<IpcDeps['pickTorrent']>
 let outside: WaitingTorrents
 let details: Mock<IpcDeps['details']>
+let folderInfo: Mock<IpcDeps['folderInfo']>
 let send: ReturnType<typeof vi.fn<(channel: string, payload: unknown) => void>>
 
 /** Calls a handler the way Electron does: a throw and a rejection look the same to the caller. */
@@ -102,6 +103,11 @@ beforeEach(() => {
   }
   pickTorrent = vi.fn<IpcDeps['pickTorrent']>(async () => null)
   details = vi.fn<IpcDeps['details']>(async () => null)
+  folderInfo = vi.fn<IpcDeps['folderInfo']>(async (folder) => ({
+    folder: folder ?? 'C:\\dl\\Video',
+    freeBytes: 5000,
+    problem: null
+  }))
   outside = createWaitingTorrents({ now: () => new Date(), gone: () => {} })
   registerIpc({
     ipcMain: { handle: (channel: string, handler: Handler) => void handlers.set(channel, handler) },
@@ -113,6 +119,7 @@ beforeEach(() => {
     pickTorrent,
     outside,
     details,
+    folderInfo,
     send
   })
 })
@@ -158,6 +165,62 @@ describe('the details of a download', () => {
   it.each([undefined, '7', 1.5, null, [7]])('are not asked for by %j', async (id) => {
     await expect(invoke(CHANNELS.details, id)).rejects.toThrow('Invalid request')
     expect(details).not.toHaveBeenCalled()
+  })
+})
+
+describe('the folder of one download', () => {
+  const FOUND = { url: 'https://h/v', title: 'My clip', format: '18', totalBytes: 5 }
+  const ADDS: [what: string, channel: string, args: unknown[]][] = [
+    ['an address', CHANNELS.add, ['https://h/a', false]],
+    ['a video', CHANNELS.addVideo, [7, '18', false]],
+    ['a torrent', CHANNELS.addTorrent, [4, [1, 4], false]]
+  ]
+
+  beforeEach(() => video.resolve.mockReturnValue({ ok: true, video: FOUND }))
+
+  it('is told with its free space, also for the folder of a type', async () => {
+    expect(await invoke(CHANNELS.folderInfo, 'D:\\Films', 'video')).toEqual({
+      folder: 'D:\\Films',
+      freeBytes: 5000,
+      problem: null
+    })
+    expect(await invoke(CHANNELS.folderInfo, null, 'video')).toMatchObject({
+      folder: 'C:\\dl\\Video'
+    })
+  })
+
+  it.each([
+    [7, 'video'],
+    [undefined, 'video'],
+    ['x'.repeat(8193), 'video'],
+    [null, 'films'],
+    [null, 'toString'],
+    [null, undefined]
+  ])('is not looked at for %j and %j', async (folder, category) => {
+    await expect(invoke(CHANNELS.folderInfo, folder, category)).rejects.toThrow('Invalid request')
+    expect(folderInfo).not.toHaveBeenCalled()
+  })
+
+  it.each(ADDS)('goes with %s as the full path it stands for', async (_what, channel, args) => {
+    folderInfo.mockResolvedValue({ folder: 'D:\\Films', freeBytes: 1, problem: null })
+    expect(await invoke(channel, ...args, 'd:/Films/')).toMatchObject({ ok: true })
+    const [add] = [manager.addUrl, manager.addVideo, manager.addTorrent].filter(
+      (one) => one.mock.calls.length > 0
+    )
+    expect(add.mock.lastCall?.at(-1)).toMatchObject({ later: false, folder: 'D:\\Films' })
+  })
+
+  it.each(ADDS)('stops %s when nothing can be saved there', async (_what, channel, args) => {
+    const problem = 'This drive cannot be reached'
+    folderInfo.mockResolvedValue({ folder: 'Q:\\', freeBytes: null, problem })
+    expect(await invoke(channel, ...args, 'Q:\\')).toEqual({ ok: false, message: problem })
+    for (const add of [manager.addUrl, manager.addVideo, manager.addTorrent]) {
+      expect(add).not.toHaveBeenCalled()
+    }
+  })
+
+  it.each(ADDS)('is not taken for %s when it is no text', async (_what, channel, args) => {
+    await expect(invoke(channel, ...args, 7)).rejects.toThrow('Invalid request')
   })
 })
 

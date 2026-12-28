@@ -68,7 +68,7 @@ it('writes the facts line for each state', () => {
   expect(factsLine(row({ totalBytes: 85 * MB, doneBytes: 0, status: 'queued' }))).toBe(
     '85 MB · waiting in queue'
   )
-  expect(factsLine(row({ totalBytes: 64 * MB, status: 'done', category: 'music' }))).toBe(
+  expect(factsLine(row({ totalBytes: 64 * MB, status: 'done', folder: 'D:\\dl\\Music' }))).toBe(
     '64 MB · saved to Music'
   )
   expect(factsLine(row({ status: 'failed', error: 'Network problem' }))).toBe('Network problem')
@@ -101,8 +101,8 @@ it('writes the facts line for the less common states', () => {
     '12 MB · paused'
   )
   expect(
-    factsLine(row({ status: 'done', totalBytes: null, doneBytes: 12 * MB, category: 'other' }))
-  ).toBe('12 MB · saved to Other')
+    factsLine(row({ status: 'done', totalBytes: null, doneBytes: 12 * MB, folder: 'E:\\' }))
+  ).toBe('12 MB · saved to E:')
   expect(factsLine(row({ status: 'failed', error: null }))).toBe('Download failed')
 })
 

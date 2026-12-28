@@ -163,6 +163,19 @@ describe('adding', () => {
     expect(files.mkdir).toHaveBeenCalledWith(`${base}\\Video`)
   })
 
+  it('files one in the folder chosen for it, and the next one by its type again', async () => {
+    await m.addUrl('https://h/movie.mp4', { folder: 'D:\\Tonight' })
+    await m.addUrl('https://h/movie.mp4', { folder: 'D:\\Tonight' })
+    await m.addUrl('https://h/movie.mp4')
+    expect(m.list()).toMatchObject([
+      { category: 'video', folder: 'D:\\Tonight', fileName: 'movie.mp4' },
+      { category: 'video', folder: 'D:\\Tonight', fileName: 'movie (1).mp4' },
+      { category: 'video', folder: `${base}\\Video`, fileName: 'movie.mp4' }
+    ])
+    expect(engine.started[0].folder).toBe('D:\\Tonight')
+    expect(files.mkdir).toHaveBeenCalledWith('D:\\Tonight')
+  })
+
   it('accepts an address with spaces around it', async () => {
     expect((await m.addUrl('  https://h/a.zip \n')).ok).toBe(true)
     expect(m.list()[0].url).toBe('https://h/a.zip')
@@ -2300,6 +2313,12 @@ describe('adding a chosen video', () => {
     expect(rig.m.list().map((r) => r.fileName)).toEqual(['AC-DC Live.mp4', 'AC-DC Live (1).mp4'])
   })
 
+  it('files one in the folder chosen for it', async () => {
+    const rig = await setup()
+    await rig.m.addVideo({ ...CHOSEN, folder: 'D:\\Tonight' })
+    expect(rig.m.list()[0]).toMatchObject({ category: 'video', folder: 'D:\\Tonight' })
+  })
+
   it('waits when it is added for later and the schedule is closed', async () => {
     await rig.m.addVideo({ ...CHOSEN, later: true })
     expect(rig.m.list()).toMatchObject([{ later: true, status: 'paused' }])
@@ -2619,6 +2638,15 @@ describe('torrents', () => {
       expect(rig.m.list()[0]).toMatchObject({ category: 'torrents', folder: 'D:\\Shared' })
     })
 
+    it('files it in the folder chosen for it', async () => {
+      const rig = await torrentRig({}, new Set(['D:\\Tonight\\Harbour']))
+      await rig.m.addTorrent({ ...HARBOUR, folder: 'D:\\Tonight' })
+      const own = { folder: 'D:\\Tonight', fileName: 'Harbour (1)' }
+      expect(rig.m.list()[0]).toMatchObject({ category: 'torrents', ...own })
+      expect(rig.layout).toHaveBeenLastCalledWith(expect.objectContaining(own))
+      expect(rig.files.mkdir).toHaveBeenCalledWith('D:\\Tonight')
+    })
+
     it('lets one for later wait for the schedule', async () => {
       const rig = await torrentRig()
       expect(await rig.m.addTorrent({ ...HARBOUR, later: true })).toMatchObject({ ok: true })
@@ -2708,7 +2736,7 @@ describe('torrents', () => {
 
     it('refuses what the layout refuses', async () => {
       const rig = await torrentRig()
-      const message = 'The path of the Torrents folder is too long for this torrent'
+      const message = 'The path of the folder is too long for this torrent'
       rig.layout.mockRejectedValue(new Error(message))
       expect(await rig.m.addTorrent(HARBOUR)).toEqual({ ok: false, message })
       expect(rig.m.list()).toEqual([])

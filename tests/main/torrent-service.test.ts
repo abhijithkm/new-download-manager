@@ -851,7 +851,7 @@ describe('layout', () => {
     const { service } = rig()
     await offered(service)
     await expect(service.layout(row({ folder: `C:\\${'r'.repeat(200)}` }))).rejects.toThrow(
-      'The path of the Torrents folder is too long for this torrent'
+      'The path of the folder is too long for this torrent'
     )
   })
 })

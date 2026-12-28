@@ -1,4 +1,3 @@
-import { win32 as path } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
   CATEGORY_LABELS,
@@ -11,6 +10,7 @@ import {
 } from '../../shared/types'
 import { siteName, type CaptureRules } from '../../shared/capture'
 import { DEFAULT_CATEGORY_RULES } from '../files/categories'
+import { fullFolder } from '../files/folder'
 import type { Store } from '../store/store'
 
 export interface SettingsService {
@@ -28,13 +28,8 @@ const THEMES: Theme[] = ['system', 'light', 'dark']
 const START_BEHAVIOURS: StartBehaviour[] = ['show', 'minimized', 'tray']
 const MAX_ENDINGS = 200
 const MAX_SITES = 200
-const MAX_FOLDER_LENGTH = 240
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 const ENDING = /^[a-z0-9]{1,10}$/
-/** A drive path such as C:\Downloads, or a network share such as \\server\share. */
-const FULL_PATH = /^([a-zA-Z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/
-// eslint-disable-next-line no-control-regex -- control characters are exactly what must be kept out of a path
-const NOT_IN_A_PATH = /[<>"|?*\u0000-\u001f]/
 
 const INVALID = 'Invalid settings'
 const THEME = 'Choose system, light or dark'
@@ -43,7 +38,6 @@ const SIMULTANEOUS = 'Downloads at the same time must be a whole number from 1 t
 const SPEED = 'Speed limit must be a whole number of KB/s from 1 to 1000000'
 const TIME_FORMAT = 'Enter the time as HH:MM, for example 07:30'
 const DAYS = 'Pick days from Sunday to Saturday, each once'
-const FOLDER = 'Enter a full folder path, for example C:\\Downloads'
 const WINDOW = 'Choose show window, minimized or minimize to system tray'
 const SWITCH = 'Choose on or off'
 const ENDINGS = 'File endings are letters and digits only, for example pdf'
@@ -125,14 +119,8 @@ function time(value: unknown): string {
   return typeof value === 'string' && TIME.test(value) ? value : fail(TIME_FORMAT)
 }
 
-function folder(value: unknown, emptyAllowed: boolean): string {
-  if (typeof value !== 'string') return fail(FOLDER)
-  const text = value.trim()
-  if (text === '' && emptyAllowed) return ''
-  if (text.length > MAX_FOLDER_LENGTH || !FULL_PATH.test(text)) return fail(FOLDER)
-  // The colon after the drive letter is the only one a path may have.
-  if (NOT_IN_A_PATH.test(text) || text.indexOf(':', 2) >= 0) return fail(FOLDER)
-  return path.resolve(text)
+function folderOrNone(value: unknown): string {
+  return typeof value === 'string' && value.trim() === '' ? '' : fullFolder(value)
 }
 
 function days(value: unknown): number[] {
@@ -197,7 +185,7 @@ function folders(value: unknown, current: Record<Category, string>): Record<Cate
   const next = { ...current }
   for (const key of Object.keys(given)) {
     const category = CATEGORIES.find((c) => c === key) ?? fail(INVALID)
-    next[category] = folder(given[key], true)
+    next[category] = folderOrNone(given[key])
   }
   return next
 }
@@ -222,7 +210,7 @@ export function checkSettings(patch: unknown, current: Settings): Partial<Settin
         out.maxSimultaneous = whole(value, 1, 10, SIMULTANEOUS)
         break
       case 'baseFolder':
-        out.baseFolder = folder(value, false)
+        out.baseFolder = fullFolder(value)
         break
       case 'whenDownloadStarts':
         out.whenDownloadStarts = START_BEHAVIOURS.find((b) => b === value) ?? fail(WINDOW)

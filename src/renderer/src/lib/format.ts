@@ -1,5 +1,5 @@
 import { formatBytes, KB, MB, SEPARATOR } from '../../../shared/format'
-import { CATEGORY_LABELS, type DownloadRow } from '../../../shared/types'
+import type { DownloadRow } from '../../../shared/types'
 
 export { choiceLine, formatBytes } from '../../../shared/format'
 
@@ -41,6 +41,11 @@ export function waitsForLater(row: DownloadRow): boolean {
   return row.later && row.status === 'paused'
 }
 
+/** What a folder is called: the last part of its path. The path itself for a drive. */
+export function folderName(folder: string): string {
+  return folder.split(/[\\/]/).findLast((part) => part !== '') ?? folder
+}
+
 /** The grey line under a row's name. scheduleOn: whether the schedule is switched on in Settings. */
 export function factsLine(row: DownloadRow, scheduleOn = false): string {
   if (waitsForLater(row)) {
@@ -71,7 +76,7 @@ export function factsLine(row: DownloadRow, scheduleOn = false): string {
       return (
         formatBytes(row.totalBytes ?? row.doneBytes) +
         SEPARATOR +
-        `saved to ${CATEGORY_LABELS[row.category]}`
+        `saved to ${folderName(row.folder)}`
       )
     case 'failed':
       return row.error ?? 'Download failed'

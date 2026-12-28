@@ -60,6 +60,8 @@ export interface NewVideo {
   format: string
   totalBytes: number | null
   later?: boolean
+  /** For this download alone. Without it the folder for its type. */
+  folder?: string
   /** The page the video was found on. */
   sourcePage?: string | null
   /** Sent with every request for it. Only Referer and User-Agent are taken. */
@@ -114,8 +116,11 @@ export interface DownloadManager {
   /** Call once after launch. */
   start(): Promise<void>
   list(): DownloadRow[]
-  /** later: mark it "Download later"; it then waits unless the schedule's window is open. */
-  addUrl(url: string, options?: { later?: boolean }): Promise<AddResult>
+  /**
+   * later: mark it "Download later"; it then waits unless the schedule's window is open.
+   * folder: for this download alone; without it the folder for its type.
+   */
+  addUrl(url: string, options?: { later?: boolean; folder?: string }): Promise<AddResult>
   /** A video chosen from an offer: a download on the video engine. */
   addVideo(d: NewVideo): Promise<AddResult>
   /** The files chosen from a torrent: one row in Torrents, whatever their number. */
@@ -935,11 +940,13 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     captured: boolean
     mimeType: string | null
     later: boolean
+    /** Without it the folder for its type. */
+    folder?: string
     /** Without these, the file engine's download. */
     video?: { format: string; cookies?: SiteCookie[] }
   }): Promise<AddResult> {
     const category = categoryFor(d.fileName, store.getSetting('categoryRules'))
-    const folder = folderOf(category)
+    const folder = d.folder ?? folderOf(category)
     let target: string
     try {
       target = uniquePath(folder, d.fileName, isTaken)
@@ -1102,7 +1109,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         sourcePage: null,
         captured: false,
         mimeType,
-        later
+        later,
+        folder: options.folder
       })
     },
 
@@ -1125,6 +1133,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         captured: false,
         mimeType: 'video/mp4',
         later: d.later === true,
+        folder: d.folder,
         video: { format: d.format, cookies: d.cookies }
       })
     },
@@ -1132,7 +1141,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     async addTorrent(d) {
       const { torrents } = deps
       if (!torrents) return { ok: false, message: TORRENT_REFUSED }
-      const folder = folderOf('torrents')
+      const folder = d.folder ?? folderOf('torrents')
       let target: string | null = null
       for (;;) {
         // Looked at again after each wait: another add may have come first.

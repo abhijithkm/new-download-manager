@@ -68,7 +68,7 @@ function wayOf(parts: string[], room: number, files: Set<string>): string {
  */
 export function placesOf(meta: TorrentMeta, root: string): string[] {
   if (root.length > (meta.single ? MAX_PATH_LENGTH : MAX_FOLDER_LENGTH)) {
-    throw new TorrentError('The path of the Torrents folder is too long for this torrent')
+    throw new TorrentError('The path of the folder is too long for this torrent')
   }
   if (meta.single) return [root]
 

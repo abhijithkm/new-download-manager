@@ -33,6 +33,8 @@ import { VERSION_ARGS } from './engine/ytdlp/args'
 import { createYtdlpEngine } from './engine/ytdlp/engine'
 import { versionFrom } from './engine/ytdlp/output'
 import { collect, endTree, imageOf, startTool } from './engine/ytdlp/process'
+import { folderFor } from './files/categories'
+import { createFolderInfo } from './files/folder'
 import { markFromInternet } from './files/internet-mark'
 import { prune } from './files/prune'
 import { registerIpc } from './ipc'
@@ -422,6 +424,7 @@ async function startApp(): Promise<void> {
       engines: [engine, ytdlp],
       contents: (row) => torrents.contents(row)
     }),
+    folderInfo: createFolderInfo((category) => folderFor(category, settings.get())),
     outside: waitingTorrents,
     shell,
     send: sendToWindow

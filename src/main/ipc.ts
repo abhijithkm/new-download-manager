@@ -1,7 +1,15 @@
 import type { IpcMain, Shell } from 'electron'
 import { win32 as path } from 'node:path'
 import { CHANNELS } from '../shared/api'
-import type { AddResult, DownloadDetails, DownloadRow, OutsideTorrent } from '../shared/types'
+import {
+  CATEGORY_LABELS,
+  type AddResult,
+  type Category,
+  type DownloadDetails,
+  type DownloadRow,
+  type FolderInfo,
+  type OutsideTorrent
+} from '../shared/types'
 import type { DownloadManager } from './downloads/manager'
 import type { Engine } from './engine/engine'
 import type { TorrentLook, TorrentService } from './torrent/service'
@@ -19,6 +27,11 @@ export interface IpcDeps {
   pickTorrent(): Promise<TorrentLook | null>
   /** What there is to see of one download. null: there is none with this id. */
   details(id: number): Promise<DownloadDetails | null>
+  /**
+   * What there is to say of a folder that a download is to go to. folder: null for the one that
+   * downloads of this category go to. Never rejects.
+   */
+  folderInfo(folder: string | null, category: Category): Promise<FolderInfo>
   /** The torrents from outside the window that it has not shown yet. */
   outside: { first(): OutsideTorrent | null; shown(): void }
   shell: Pick<Shell, 'openPath' | 'showItemInFolder' | 'openExternal'>
@@ -68,6 +81,12 @@ function asFileNumbers(value: unknown): number[] {
   return known && new Set(value).size === value.length ? (value as number[]) : invalid()
 }
 
+function asCategory(value: unknown): Category {
+  return typeof value === 'string' && Object.hasOwn(CATEGORY_LABELS, value)
+    ? (value as Category)
+    : invalid()
+}
+
 /** What was found out about a torrent, as the window gets it: its files, or why there are none. */
 function answerOf(look: TorrentLook): AddResult {
   return look.ok
@@ -103,8 +122,7 @@ function webPageOf(row: DownloadRow): string | null {
 }
 
 export function registerIpc(deps: IpcDeps): void {
-  const { ipcMain, manager, engine, video, torrents, pickTorrent, details, outside, shell, send } =
-    deps
+  const { ipcMain, manager, engine, video, torrents, outside, shell, send } = deps
 
   function handle(channel: string, answer: (...args: unknown[]) => unknown): void {
     ipcMain.handle(channel, async (_event, ...args: unknown[]) => answer(...args))
@@ -114,9 +132,26 @@ export function registerIpc(deps: IpcDeps): void {
     return manager.list().find((row) => row.id === id)
   }
 
+  /**
+   * Answers an add. The folder chosen for that download alone is looked at first: one where
+   * nothing can be saved is the answer, and nothing is added.
+   */
+  async function addTo(
+    folder: unknown,
+    add: (folder: string | undefined) => Promise<AddResult>
+  ): Promise<AddResult> {
+    if (folder === undefined) return add(undefined)
+    // The category does not matter for a folder that is given.
+    const info = await deps.folderInfo(asAddress(folder), 'other')
+    return info.problem === null ? add(info.folder) : { ok: false, message: info.problem }
+  }
+
   handle(CHANNELS.list, () => manager.list().map(forWindow))
-  handle(CHANNELS.details, (id) => details(asId(id)))
-  handle(CHANNELS.add, async (url, later) => {
+  handle(CHANNELS.details, (id) => deps.details(asId(id)))
+  handle(CHANNELS.folderInfo, (folder, category) =>
+    deps.folderInfo(folder === null ? null : asAddress(folder), asCategory(category))
+  )
+  handle(CHANNELS.add, async (url, later, folder) => {
     const keepForLater = later === undefined ? false : asFlag(later)
     const link = typeof url === 'string' ? url.trim() : invalid()
     if (/^magnet:/i.test(link)) {
@@ -124,29 +159,34 @@ export function registerIpc(deps: IpcDeps): void {
       if (link.length > MAX_ADDRESS_LENGTH) {
         return { ok: false, message: 'This magnet link cannot be used' }
       }
-      // The files of its torrent are chosen first: "later" comes again with the choice.
-      return answerOf(await torrents.fromMagnet(link))
+      // The files of its torrent are chosen first: the rest comes again with the choice.
+      return addTo(folder, async () => answerOf(await torrents.fromMagnet(link)))
     }
-    return manager.addUrl(asAddress(url), { later: keepForLater })
+    const address = asAddress(url)
+    return addTo(folder, (to) => manager.addUrl(address, { later: keepForLater, folder: to }))
   })
-  handle(CHANNELS.addVideo, (offerId, format, later) => {
+  handle(CHANNELS.addVideo, (offerId, format, later, folder) => {
     const id = asId(offerId)
     const chosen = asFormat(format)
     const keepForLater = later === undefined ? false : asFlag(later)
-    const found = video.resolve(id, chosen)
-    if (!found.ok) return { ok: false, message: found.message }
-    return manager.addVideo({ ...found.video, later: keepForLater })
+    return addTo(folder, async (to) => {
+      const found = video.resolve(id, chosen)
+      if (!found.ok) return { ok: false, message: found.message }
+      return manager.addVideo({ ...found.video, later: keepForLater, folder: to })
+    })
   })
-  handle(CHANNELS.addTorrent, (offerId, files, later) => {
+  handle(CHANNELS.addTorrent, (offerId, files, later, folder) => {
     const id = asId(offerId)
     const chosen = asFileNumbers(files)
     const keepForLater = later === undefined ? false : asFlag(later)
-    const found = torrents.resolve(id, chosen)
-    if (!found.ok) return { ok: false, message: found.message }
-    return manager.addTorrent({ ...found.torrent, later: keepForLater })
+    return addTo(folder, async (to) => {
+      const found = torrents.resolve(id, chosen)
+      if (!found.ok) return { ok: false, message: found.message }
+      return manager.addTorrent({ ...found.torrent, later: keepForLater, folder: to })
+    })
   })
   handle(CHANNELS.pickTorrent, async () => {
-    const look = await pickTorrent()
+    const look = await deps.pickTorrent()
     return look === null ? null : answerOf(look)
   })
   handle(CHANNELS.stopTorrentLook, () => torrents.stopLooking())

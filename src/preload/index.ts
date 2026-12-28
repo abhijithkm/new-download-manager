@@ -15,11 +15,12 @@ function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
 const api: Api = {
   listDownloads: () => ipcRenderer.invoke(CHANNELS.list),
   downloadDetails: (id) => ipcRenderer.invoke(CHANNELS.details, id),
-  addUrl: (url, later) => ipcRenderer.invoke(CHANNELS.add, url, later === true),
-  addVideo: (offerId, format, later) =>
-    ipcRenderer.invoke(CHANNELS.addVideo, offerId, format, later === true),
-  addTorrent: (offerId, files, later) =>
-    ipcRenderer.invoke(CHANNELS.addTorrent, offerId, files, later === true),
+  folderInfo: (folder, category) => ipcRenderer.invoke(CHANNELS.folderInfo, folder, category),
+  addUrl: (url, later, folder) => ipcRenderer.invoke(CHANNELS.add, url, later === true, folder),
+  addVideo: (offerId, format, later, folder) =>
+    ipcRenderer.invoke(CHANNELS.addVideo, offerId, format, later === true, folder),
+  addTorrent: (offerId, files, later, folder) =>
+    ipcRenderer.invoke(CHANNELS.addTorrent, offerId, files, later === true, folder),
   pickTorrent: () => ipcRenderer.invoke(CHANNELS.pickTorrent),
   stopTorrentLook: () => ipcRenderer.invoke(CHANNELS.stopTorrentLook),
   outsideTorrent: () => ipcRenderer.invoke(CHANNELS.outsideTorrent),

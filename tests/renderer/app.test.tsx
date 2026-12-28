@@ -15,6 +15,7 @@ import type {
   VideoOffer
 } from '../../src/shared/types'
 import type { Mock } from 'vitest'
+import { CATEGORY_LABELS } from '../../src/shared/types'
 import { defaultSettings } from '../../src/main/settings/settings'
 import { row } from '../helpers/row'
 
@@ -69,6 +70,11 @@ function renderApp(
   const api = {
     listDownloads: vi.fn<Api['listDownloads']>(async () => rows),
     downloadDetails: vi.fn<Api['downloadDetails']>(async () => null),
+    folderInfo: vi.fn<Api['folderInfo']>(async (folder, category) => ({
+      folder: folder ?? `C:\\Users\\me\\Downloads\\${CATEGORY_LABELS[category]}`,
+      freeBytes: 45.2 * 1024 ** 3,
+      problem: null
+    })),
     addUrl: vi.fn<Api['addUrl']>(async () => ({ ok: true, id: 1 })),
     addVideo: vi.fn<Api['addVideo']>(async () => ({ ok: true, id: 2 })),
     addTorrent: vi.fn<Api['addTorrent']>(async () => ({ ok: true, id: 3 })),

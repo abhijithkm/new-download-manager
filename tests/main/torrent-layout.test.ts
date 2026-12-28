@@ -14,7 +14,7 @@ const ROOT = 'C:\\Dl\\Torrents\\Harbour'
 const LONG_ROOT = 'C:\\' + 'r'.repeat(197)
 /** One character that takes two places in a text. */
 const FILM = '\u{1F3AC}'
-const TOO_LONG = 'The path of the Torrents folder is too long for this torrent'
+const TOO_LONG = 'The path of the folder is too long for this torrent'
 
 /** A torrent of several files, read by the app's own reader. One file is one byte. */
 function several(files: string[][], name = 'Harbour'): TorrentMeta {
