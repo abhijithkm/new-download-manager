@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { TriangleAlert, X } from 'lucide-react'
+import { categoryFor } from '../../shared/categories'
 import {
   CATEGORY_LABELS,
   type DownloadRow as RowData,
@@ -473,9 +474,11 @@ function App(): React.JSX.Element {
               : null
           }
           start={adding.start}
-          onAdd={(url, later) => window.api.addUrl(url, later)}
-          onAddVideo={(offerId, format, later) => window.api.addVideo(offerId, format, later)}
-          onAddTorrent={(offerId, files, later) => window.api.addTorrent(offerId, files, later)}
+          // A video is saved as an mp4 file, and Settings say what type that is.
+          videoCategory={settings ? categoryFor('.mp4', settings.categoryRules) : 'video'}
+          onAdd={(...what) => window.api.addUrl(...what)}
+          onAddVideo={(...what) => window.api.addVideo(...what)}
+          onAddTorrent={(...what) => window.api.addTorrent(...what)}
           onPickTorrent={() => window.api.pickTorrent()}
           onStopLook={() => run(() => window.api.stopTorrentLook())}
           onClose={() => setAdding(null)}

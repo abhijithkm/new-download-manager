@@ -17,7 +17,8 @@ import {
   type JobFile,
   type TorrentJob
 } from '../engine/engine'
-import { categoryFor, folderFor } from '../files/categories'
+import { categoryFor } from '../../shared/categories'
+import { folderFor } from '../files/categories'
 import { cleanFileName, uniquePath, videoFileName } from '../files/names'
 import type { ProbeResult, probeUrl } from '../net/probe'
 import type { Store } from '../store/store'

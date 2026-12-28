@@ -298,6 +298,19 @@ describe('the tabs', () => {
     expect(names()).toEqual(['Overview'])
   })
 
+  it('leave out peers and connections once the download is done', async () => {
+    const done = { status: 'done', finishedAt: '2026-12-28T10:00' } as const
+    const { pushRows } = open([{ ...FILM, ...done }, DISK])
+    await askFor('Harbour')
+    expect(screen.queryByRole('tab', { name: /^Peers/ })).toBeNull()
+    expect(screen.getByRole('tab', { name: /^Files/ })).toBeVisible()
+    await user.click(screen.getByRole('option', { name: /disk\.iso/ }))
+    await user.click(screen.getByRole('tab', { name: /^Connections/ }))
+    pushRows([{ ...DISK, ...done }])
+    expect(names()).toEqual(['Overview'])
+    expect(facts()).toContain('Downloaded: 100 MB')
+  })
+
   it('stay on the one that was chosen, where the next row has it', async () => {
     open([FILM, DISK, { ...FILM, id: 4, fileName: 'Pier' }], { 1: FILM_DETAILS, 2: DISK_DETAILS })
     await askFor('Harbour')

@@ -24,10 +24,12 @@ const TAB_NAMES: Record<TabId, string> = {
 const NOTHING = '–'
 const COPIED_MS = 2000
 
-/** Those with something to show: yt-dlp tells of no connections. */
+/** Those with something to show. yt-dlp tells of no connections, and a finished one has none. */
 function tabsOf(row: DownloadRow): TabId[] {
-  if (row.torrentHash !== null) return ['overview', 'files', 'peers']
-  return row.engine === 'aria2' ? ['overview', 'connections'] : ['overview']
+  const isTorrent = row.torrentHash !== null
+  const tabs: TabId[] = isTorrent ? ['overview', 'files'] : ['overview']
+  if (row.status === 'done' || row.engine !== 'aria2') return tabs
+  return [...tabs, isTorrent ? 'peers' : 'connections']
 }
 
 function connectionsOf(details: DownloadDetails | null | undefined): number | undefined {

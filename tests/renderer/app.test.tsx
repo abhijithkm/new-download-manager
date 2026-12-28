@@ -374,25 +374,30 @@ describe('selecting and acting on rows', () => {
   })
 })
 
+/** The address in the first step of the Add dialog. */
+function addressField(): HTMLElement {
+  return screen.getByRole('textbox', { name: 'Web address or magnet link' })
+}
+
 describe('adding', () => {
   it('adds an address and closes the dialog', async () => {
     const { api } = renderApp([])
     api.addUrl.mockResolvedValue({ ok: true, id: 1 })
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
-    await user.type(screen.getByRole('textbox'), 'https://h/a.zip')
+    await user.type(addressField(), 'https://h/a.zip')
     await user.click(screen.getByRole('button', { name: 'Add' }))
-    expect(api.addUrl).toHaveBeenCalledWith('https://h/a.zip', false)
+    expect(api.addUrl).toHaveBeenCalledWith('https://h/a.zip', false, undefined)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
   it('adds for later when "Download later" is ticked', async () => {
     const { api } = renderApp([])
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
-    await user.type(screen.getByRole('textbox'), 'https://h/a.zip')
+    await user.type(addressField(), 'https://h/a.zip')
     expect(screen.getByLabelText('Download later')).not.toBeChecked()
     await user.click(screen.getByLabelText('Download later'))
     await user.click(screen.getByRole('button', { name: 'Add' }))
-    expect(api.addUrl).toHaveBeenCalledWith('https://h/a.zip', true)
+    expect(api.addUrl).toHaveBeenCalledWith('https://h/a.zip', true, undefined)
   })
 
   it('says under "Download later" when such a download starts', async () => {
@@ -412,7 +417,7 @@ describe('adding', () => {
     const { api } = renderApp([])
     api.addUrl.mockResolvedValue({ ok: false, message: 'Server answered 404' })
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
-    await user.type(screen.getByRole('textbox'), 'https://h/x')
+    await user.type(addressField(), 'https://h/x')
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(await screen.findByText('Server answered 404')).toBeVisible()
     expect(screen.getByRole('dialog')).toBeVisible()
@@ -421,7 +426,7 @@ describe('adding', () => {
   it('offers the address field with its hint, ready to type in', async () => {
     renderApp([])
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
-    const field = screen.getByRole('textbox')
+    const field = addressField()
     expect(field).toHaveAttribute('placeholder', 'https://example.com/file.zip')
     expect(field).toHaveFocus()
   })
@@ -429,8 +434,8 @@ describe('adding', () => {
   it('adds when Enter is pressed in the field', async () => {
     const { api } = renderApp([])
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
-    await user.type(screen.getByRole('textbox'), 'https://h/a.zip{Enter}')
-    expect(api.addUrl).toHaveBeenCalledWith('https://h/a.zip', false)
+    await user.type(addressField(), 'https://h/a.zip{Enter}')
+    expect(api.addUrl).toHaveBeenCalledWith('https://h/a.zip', false, undefined)
   })
 
   it('closes on Cancel and on Escape without adding', async () => {
@@ -448,7 +453,7 @@ describe('adding', () => {
     const { api } = renderApp([])
     api.addUrl.mockRejectedValue(new Error('boom'))
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
-    await user.type(screen.getByRole('textbox'), 'https://h/a.zip')
+    await user.type(addressField(), 'https://h/a.zip')
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(await screen.findByText('Could not add the download')).toBeVisible()
     expect(screen.getByRole('dialog')).toBeVisible()
@@ -481,7 +486,7 @@ describe('choosing a video quality', () => {
       video: { ...offer, preferred }
     })
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
-    await user.type(screen.getByRole('textbox'), 'https://v/watch?v=1')
+    await user.type(addressField(), 'https://v/watch?v=1')
     await user.click(screen.getByRole('button', { name: 'Add' }))
     await screen.findByRole('radiogroup', { name: 'Quality' })
     return api
@@ -519,7 +524,7 @@ describe('choosing a video quality', () => {
     const api = await askForQualities()
     await user.click(screen.getByRole('radio', { name: /360p/ }))
     await user.click(screen.getByRole('button', { name: 'Download' }))
-    expect(api.addVideo).toHaveBeenCalledWith(7, '18', false)
+    expect(api.addVideo).toHaveBeenCalledWith(7, '18', false, undefined)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
@@ -527,13 +532,13 @@ describe('choosing a video quality', () => {
     const api = await askForQualities()
     await user.click(screen.getByLabelText('Download later'))
     await user.click(screen.getByRole('button', { name: 'Download' }))
-    expect(api.addVideo).toHaveBeenCalledWith(7, '299+140', true)
+    expect(api.addVideo).toHaveBeenCalledWith(7, '299+140', true, undefined)
   })
 
   it('goes back to the address, still in the field, without adding', async () => {
     const api = await askForQualities()
     await user.click(screen.getByRole('button', { name: 'Back' }))
-    expect(screen.getByRole('textbox')).toHaveValue('https://v/watch?v=1')
+    expect(addressField()).toHaveValue('https://v/watch?v=1')
     expect(screen.queryByRole('radiogroup')).toBeNull()
     expect(api.addVideo).not.toHaveBeenCalled()
   })
@@ -564,7 +569,7 @@ describe('choosing a video quality', () => {
     let answer: (r: Awaited<ReturnType<Api['addUrl']>>) => void = () => {}
     api.addUrl.mockReturnValue(new Promise((resolve) => (answer = resolve)))
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
-    await user.type(screen.getByRole('textbox'), 'https://v/watch?v=1')
+    await user.type(addressField(), 'https://v/watch?v=1')
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(screen.getByRole('status')).toHaveTextContent('Checking the address…')
     answer({ ok: false, message: 'Choose a quality', video: offer })
@@ -576,7 +581,7 @@ describe('choosing a video quality', () => {
     const { api } = renderApp([])
     api.addUrl.mockResolvedValue({ ok: false, message: 'No video found on this page' })
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
-    await user.type(screen.getByRole('textbox'), 'https://v/none')
+    await user.type(addressField(), 'https://v/none')
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(await screen.findByText('No video found on this page')).toBeVisible()
     expect(screen.queryByRole('radiogroup')).toBeNull()
@@ -644,13 +649,14 @@ function tickedFiles(): string[] {
     .getAllByRole<HTMLInputElement>('checkbox')
     .filter((box) => box.checked)
     .map((box) => box.getAttribute('aria-label') ?? '')
+    .filter((name) => !name.startsWith('All in '))
 }
 
 describe('choosing the files of a torrent', () => {
   /** Opens the Add dialog, types this and clicks Add. */
   async function add(text: string): Promise<void> {
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
-    await user.type(screen.getByRole('textbox'), text)
+    await user.type(addressField(), text)
     await user.click(screen.getByRole('button', { name: 'Add' }))
   }
 
@@ -688,7 +694,7 @@ describe('choosing the files of a torrent', () => {
 
   it('shows the files of a torrent, all ticked', async () => {
     const api = await askForFiles()
-    expect(api.addUrl).toHaveBeenCalledWith(LINK, false)
+    expect(api.addUrl).toHaveBeenCalledWith(LINK, false, undefined)
     expect(screen.getByText('Harbour')).toBeVisible()
     for (const name of ['readme.txt', 'film.mkv', 'sub/x.srt']) {
       expect(screen.getByRole('checkbox', { name })).toBeChecked()
@@ -707,7 +713,7 @@ describe('choosing the files of a torrent', () => {
     const film = screen.getByRole('checkbox', { name: 'film.mkv' })
     expect(film.closest('label')).toHaveTextContent(/^film\.mkv879 KB$/)
     expect(film).toHaveAccessibleDescription('879 KB')
-    expect(screen.getByText('sub/x.srt')).toHaveAttribute('title', 'sub/x.srt')
+    expect(screen.getByText('x.srt')).toHaveAttribute('title', 'sub/x.srt')
   })
 
   it.each([LINK, LINK.replace('magnet:', 'MAGNET:'), `  ${LINK} `])(
@@ -748,7 +754,7 @@ describe('choosing the files of a torrent', () => {
 
   it('still stops looking when the text was changed meanwhile', async () => {
     const { api } = await addAndWait(LINK)
-    await user.clear(screen.getByRole('textbox'))
+    await user.clear(addressField())
     expect(screen.getByRole('status')).toHaveTextContent('Looking for the torrent…')
     await user.keyboard('{Escape}')
     expect(api.stopTorrentLook).toHaveBeenCalledTimes(1)
@@ -762,10 +768,10 @@ describe('choosing the files of a torrent', () => {
     const { answer } = await addAndWait(LINK)
     await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: 'Add URL' }))
-    await user.type(screen.getByRole('textbox'), 'https://h/b.zip')
+    await user.type(addressField(), 'https://h/b.zip')
     await answer(late)
     expect(screen.getByRole('dialog')).toBeVisible()
-    expect(screen.getByRole('textbox')).toHaveValue('https://h/b.zip')
+    expect(addressField()).toHaveValue('https://h/b.zip')
     expect(screen.queryByText('Stopped looking')).toBeNull()
   })
 
@@ -793,10 +799,12 @@ describe('choosing the files of a torrent', () => {
     await user.keyboard(' ')
     expect(tickedFiles()).toEqual([])
     await user.tab()
+    expect(screen.getByRole('searchbox', { name: 'Find a file' })).toHaveFocus()
+    await user.tab()
     expect(screen.getByRole('checkbox', { name: 'readme.txt' })).toHaveFocus()
     await user.keyboard(' ')
-    await user.tab()
-    await user.tab()
+    // Past the film, and the folder with its tick box and the button that shuts it.
+    for (let stop = 0; stop < 4; stop++) await user.tab()
     expect(screen.getByRole('checkbox', { name: 'sub/x.srt' })).toHaveFocus()
     await user.keyboard(' ')
     await user.tab()
@@ -805,7 +813,7 @@ describe('choosing the files of a torrent', () => {
     await user.tab()
     expect(screen.getByRole('button', { name: 'Download' })).toHaveFocus()
     await user.keyboard('{Enter}')
-    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 4], false)
+    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 4], false, undefined)
   })
 
   it.each(['All files', 'film.mkv', 'Download later'])(
@@ -831,11 +839,11 @@ describe('choosing the files of a torrent', () => {
     act(() => screen.getByRole('button', { name: 'Download' }).focus())
     await user.keyboard('{Enter}')
     expect(api.addTorrent).toHaveBeenCalledTimes(1)
-    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 2, 4], false)
+    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 2, 4], false, undefined)
     await screen.findByRole('alert')
     act(() => screen.getByRole('button', { name: 'Back' }).focus())
     await user.keyboard('{Enter}')
-    expect(screen.getByRole('textbox')).toHaveValue(LINK)
+    expect(addressField()).toHaveValue(LINK)
     expect(api.addTorrent).toHaveBeenCalledTimes(1)
   })
 
@@ -844,7 +852,7 @@ describe('choosing the files of a torrent', () => {
     await user.click(screen.getByRole('checkbox', { name: 'film.mkv' }))
     await user.click(screen.getByRole('button', { name: 'Download' }))
     expect(api.addTorrent).toHaveBeenCalledTimes(1)
-    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 4], false)
+    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 4], false, undefined)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
@@ -857,7 +865,7 @@ describe('choosing the files of a torrent', () => {
     await user.click(screen.getAllByRole('checkbox', { name: 'film.mkv' })[1])
     expect(screen.getByText('2 of 3 files · 4 KB')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Download' }))
-    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 3], false)
+    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 3], false, undefined)
   })
 
   it('names the files in their own order, however they were ticked', async () => {
@@ -866,7 +874,7 @@ describe('choosing the files of a torrent', () => {
     await user.click(screen.getByRole('checkbox', { name: 'readme.txt' }))
     await user.click(screen.getByLabelText('Download later'))
     await user.click(screen.getByRole('button', { name: 'Download' }))
-    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 2, 4], true)
+    expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 2, 4], true, undefined)
   })
 
   it('asks for at least one file', async () => {
@@ -924,8 +932,8 @@ describe('choosing the files of a torrent', () => {
   it('Back goes to the address', async () => {
     const api = await askForFiles()
     await user.click(screen.getByRole('button', { name: 'Back' }))
-    expect(screen.getByRole('textbox')).toHaveValue(LINK)
-    expect(screen.getByRole('textbox')).toHaveFocus()
+    expect(addressField()).toHaveValue(LINK)
+    expect(addressField()).toHaveFocus()
     expect(screen.queryByText('Harbour')).toBeNull()
     expect(api.addTorrent).not.toHaveBeenCalled()
   })
@@ -943,7 +951,7 @@ describe('choosing the files of a torrent', () => {
       const { api } = renderApp([])
       api.pickTorrent.mockResolvedValue(answer)
       await user.click(await screen.findByRole('button', { name: 'Add URL' }))
-      await user.type(screen.getByRole('textbox'), 'https://h/a')
+      await user.type(addressField(), 'https://h/a')
       await user.click(screen.getByRole('button', { name: 'Open a .torrent file' }))
       expect(api.pickTorrent).toHaveBeenCalledTimes(1)
       return api
@@ -961,14 +969,14 @@ describe('choosing the files of a torrent', () => {
       const open = screen.getByRole('button', { name: 'Open a .torrent file' })
       await waitFor(() => expect(open).toHaveAttribute('aria-disabled', 'false'))
       expect(open).toHaveFocus()
-      expect(screen.getByRole('textbox')).toHaveValue('https://h/a')
+      expect(addressField()).toHaveValue('https://h/a')
       expect(screen.queryByRole('alert')).toBeNull()
     })
 
     it('and says under the field why it cannot be used', async () => {
       await pick({ ok: false, message: 'This is not a torrent file' })
       expect(await screen.findByRole('alert')).toHaveTextContent('This is not a torrent file')
-      expect(screen.getByRole('textbox')).toHaveValue('https://h/a')
+      expect(addressField()).toHaveValue('https://h/a')
     })
 
     it('and takes the reason away when the next pick starts', async () => {
@@ -981,20 +989,20 @@ describe('choosing the files of a torrent', () => {
       expect(screen.queryByRole('alert')).toBeNull()
       await act(async () => answer(refusal))
       expect(screen.getByRole('alert')).toHaveTextContent('This is not a torrent file')
-      expect(screen.getByRole('textbox')).toHaveFocus()
+      expect(addressField()).toHaveFocus()
     })
 
     it('and does not call the address wrong for it', async () => {
       const api = await pick({ ok: false, message: 'This is not a torrent file' })
       await screen.findByRole('alert')
-      expect(screen.getByRole('textbox')).toBeValid()
+      expect(addressField()).toBeValid()
       api.addUrl.mockResolvedValue({ ok: false, message: 'This web address cannot be used' })
       await user.click(screen.getByRole('button', { name: 'Add' }))
       await screen.findByText('This web address cannot be used')
-      expect(screen.getByRole('textbox')).toBeInvalid()
+      expect(addressField()).toBeInvalid()
       await user.click(screen.getByRole('button', { name: 'Open a .torrent file' }))
       await screen.findByText('This is not a torrent file')
-      expect(screen.getByRole('textbox')).toBeValid()
+      expect(addressField()).toBeValid()
     })
 
     it('and says so in plain words when the request itself fails', async () => {
@@ -1009,7 +1017,7 @@ describe('choosing the files of a torrent', () => {
       const { api } = renderApp([])
       api.pickTorrent.mockReturnValue(new Promise(() => {}))
       await user.click(await screen.findByRole('button', { name: 'Add URL' }))
-      await user.type(screen.getByRole('textbox'), 'https://h/a')
+      await user.type(addressField(), 'https://h/a')
       await user.click(screen.getByRole('button', { name: 'Open a .torrent file' }))
       await user.click(screen.getByRole('button', { name: 'Open a .torrent file' }))
       await user.click(screen.getByRole('button', { name: 'Add' }))
@@ -1037,14 +1045,14 @@ describe('opens for a torrent that arrived from outside', () => {
       expect(api.outsideTorrentShown).toHaveBeenCalledTimes(1)
       expect(api.addUrl).not.toHaveBeenCalled()
       await user.click(screen.getByRole('button', { name: 'Download' }))
-      expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 2, 4], false)
+      expect(api.addTorrent).toHaveBeenCalledWith(4, [1, 2, 4], false, undefined)
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     })
 
     it('with a magnet link, which it adds at once', async () => {
       const { api } = renderApp([], { outside: [magnet], strict })
       api.addUrl.mockReturnValue(new Promise(() => {}))
-      expect(await screen.findByRole('textbox')).toHaveValue(LINK)
+      expect(await screen.findByDisplayValue(LINK)).toBe(addressField())
       expect(screen.getByRole('status')).toHaveTextContent('Looking for the torrent…')
       await waitFor(() => expect(api.addUrl).toHaveBeenCalledTimes(1))
       expect(api.addUrl).toHaveBeenCalledWith(LINK, false)
@@ -1058,7 +1066,7 @@ describe('opens for a torrent that arrived from outside', () => {
       expect(screen.getAllByRole('dialog')).toHaveLength(1)
       expect(api.addUrl).not.toHaveBeenCalled()
       await user.keyboard('{Escape}')
-      expect(await screen.findByRole('textbox')).toHaveValue(LINK)
+      expect(await screen.findByDisplayValue(LINK)).toBe(addressField())
       expect(screen.getAllByRole('dialog')).toHaveLength(1)
       await waitFor(() => expect(api.addUrl).toHaveBeenCalledTimes(1))
       expect(api.outsideTorrentShown).toHaveBeenCalledTimes(2)
@@ -1096,7 +1104,7 @@ describe('opens for a torrent that arrived from outside', () => {
     await pushOutside(magnet)
     await filesStep()
     await user.click(screen.getByRole('button', { name: 'Back' }))
-    expect(screen.getByRole('textbox')).toHaveValue(LINK)
+    expect(addressField()).toHaveValue(LINK)
     // The link is not added once more by itself.
     expect(api.addUrl).toHaveBeenCalledTimes(1)
   })
@@ -1104,9 +1112,9 @@ describe('opens for a torrent that arrived from outside', () => {
   it('only when the open Add dialog has closed', async () => {
     const { api, pushOutside } = renderApp([])
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
-    await user.type(screen.getByRole('textbox'), 'https://h/a.zip')
+    await user.type(addressField(), 'https://h/a.zip')
     await pushOutside(offer)
-    expect(screen.getByRole('textbox')).toHaveValue('https://h/a.zip')
+    expect(addressField()).toHaveValue('https://h/a.zip')
     expect(api.outsideTorrentShown).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Add' }))
     await filesStep()
@@ -1135,7 +1143,7 @@ describe('opens for a torrent that arrived from outside', () => {
     await pushOutside(offer)
     await user.click(screen.getByRole('button', { name: 'Add URL' }))
     await act(async () => answer(offer))
-    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(addressField()).toHaveValue('')
     expect(api.outsideTorrentShown).not.toHaveBeenCalled()
     await user.keyboard('{Escape}')
     await filesStep()
@@ -1204,7 +1212,7 @@ describe('opens for a torrent that arrived from outside', () => {
     api.addUrl.mockResolvedValue({ ok: false, message: 'This magnet link cannot be used' })
     await pushOutside(magnet)
     await screen.findByText('This magnet link cannot be used')
-    expect(screen.getByRole('textbox')).toBeInvalid()
+    expect(addressField()).toBeInvalid()
   })
 
   it.each<[string, () => Promise<void>]>([
@@ -1273,7 +1281,7 @@ describe('the keyboard in a dialog', () => {
     let answer: (result: Awaited<ReturnType<Api['addUrl']>>) => void = () => {}
     api.addUrl.mockReturnValue(new Promise((resolve) => (answer = resolve)))
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
-    await user.type(screen.getByRole('textbox'), 'https://v/watch?v=1')
+    await user.type(addressField(), 'https://v/watch?v=1')
     await user.click(screen.getByRole('button', { name: 'Add' }))
     return { api, answer: (result) => answer(result), pushCountdown }
   }
@@ -1299,7 +1307,7 @@ describe('the keyboard in a dialog', () => {
     const { answer } = await addAndWait()
     answer({ ok: false, message: 'No video found on this page' })
     expect(await screen.findByText('No video found on this page')).toBeVisible()
-    expect(screen.getByRole('textbox')).toHaveFocus()
+    expect(addressField()).toHaveFocus()
   })
 
   it('asks once when Add is pressed twice', async () => {
@@ -1321,7 +1329,7 @@ describe('the keyboard in a dialog', () => {
     await user.click(await screen.findByRole('button', { name: 'Add URL' }))
     leaveDialog()
     await user.tab()
-    expect(screen.getByRole('textbox')).toHaveFocus()
+    expect(addressField()).toHaveFocus()
   })
 
   it('only the dialog opened last answers, one Escape for each', async () => {
@@ -1355,7 +1363,13 @@ describe('the keyboard in a dialog', () => {
       }
     }
     const answers = [
-      { what: 'a refusal', result: refusal, shows: refusal.message, stop: 'textbox', name: /./ },
+      {
+        what: 'a refusal',
+        result: refusal,
+        shows: refusal.message,
+        stop: 'textbox',
+        name: /Web address/
+      },
       {
         what: 'a list of qualities',
         result: qualities,

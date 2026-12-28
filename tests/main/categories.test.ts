@@ -1,4 +1,5 @@
-import { DEFAULT_CATEGORY_RULES, categoryFor, folderFor } from '../../src/main/files/categories'
+import { DEFAULT_CATEGORY_RULES, folderFor } from '../../src/main/files/categories'
+import { categoryFor } from '../../src/shared/categories'
 import { defaultSettings } from '../../src/main/settings/settings'
 
 it.each([

@@ -3,13 +3,15 @@ import { openDialogs } from '../lib/openDialogs'
 
 interface Props {
   title: string
+  /** For a dialog that holds more than a question. */
+  wide?: boolean
   /** Escape, or a click outside the dialog. */
   onCancel(): void
   children: React.ReactNode
 }
 
 /** The frame shared by the dialogs: a dimmed page, a titled card, the keyboard kept inside. */
-export function Modal({ title, onCancel, children }: Props): React.JSX.Element {
+export function Modal({ title, wide = false, onCancel, children }: Props): React.JSX.Element {
   const titleId = useId()
   const ref = useRef<HTMLDivElement>(null)
   // Read before the dialog takes the keyboard, so it can be given back afterwards.
@@ -87,7 +89,7 @@ export function Modal({ title, onCancel, children }: Props): React.JSX.Element {
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="card dialog"
+        className={`card dialog${wide ? ' wide' : ''}`}
         onKeyDown={onKeyDown}
       >
         <h2 id={titleId}>{title}</h2>
