@@ -7,6 +7,7 @@ import {
   LINKED_BROWSERS,
   type LinkedBrowser
 } from '../../shared/capture'
+import { APP_NAME } from '../../shared/name'
 
 /**
  * How a browser finds the relay: a value in the registry names a manifest file, and
@@ -101,7 +102,7 @@ export function hostManifestText(): string {
   return JSON.stringify(
     {
       name: HOST_NAME,
-      description: 'Download Manager browser link',
+      description: `${APP_NAME} browser link`,
       path: LAUNCHER_FILE,
       type: 'stdio',
       allowed_origins: [EXTENSION_ORIGIN]

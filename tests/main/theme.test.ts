@@ -82,12 +82,10 @@ describe('the two themes in theme.css', () => {
   })
 
   it('has no colour outside the two lists', () => {
-    /** Each with what makes it the same in both themes. */
-    const allowed = new Map([['.app-icon', 'the tile of the app icon, as in build/icon.svg']])
     const own = RULES.slice(2)
       .filter((rule) => rule.declarations.some(([, value]) => saysColour(value)))
       .map((rule) => rule.selector)
-    expect(own).toEqual([...allowed.keys()])
+    expect(own).toEqual([])
   })
 })
 

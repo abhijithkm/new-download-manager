@@ -1,4 +1,5 @@
 import { siteOf, type CaptureRules } from '../shared/capture'
+import { APP_NAME } from '../shared/name'
 import type { LinkStatus } from './decide'
 import { popupView } from './popup-view'
 // The type only: the worker's code stays out of the popup.
@@ -9,7 +10,7 @@ const ASK_AGAIN_MS = 300
 
 const STATUSES: LinkStatus[] = ['connected', 'app-not-running', 'not-linked']
 
-const NO_ANSWER = 'Download Manager did not answer'
+const NO_ANSWER = `${APP_NAME} did not answer`
 const UNUSABLE = 'This site cannot be used with a login.'
 
 function part<T extends HTMLElement>(id: string): T {

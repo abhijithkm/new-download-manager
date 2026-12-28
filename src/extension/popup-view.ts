@@ -1,4 +1,5 @@
 import type { CaptureRules } from '../shared/capture'
+import { APP_NAME } from '../shared/name'
 import type { LinkStatus } from './decide'
 
 /** What the popup shows. */
@@ -18,9 +19,9 @@ export interface PopupView {
 }
 
 const STATUS: Record<LinkStatus, string> = {
-  connected: 'Connected to Download Manager',
-  'app-not-running': 'Download Manager is not running. The browser downloads files itself.',
-  'not-linked': 'Not linked to Download Manager. Open its Settings and click "Repair browser link".'
+  connected: `Connected to ${APP_NAME}`,
+  'app-not-running': `${APP_NAME} is not running. The browser downloads files itself.`,
+  'not-linked': `Not linked to ${APP_NAME}. Open its Settings and click "Repair browser link".`
 }
 
 const YOUTUBE = ['youtube.com', 'youtu.be', 'youtube-nocookie.com']

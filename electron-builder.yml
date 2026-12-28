@@ -1,5 +1,5 @@
 appId: com.abhijithkm.download-manager
-productName: Download Manager
+productName: Otter Download Manager
 directories:
   buildResources: build
 # Only the built app goes into the installer, with the icon the tray and the

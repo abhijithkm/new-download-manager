@@ -19,7 +19,7 @@ it('is built with the version of the app, and so is the popup', () => {
 
 it('is a version 3 manifest that carries the version it is given', () => {
   expect(m.manifest_version).toBe(3)
-  expect(m.name).toBe('Download Manager capture')
+  expect(m.name).toBe('Otter Download Manager capture')
   expect(m.version).toBe('0.2.0')
   expect(manifest('1.4.2').version).toBe('1.4.2')
 })

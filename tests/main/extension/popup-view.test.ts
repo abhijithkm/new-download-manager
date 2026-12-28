@@ -15,11 +15,11 @@ const HAS = { has: true, login: false }
 const WARNING = 'YouTube can flag an account that is used for downloads like this.'
 
 it.each<[LinkStatus, string]>([
-  ['connected', 'Connected to Download Manager'],
-  ['app-not-running', 'Download Manager is not running. The browser downloads files itself.'],
+  ['connected', 'Connected to Otter Download Manager'],
+  ['app-not-running', 'Otter Download Manager is not running. The browser downloads files itself.'],
   [
     'not-linked',
-    'Not linked to Download Manager. Open its Settings and click "Repair browser link".'
+    'Not linked to Otter Download Manager. Open its Settings and click "Repair browser link".'
   ]
 ])('says where the link stands: %s', (status, sentence) => {
   expect(popupView(status, status === 'connected' ? RULES : null, null, NONE).status).toBe(sentence)
@@ -27,7 +27,7 @@ it.each<[LinkStatus, string]>([
 
 it('has a switch for the site of the tab, on while its downloads are captured', () => {
   expect(popupView('connected', RULES, 'page.test', NONE)).toEqual({
-    status: 'Connected to Download Manager',
+    status: 'Connected to Otter Download Manager',
     note: null,
     switchLabel: 'Capture downloads from page.test',
     switchOn: true,
@@ -69,7 +69,7 @@ it.each<LinkStatus>(['app-not-running', 'not-linked'])(
 it('says so when capture is switched off in the app', () => {
   const view = popupView('connected', { ...RULES, capture: false }, 'page.test', NONE)
   expect(view.note).toBe("Capture is switched off in the app's Settings.")
-  expect(view.status).toBe('Connected to Download Manager')
+  expect(view.status).toBe('Connected to Otter Download Manager')
 })
 
 it('has no note while capture is on', () => {

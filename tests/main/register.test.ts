@@ -256,7 +256,7 @@ describe('hostManifestText', () => {
   it('names the launcher next to it and lets only the extension in', () => {
     expect(JSON.parse(hostManifestText())).toEqual({
       name: 'com.abhijithkm.download_manager',
-      description: 'Download Manager browser link',
+      description: 'Otter Download Manager browser link',
       path: 'host.bat',
       type: 'stdio',
       allowed_origins: [EXTENSION_ORIGIN]

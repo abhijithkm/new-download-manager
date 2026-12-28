@@ -1,4 +1,5 @@
 import { win32 } from 'node:path'
+import { APP_NAME } from '../../shared/name'
 import type { LinkOwner, TorrentLinkStatus } from '../../shared/types'
 
 /**
@@ -103,7 +104,7 @@ export function createTorrentLinks(deps: TorrentLinksDeps): TorrentLinks {
     ...magnetKey(`${CLASSES}\\${MAGNET_CLASS}`),
     [`${CLASSES}\\${TORRENT_CLASS}${COMMAND}`, null, command],
     [`${CLASSES}\\${TORRENT_CLASS}`, null, 'Torrent file'],
-    [CAPABILITIES, 'ApplicationName', 'Download Manager'],
+    [CAPABILITIES, 'ApplicationName', APP_NAME],
     [CAPABILITIES, 'ApplicationDescription', 'Downloads files, videos and torrents'],
     [`${CAPABILITIES}\\URLAssociations`, 'magnet', MAGNET_CLASS],
     [`${CAPABILITIES}\\FileAssociations`, '.torrent', TORRENT_CLASS],
@@ -225,11 +226,15 @@ export function createTorrentLinks(deps: TorrentLinksDeps): TorrentLinks {
     return true
   }
 
-  /** Where the value in Windows' list is there, so is the rest. Only the exe may have moved. */
+  /**
+   * Where the value in Windows' list is there, so is the rest. Only the exe may have moved, and
+   * the app had another name before 0.9.0.
+   */
   async function choiceStands(): Promise<boolean> {
     for (const name of [MAGNET_CLASS, TORRENT_CLASS]) {
       if (!isRight(await read(`${CLASSES}\\${name}${COMMAND}`))) return false
     }
+    if ((await read(CAPABILITIES, 'ApplicationName')) !== APP_NAME) return false
     return (await read(REGISTERED, REGISTERED_NAME)) === REGISTERED_PLACE
   }
 

@@ -172,7 +172,7 @@ it.each(['7.0.9', '7.1', '8.0.0'])(
     expect(words.textContent).toBe('The extension was updated. Reload it to use the new version.')
     expect(button.textContent).toBe('Reload the extension')
     // The rest is as it always is.
-    expect(el('status').textContent).toBe('Connected to Download Manager')
+    expect(el('status').textContent).toBe('Connected to Otter Download Manager')
     expect(el('site').hidden).toBe(false)
     expect(el('video').hidden).toBe(false)
     expect(stub.reloads).toBe(0)

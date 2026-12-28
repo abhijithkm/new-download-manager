@@ -1,24 +1,6 @@
 import { ArrowLeft, Plus, Settings as SettingsIcon } from 'lucide-react'
-
-/** The app's mark: two chevrons running down to a line. The app icon (build/icon.svg) shows the same. */
-function AppMark(): React.JSX.Element {
-  return (
-    <svg
-      width="26"
-      height="26"
-      viewBox="192 192 640 640"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="96"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M336 260l176 176 176-176" opacity="0.6" />
-      <path d="M336 444l176 176 176-176" />
-      <path d="M320 764h384" />
-    </svg>
-  )
-}
+import icon from '../../../../build/icon.svg'
+import { APP_NAME } from '../../../shared/name'
 
 interface Props {
   /** How many downloads are running. */
@@ -52,11 +34,9 @@ export function Header({
 
   return (
     <header className="header">
-      <div className="app-icon" aria-hidden="true">
-        <AppMark />
-      </div>
+      <img className="app-icon" src={icon} alt="" width="46" height="46" />
       <div>
-        <h1>{inSettings ? 'Settings' : 'Download manager'}</h1>
+        <h1>{inSettings ? 'Settings' : APP_NAME}</h1>
         <div className="status-row">
           <p className="status-line">
             {inSettings ? 'Changes are saved at once' : active > 0 ? `${active} active` : 'Idle'}

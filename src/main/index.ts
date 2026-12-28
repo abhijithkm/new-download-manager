@@ -20,6 +20,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import { CHANNELS } from '../shared/api'
+import { APP_NAME } from '../shared/name'
 import type { OutsideTorrent } from '../shared/types'
 import { syncExtension } from './capture/extension-files'
 import { createBrowserLink } from './capture/link'
@@ -111,7 +112,7 @@ function createWindow(show: boolean): BrowserWindow {
     height: 900,
     minWidth: 900,
     minHeight: 600,
-    title: 'Download manager',
+    title: APP_NAME,
     icon,
     show: false,
     autoHideMenuBar: true,
@@ -194,10 +195,10 @@ function sendToWindow(channel: string, payload: unknown): void {
 function createTray(): void {
   // The icon file travels inside the app (see "files" in electron-builder.yml).
   tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 32, height: 32 }))
-  tray.setToolTip('Download manager')
+  tray.setToolTip(APP_NAME)
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Open Download manager', click: showWindow },
+      { label: `Open ${APP_NAME}`, click: showWindow },
       { type: 'separator' },
       { label: 'Quit', click: () => app.quit() }
     ])
@@ -629,7 +630,7 @@ if (!app.requestSingleInstanceLock()) {
 
     startApp().catch((err: unknown) => {
       dialog.showErrorBox(
-        'Download manager could not start',
+        `${APP_NAME} could not start`,
         err instanceof Error ? err.message : String(err)
       )
       app.exit(1)

@@ -177,7 +177,7 @@ function choice(command = COMMAND): Keys {
     [TORRENT_CLASS]: { '': 'Torrent file' },
     [`${TORRENT_CLASS}\\shell\\open\\command`]: { '': command },
     [CAPABILITIES]: {
-      ApplicationName: 'Download Manager',
+      ApplicationName: 'Otter Download Manager',
       ApplicationDescription: 'Downloads files, videos and torrents'
     },
     [`${CAPABILITIES}\\URLAssociations`]: { magnet: 'Abhijithkm.DownloadManager.magnet' },
@@ -776,6 +776,15 @@ describe('writes its command again when the exe has moved', () => {
   })
 })
 
+// Windows shows this name under "Default apps". It was written before the app had its own.
+it('tells Windows its new name where the old one stands, and touches no shared key', async () => {
+  const whole = plus(NOTHING, choice(), magnetLink(), TORRENT_LINK)
+  const r = rig(plus(whole, { [CAPABILITIES]: { ApplicationName: 'Download Manager' } }))
+  expect(await r.links.apply(true)).toEqual(OURS)
+  expect(r.registry.all()).toEqual(registry(whole).all())
+  expect([...writesUnder(r, MAGNET), ...writesUnder(r, DOT_TORRENT)]).toEqual([])
+})
+
 it('writes nothing for a copy under test', async () => {
   const empty = rig(NOTHING, { readOnly: true })
   expect(await empty.links.apply(true)).toEqual(NOBODYS)
@@ -866,9 +875,10 @@ describe('finishes a choice that was cut off', () => {
   it.each([
     `${MAGNET_CLASS}\\shell\\open\\command`,
     `${TORRENT_CLASS}\\shell\\open\\command`,
+    CAPABILITIES,
     REGISTERED
   ])('also when it could not find out how the choice stands: %s', async (key) => {
-    // Everything is there and right, so each of the three is asked, and only the missing answer
+    // Everything is there and right, so each of the four is asked, and only the missing answer
     // makes the app write the choice again.
     const r = rig(WHOLE, {
       answer: (args) => (!isWrite(args) && args[1] === key ? NOT_RUN : undefined)

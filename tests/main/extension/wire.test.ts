@@ -1031,7 +1031,14 @@ describe("a message about video from the extension's script in a page", () => {
     b.port().say(AWAY)
     await flush()
     expect(respond.mock.calls).toEqual([
-      [{ ok: false, message: 'Download Manager is not running', protected: false, hint: null }]
+      [
+        {
+          ok: false,
+          message: 'Otter Download Manager is not running',
+          protected: false,
+          hint: null
+        }
+      ]
     ])
   })
 

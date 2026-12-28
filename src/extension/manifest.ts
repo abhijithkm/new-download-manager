@@ -1,4 +1,5 @@
 import { EXTENSION_KEY } from '../shared/capture'
+import { APP_NAME } from '../shared/name'
 
 /**
  * The extension's manifest. The key gives it the same ID in every browser and on
@@ -7,9 +8,9 @@ import { EXTENSION_KEY } from '../shared/capture'
 export function manifest(version: string): Record<string, unknown> {
   return {
     manifest_version: 3,
-    name: 'Download Manager capture',
+    name: `${APP_NAME} capture`,
     version,
-    description: 'Hands downloads over to the Download Manager app on this computer.',
+    description: `Hands downloads over to ${APP_NAME} on this computer.`,
     key: EXTENSION_KEY,
     // From this version on a worker stays awake while its native port is open.
     minimum_chrome_version: '116',

@@ -36,7 +36,7 @@ type Replies = Record<string, (message: Message) => unknown>
 
 const DOWNLOAD = 'Download video'
 const PROTECTED = "Protected video, can't download"
-const NO_ANSWER = 'Download Manager did not answer'
+const NO_ANSWER = 'Otter Download Manager did not answer'
 const SRC = 'https://a.test/clip.mp4'
 const CHOICES = {
   ok: true,

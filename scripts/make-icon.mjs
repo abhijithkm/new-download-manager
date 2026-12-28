@@ -1,19 +1,30 @@
 // Draws the app icon from build/icon.svg. Run it with Electron, which brings
 // the browser that does the drawing:  npm run icon
 //
-//   build/icon.png      1024 px  the installer and the exe (electron-builder makes the .ico from it)
-//   resources/icon.png   256 px  the window, the tray and the notifications
+//   build/icon.png                 1024 px  the installer and the exe (electron-builder makes the .ico from it)
+//   resources/icon.png              256 px  the window, the tray, the notifications and the extension
+//   website/assets/icon.png          96 px  the website's tab
+//   website/assets/touch-icon.png   180 px  the website on a phone's home screen, without round corners:
+//                                           the phone cuts them itself
+//   website/assets/icon.svg                 a copy
 import { app, BrowserWindow } from 'electron'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const svg = readFileSync(join(root, 'build', 'icon.svg'))
+const source = join(root, 'build', 'icon.svg')
+const svg = readFileSync(source, 'utf8')
+const square = svg
+  .replace('viewBox="0 0 1024 1024"', 'viewBox="48 48 928 928"')
+  .replace('rx="224"', 'rx="0"')
+if (!/viewBox="48 .* rx="0"/s.test(square)) throw new Error('build/icon.svg has no round tile')
 
 const sizes = [
-  [join('build', 'icon.png'), 1024],
-  [join('resources', 'icon.png'), 256]
+  [join('build', 'icon.png'), 1024, svg],
+  [join('resources', 'icon.png'), 256, svg],
+  [join('website', 'assets', 'icon.png'), 96, svg],
+  [join('website', 'assets', 'touch-icon.png'), 180, square]
 ]
 
 // The browser wants a profile folder. Give it one inside node_modules, which git ignores,
@@ -34,13 +45,13 @@ app
     const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } })
     await win.loadURL('about:blank')
 
-    for (const [file, size] of sizes) {
+    for (const [file, size, drawing] of sizes) {
       const dataUrl = await win.webContents.executeJavaScript(`(async () => {
         const image = new Image()
         await new Promise((resolve, reject) => {
           image.onload = resolve
           image.onerror = () => reject(new Error('build/icon.svg could not be drawn'))
-          image.src = 'data:image/svg+xml;base64,${svg.toString('base64')}'
+          image.src = 'data:image/svg+xml;base64,${Buffer.from(drawing).toString('base64')}'
         })
         const canvas = document.createElement('canvas')
         canvas.width = canvas.height = ${size}
@@ -52,6 +63,7 @@ app
       console.log(`${file}  ${size} px`)
     }
 
+    copyFileSync(source, join(root, 'website', 'assets', 'icon.svg'))
     win.destroy()
     app.quit()
   })

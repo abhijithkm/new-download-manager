@@ -1,20 +1,53 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <!--
-    The app icon: two chevrons running down to a line, for a fast download.
-    scripts/make-icon.mjs turns this file into build/icon.png (installer, exe)
-    and resources/icon.png (window, tray, notifications). The same mark is drawn
-    in the window's header (src/renderer/src/components/Header.tsx).
+    The app icon: an otter with the download arrow on its chest. The window's header shows this
+    file itself (src/renderer/src/components/Header.tsx). scripts/make-icon.mjs draws the
+    pictures from it for the installer, the exe, the tray, the extension and the website.
   -->
   <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="water" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#5a97fb" />
       <stop offset="1" stop-color="#1f53cc" />
     </linearGradient>
+    <clipPath id="tile"><rect x="48" y="48" width="928" height="928" rx="224" /></clipPath>
   </defs>
-  <rect x="48" y="48" width="928" height="928" rx="224" fill="url(#tile)" />
-  <g fill="none" stroke="#ffffff" stroke-width="96" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M336 260l176 176 176-176" opacity="0.6" />
-    <path d="M336 444l176 176 176-176" />
-    <path d="M320 764h384" />
+  <g clip-path="url(#tile)">
+    <rect width="1024" height="1024" fill="url(#water)" />
+    <path fill="#7a4e33" d="M250 520C236 700 196 800 150 1000H874C828 800 788 700 774 520Z" />
+    <path fill="#f7e6d0" d="M352 560C346 700 318 860 300 1000H724C706 860 678 700 672 560Z" />
+    <g fill="#5a3723">
+      <ellipse cx="206" cy="312" rx="58" ry="54" />
+      <ellipse cx="818" cy="312" rx="58" ry="54" />
+    </g>
+    <path
+      fill="#7a4e33"
+      d="M512 136C330 136 206 208 190 352C176 488 262 608 512 608C762 608 848 488 834 352C818 208 694 136 512 136Z"
+    />
+    <path
+      fill="#f7e6d0"
+      d="M512 364C470 332 404 332 352 364C286 404 262 478 306 536C346 588 428 608 512 608C596 608 678 588 718 536C762 478 738 404 672 364C620 332 554 332 512 364Z"
+    />
+    <g fill="#22140c">
+      <circle cx="344" cy="286" r="38" />
+      <circle cx="680" cy="286" r="38" />
+      <path d="M420 348Q512 306 604 348Q616 402 512 442Q408 402 420 348Z" />
+    </g>
+    <g fill="#ffffff">
+      <circle cx="357" cy="273" r="12" />
+      <circle cx="693" cy="273" r="12" />
+    </g>
+    <g fill="none" stroke="#22140c" stroke-linecap="round">
+      <path stroke-width="24" d="M512 434V482M424 488Q470 528 512 480Q554 528 600 488" />
+      <path stroke-width="15" d="M318 440L150 410M314 480L146 492M706 440L874 410M710 480L878 492" />
+    </g>
+    <g
+      fill="none"
+      stroke="#1f53cc"
+      stroke-width="66"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <path d="M512 696V870M416 786L512 880L608 786" />
+    </g>
   </g>
 </svg>

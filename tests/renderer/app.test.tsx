@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import type { Api } from '../../src/shared/api'
@@ -1751,9 +1752,18 @@ describe('settings', () => {
     expect(screen.queryByTestId('tile-speed')).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Downloads' }))
-    expect(screen.getByRole('heading', { level: 1, name: 'Download manager' })).toBeVisible()
+    expect(screen.getByRole('heading', { level: 1, name: 'Otter Download Manager' })).toBeVisible()
     expect(screen.queryByRole('main', { name: 'Settings' })).toBeNull()
     expect(screen.getByText('a.zip')).toBeVisible()
+  })
+
+  it("shows the app's own icon in the header", async () => {
+    renderApp([])
+    await screen.findByRole('button', { name: 'Settings' })
+    const src = document.querySelector('.header img')!.getAttribute('src')!
+    // Small enough to be built into the page itself.
+    expect(src).toMatch(/^data:image\/svg\+xml;base64,/)
+    expect(atob(src.slice(src.indexOf(',') + 1))).toBe(readFileSync('build/icon.svg', 'utf8'))
   })
 
   it('opens on a double click, and does not lead straight back', async () => {

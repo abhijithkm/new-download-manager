@@ -9,6 +9,7 @@ import {
   type SniffedMedia,
   type VideoRow
 } from '../shared/capture'
+import { APP_NAME } from '../shared/name'
 import { cookieHeader } from './capture'
 import type { Link } from './link'
 import { mediaKey, namesStream } from './media'
@@ -99,9 +100,9 @@ const MAX_COOKIE = 65536
 const MAX_LISTS = 10
 
 const NO_VIDEO = 'No video found on this page'
-const NOT_RUNNING = 'Download Manager is not running'
-const NO_ANSWER = 'Download Manager did not answer'
-const TOO_OLD = 'This version of Download Manager cannot download video. Update the app.'
+const NOT_RUNNING = `${APP_NAME} is not running`
+const NO_ANSWER = `${APP_NAME} did not answer`
+const TOO_OLD = `This version of ${APP_NAME} cannot download video. Update the app.`
 const PROTECTED = "Protected video, can't download"
 const OUT_OF_DATE = 'That list is out of date. Press the button again.'
 /** The app's words. */

@@ -12,7 +12,8 @@ const PROTECTED = "Protected video, can't download"
 const LOOKING = 'Looking for video…'
 const STARTING = 'Starting…'
 const STARTED = 'Download started'
-const NO_ANSWER = 'Download Manager did not answer'
+// Not from src/shared/name.ts: this script has to be one file (see vite.extension.config.ts).
+const NO_ANSWER = 'Otter Download Manager did not answer'
 
 /** The pointer, and what lies under the button, are looked at this often at most. */
 const LOOK_MS = 100

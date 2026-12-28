@@ -373,15 +373,10 @@ select {
   gap: 14px;
 }
 
+/* The drawing has a margin of its own: at 46 px its tile is 42 px, as high as the words beside it. */
 .app-icon {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-  /* The tile of the app icon (build/icon.svg). */
-  background: linear-gradient(135deg, #5a97fb, #1f53cc);
-  color: var(--primary-text);
+  display: block;
+  margin: -2px;
 }
 
 .header h1 {

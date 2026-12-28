@@ -50,9 +50,9 @@ const ROWS: VideoRow[] = [
   { line: 'A place the ask did not have', media: 7 }
 ]
 
-const NOT_RUNNING = 'Download Manager is not running'
-const NO_ANSWER = 'Download Manager did not answer'
-const TOO_OLD = 'This version of Download Manager cannot download video. Update the app.'
+const NOT_RUNNING = 'Otter Download Manager is not running'
+const NO_ANSWER = 'Otter Download Manager did not answer'
+const TOO_OLD = 'This version of Otter Download Manager cannot download video. Update the app.'
 const NO_VIDEO = 'No video found on this page'
 const PROTECTED = "Protected video, can't download"
 const OUT_OF_DATE = 'That list is out of date. Press the button again.'
