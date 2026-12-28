@@ -5,14 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light" />
     <meta name="theme-color" content="#eef2fb" />
-    <title>Download Manager: faster downloads for Windows, video too</title>
+    <title>Otter Download Manager: faster downloads for Windows, video too</title>
     <meta
       name="description"
       content="A free download manager for Windows 10 and 11. It fetches files over several connections at once, keeps a queue, and puts a Download video button on video players."
     />
     <link rel="canonical" href="https://abhijithkm.space/new-download-manager/" />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Download Manager" />
+    <meta property="og:site_name" content="Otter Download Manager" />
     <meta property="og:title" content="Faster downloads for Windows. Video too." />
     <meta
       property="og:description"
@@ -28,7 +28,7 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="Download Manager. Faster downloads for Windows. Video too. Beside the words, a drawn video player with the Download video button."
+      content="Otter Download Manager. Faster downloads for Windows. Video too. Beside the words, a drawn video player with the Download video button."
     />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="assets/icon.png" type="image/png" sizes="96x96" />
@@ -49,18 +49,15 @@
     <a class="skip" href="#main">Skip to the content</a>
 
     <svg class="sprite" aria-hidden="true" focusable="false" width="0" height="0">
-      <symbol id="i-mark" viewBox="192 192 640 640">
-        <g
+      <symbol id="i-download" viewBox="0 0 24 24">
+        <path
           fill="none"
           stroke="currentColor"
-          stroke-width="96"
+          stroke-width="2.4"
           stroke-linecap="round"
           stroke-linejoin="round"
-        >
-          <path d="M336 260l176 176 176-176" opacity="0.6" />
-          <path d="M336 444l176 176 176-176" />
-          <path d="M320 764h384" />
-        </g>
+          d="M12 4v11M7 10.5l5 5 5-5M5 20h14"
+        />
       </symbol>
       <symbol id="i-video" viewBox="0 0 24 24">
         <g
@@ -134,10 +131,8 @@
 
     <header class="top wrap">
       <p class="brand">
-        <span class="app-icon" aria-hidden="true"
-          ><svg width="22" height="22"><use href="#i-mark" /></svg
-        ></span>
-        Download Manager
+        <img class="app-icon" src="assets/icon.svg" alt="" width="40" height="40" />
+        Otter Download Manager
       </p>
       <a class="top-link" href="https://github.com/abhijithkm/new-download-manager">GitHub</a>
     </header>
@@ -163,7 +158,7 @@
               data-release="installer"
               href="https://github.com/abhijithkm/new-download-manager/releases/latest"
             >
-              <svg width="22" height="22" aria-hidden="true"><use href="#i-mark" /></svg>
+              <svg width="22" height="22" aria-hidden="true"><use href="#i-download" /></svg>
               Download for Windows
             </a>
             <p class="facts">
@@ -195,9 +190,7 @@
               <div class="browser-bar" aria-hidden="true">
                 <span class="browser-nav"></span>
                 <span class="browser-address">videos.example/walk-in-the-hills</span>
-                <span class="browser-ext"
-                  ><svg width="12" height="12"><use href="#i-mark" /></svg
-                ></span>
+                <img class="browser-ext" src="assets/icon.svg" alt="" width="22" height="22" />
               </div>
               <div class="browser-page">
                 <div class="player" id="demo-player">
@@ -278,11 +271,9 @@
 
             <div class="dm" id="demo-app">
               <div class="dm-head">
-                <span class="app-icon small" aria-hidden="true"
-                  ><svg width="18" height="18"><use href="#i-mark" /></svg
-                ></span>
+                <img class="app-icon small" src="assets/icon.svg" alt="" width="28" height="28" />
                 <p>
-                  <span class="dm-app">Download manager</span>
+                  <span class="dm-app">Otter Download Manager</span>
                   <span class="dm-status" id="demo-active">1 active</span>
                 </p>
               </div>
@@ -359,7 +350,7 @@
             />
             <img
               src="assets/app-main.webp"
-              alt="The Download Manager window with its list of downloads. Some are running with 8 connections each, one is paused and two are done."
+              alt="The Otter Download Manager window with its list of downloads. Some are running with 8 connections each, one is paused and two are done."
               width="1180"
               height="900"
             />
@@ -493,7 +484,7 @@
               <span class="pic pic-popup">
                 <img
                   src="assets/popup.webp"
-                  alt="The extension’s small window. It says Connected to Download Manager. Below are a ticked box, Capture downloads from videos.example, and a button, Find video on this page."
+                  alt="The extension’s small window. It says Connected to Otter Download Manager. Below are a ticked box, Capture downloads from videos.example, and a button, Find video on this page."
                   width="300"
                   height="145"
                   loading="lazy"
@@ -771,11 +762,9 @@
                   <span class="ext-button ghost"><span class="bar"></span></span>
                 </div>
                 <div class="ext-card">
-                  <span class="app-icon small"
-                    ><svg width="16" height="16"><use href="#i-mark" /></svg
-                  ></span>
+                  <img class="app-icon small" src="assets/icon.svg" alt="" width="28" height="28" />
                   <div>
-                    <p class="ext-name">Download Manager capture</p>
+                    <p class="ext-name">Otter Download Manager capture</p>
                     <span class="bar w80"></span>
                     <span class="bar w40"></span>
                   </div>
@@ -785,7 +774,7 @@
             </div>
             <figcaption>
               A drawing of the browser’s Extensions page, not a screenshot. Each browser puts the
-              switch and the button in a slightly different place. After step 4 the extension,
+              switch and the button in a slightly different place. After step 4 the extension, Otter
               Download Manager capture, is in the list.
             </figcaption>
           </figure>
@@ -942,10 +931,8 @@
       <div class="wrap foot-grid">
         <div>
           <p class="brand">
-            <span class="app-icon small" aria-hidden="true"
-              ><svg width="16" height="16"><use href="#i-mark" /></svg
-            ></span>
-            Download Manager
+            <img class="app-icon small" src="assets/icon.svg" alt="" width="28" height="28" />
+            Otter Download Manager
           </p>
           <p>Free for personal use. Only download what you have the right to.</p>
           <p>This page has no tracking and loads nothing from other servers.</p>

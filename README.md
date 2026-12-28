@@ -1,6 +1,6 @@
-# Download manager
+# Otter Download Manager
 
-A personal download manager for Windows. It splits each download into several connections to
+A personal download manager for Windows, called Download Manager up to version 0.8.0. It splits each download into several connections to
 make it faster, keeps a queue, resumes after a pause or a restart, and sorts finished files into
 folders by type.
 
@@ -330,8 +330,8 @@ When there is nothing to pick, the list says why:
 - "Protected video, can't download". The video is encrypted (DRM). Often the button itself reads
   these words and does nothing, and the popup says the same.
 - "Live streams are not supported"
-- "Download Manager is not running": the app was closed meanwhile.
-- "Download Manager did not answer". For a list that comes after a minute and a half, for a row
+- "Otter Download Manager is not running": the app was closed meanwhile.
+- "Otter Download Manager did not answer". For a list that comes after a minute and a half, for a row
   you clicked after 20 seconds. The download may have started all the same: look in the app before
   you click again.
 - one of the other reasons under [Video](#video)
@@ -817,8 +817,8 @@ In the list:
 **Open magnet links and .torrent files with this app**, in **Settings** > **Torrents**, is on
 unless you switch it off. The installed app then opens them where no other program does. Where one
 does, it keeps them, and Settings says so: "Another program opens magnet links on this PC." or
-"Another program opens .torrent files on this PC." To give them to the app, choose Download Manager
-for them in Windows, under Settings > Apps > Default apps.
+"Another program opens .torrent files on this PC." To give them to the app, choose Otter
+Download Manager for them in Windows, under Settings > Apps > Default apps.
 
 With the switch off, the app takes its entries out of the registry again. A `.torrent` file that
 you click in a browser with the extension still opens in the app.
@@ -926,8 +926,8 @@ item of the Internet Archive.
 3. Open a `.torrent` file in Explorer, on a PC where no other program has them. The app comes
    forward with the files. It does so as soon as the installed app has been started once, without
    signing out of Windows. On a PC where another program has them, Settings says
-   `Another program opens .torrent files on this PC.` and that program opens it. Choose Download
-   Manager for `.torrent` under Settings > Apps > Default apps: now the app opens it, and Settings
+   `Another program opens .torrent files on this PC.` and that program opens it. Choose Otter
+   Download Manager for `.torrent` under Settings > Apps > Default apps: now the app opens it, and Settings
    no longer says so.
 4. Click a magnet link on a web page. The browser asks whether to open a program, and the app comes
    forward, looking for the torrent. Where other programs can open magnet links too, Windows may
@@ -945,8 +945,8 @@ item of the Internet Archive.
 10. Put a file of your own into the folder of a torrent, then delete the torrent with its files. The
     torrent's files are gone, and yours is still there.
 11. On a PC where no other program has magnet links: switch off **Open magnet links and .torrent
-    files with this app**. `reg query "HKCU\Software\Classes\magnet"` finds nothing, and Download
-    Manager is no choice under Default apps any more. Switch it on again: both are back. What
+    files with this app**. `reg query "HKCU\Software\Classes\magnet"` finds nothing, and Otter
+    Download Manager is no choice under Default apps any more. Switch it on again: both are back. What
     `reg query "HKCU\Software\DownloadManager"` says is the same throughout: that key is another
     program's.
 12. On a PC where another torrent program has magnet links, Settings says so, and that program still
@@ -1047,9 +1047,16 @@ than about 170 characters. Move the project to a shorter path, or map the folder
 drive letter with `subst`, run `npm run build` in the real folder, then run
 `npx electron-builder --win --publish never` from the mapped one.
 
-The icon of the app, the installer, the tray and the notifications is drawn from one file,
-`build/icon.svg`. After changing it, run `npm run icon`. That writes `build/icon.png` and
-`resources/icon.png`, which are kept in the repository, so a build does not need this step.
+The icon of the app, the installer, the tray, the notifications, the extension and the website is
+drawn from one file, `build/icon.svg`. After changing it, run `npm run icon`. That writes
+`build/icon.png`, `resources/icon.png` and three files in `website/assets`. They are kept in the
+repository, so a build does not need this step.
+
+People read the name Otter Download Manager. Windows, the browsers and the updater know the app by
+older names, which must stay: the app id `com.abhijithkm.download-manager`, the package name
+`download-manager`, which also names the data folder and the installer's file,
+`download-manager.exe`, and what the browser link and the magnet links are registered under. With
+another one an update would become a second app beside the first, with an empty list.
 
 The programs by others that the installer carries are listed in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
@@ -1058,7 +1065,7 @@ The programs by others that the installer carries are listed in
 
 `dist\win-unpacked` holds the app as the installer brings it. **On a PC with the installed app, do
 not start it from there as it is.** When a copy sets up notifications, Electron writes that copy
-into the shortcut **Download Manager** in the Start menu, whatever data folder the copy has. From
+into the shortcut **Otter Download Manager** in the Start menu, whatever data folder the copy has. From
 then on the shortcut opens the copy and not the installed app.
 
 Pack the copy under another name and with another app id, which leaves that shortcut alone, and give
@@ -1066,14 +1073,14 @@ it a data folder of its own:
 
 ```powershell
 npm run build
-npx electron-builder --win --dir --publish never "--config.productName=Download Manager Rehearsal" "--config.appId=com.abhijithkm.download-manager.rehearsal"
+npx electron-builder --win --dir --publish never "--config.productName=Otter Download Manager Rehearsal" "--config.appId=com.abhijithkm.download-manager.rehearsal"
 .\dist\win-unpacked\download-manager.exe "--user-data-dir=$env:TEMP\download-manager-try"
 ```
 
 Without `--user-data-dir` a copy counts as the installed app: it opens your real list, and takes the
 browser link, the magnet links and the `.torrent` files for itself.
 
-Afterwards delete the shortcut **Download Manager Rehearsal** from the Start menu.
+Afterwards delete the shortcut **Otter Download Manager Rehearsal** from the Start menu.
 
 If the shortcut of the installed app does open a copy, put the one from the desktop in its place, in
 `%APPDATA%\Microsoft\Windows\Start Menu\Programs`. The installed app probably does the same by
@@ -1092,7 +1099,7 @@ new version.
 3. Make the release. The tag is the version with a `v` in front, and all three files go in:
 
    ```powershell
-   gh release create v0.8.0 dist/download-manager-0.8.0-setup.exe dist/download-manager-0.8.0-setup.exe.blockmap dist/latest.yml --title "Download Manager 0.8.0" --notes "What changed"
+   gh release create v0.8.0 dist/download-manager-0.8.0-setup.exe dist/download-manager-0.8.0-setup.exe.blockmap dist/latest.yml --title "Otter Download Manager 0.8.0" --notes "What changed"
    ```
 
 4. Look at the [website](#website) a few minutes later. It takes the new release by itself: the

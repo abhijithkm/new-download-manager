@@ -1,5 +1,5 @@
 /*
- * Download Manager, the landing page. Colours and sizes of the app's own parts come from the
+ * Otter Download Manager, the landing page. Colours and sizes of the app's own parts come from the
  * app's theme (src/renderer/src/theme.css); the Download video button and its list from the
  * extension (src/extension/page/overlay.ts).
  */
@@ -203,21 +203,18 @@ var {
   letter-spacing: -0.005em;
 }
 
+/* The drawing has a margin of its own, so it is a little larger than its tile looks. */
 .app-icon {
-  display: grid;
-  place-items: center;
   flex: none;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #5a97fb, #1f53cc);
-  color: #ffffff;
+  width: 40px;
+  height: 40px;
+  margin: -2px;
 }
 
 .app-icon.small {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
+  width: 28px;
+  height: 28px;
+  margin: -1px;
 }
 
 .top-link {
@@ -433,14 +430,10 @@ h1 span:last-child {
 }
 
 .browser-ext {
-  display: grid;
-  place-items: center;
   flex: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: linear-gradient(135deg, #5a97fb, #1f53cc);
-  color: #ffffff;
+  width: 22px;
+  height: 22px;
+  margin: -1px;
 }
 
 .browser-page {
@@ -619,9 +612,9 @@ h1 span:last-child {
 }
 
 .dm-head .app-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
+  width: 36px;
+  height: 36px;
+  margin: -2px;
 }
 
 .dm-app {
