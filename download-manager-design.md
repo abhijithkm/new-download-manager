@@ -1294,18 +1294,22 @@ there is no app.
   after the browser, or started again, is found without anyone doing
   anything. When the relay itself goes away, the extension starts a new
   one, first after 5 seconds and then with longer waits, up to a minute.
-- A relay is the app's own exe, and an installer ends every process of the
-  app before it replaces the files. So that no browser brings a relay back
-  in the middle of that, the app puts a file named `updating` into the
+- A relay is the app's own exe, and while one runs, an installer cannot
+  replace the app's files. So that no browser brings a relay back in the
+  middle of an update, the app puts a file named `updating` into the
   `browser-link` folder before it hands over to an installer ("Restart and
   update", or a quit with an update that installs itself). While the file
   is there the launcher starts nothing, which the extension takes for "app
   not running". The app takes the file away when it starts. After "Restart
   and update" the file also goes by itself after a minute if the app still
-  runs then: the installer did not start. The uninstaller of 0.10.1 and
-  later puts the file there too (`build/installer.nsh`), so an uninstall,
-  and an installer that is started by hand over such a version, hold the
-  browsers back as well. (Calls: the file and the minute.)
+  runs then: the installer did not start. (Calls: the file and the
+  minute.)
+- The installer and the uninstaller put the same file there themselves and
+  then end the relays that run (`build/installer.nsh`, the uninstaller from
+  0.10.1 on, the installer from 0.10.2 on). electron-builder's own look for
+  the app does not do that when a single relay runs: it overlooks a program
+  that runs only once. An update over a version up to 0.10.1 then stopped
+  with "Failed to uninstall old application files", with one browser open.
 - Messages are framed the way native messaging frames them, on the pipe
   too: a length, then JSON. One message is at most 1 MB.
 
@@ -1838,8 +1842,10 @@ As built for torrents (calls):
   things are done for real in these tests: `cmd.exe` runs the launcher the
   browsers start, with a stand-in for the app's exe, and the mark of a file
   from the internet is written to a file and read back.
-- No test and no rehearsal runs an installer. An update with a browser open
-  is on the README's list of checks by hand.
+- No test runs an installer. The step of the installer and the uninstaller
+  that ends the relays was rehearsed with both built under a throwaway name
+  and with a stand-in for the browsers. An update with a browser open is on
+  the README's list of checks by hand.
 - No test drives a real browser. The wiring was rehearsed on the built app
   with a script that is not in the repository and plays the browser's part:
   it starts the relay through the launcher, offers downloads from a local

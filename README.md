@@ -994,9 +994,14 @@ The installed app updates itself from this repository's releases.
   a small helper from the app's own files, and the app holds those helpers back until it has
   started again. The extension finds the app again within a minute after that, or with the next
   download.
-- Before you run an installer yourself (the Setup file from the releases page, to reinstall or
-  to go back a version), close Chrome, Edge and Brave. Otherwise those helpers can make the
-  installer say that the app is still running.
+- The browsers may stay open for all of this, also when you run an installer yourself (the Setup
+  file from the releases page, to reinstall or to go back a version). An installer up to 0.10.1 may
+  then say that the app is running, although only those helpers do: click **OK**.
+- If an update stops with "Failed to uninstall old application files. Please try running the
+  installer again.: 2", the installed version is still whole: the installer puts back what it has
+  moved. Click **OK**, start the app from the Start menu, and update to version 0.10.2 or later.
+  Installers up to 0.10.1 stopped so when exactly one browser with the extension was open, because
+  they overlooked its helper.
 
 The installer is not signed. An update is accepted only when its SHA-512 matches the one in the
 release's `latest.yml`, so the safety of an update rests on who can publish releases in this
@@ -1055,7 +1060,7 @@ This makes three files in `dist`:
   find out whether a newer version exists.
 
 The video programs make the app much larger. Unpacked (`dist\win-unpacked`), the app folder is
-about 709 MB, of which its tools folder `resources\bin` is about 335 MB. The installer of 0.10.1 is
+about 709 MB, of which its tools folder `resources\bin` is about 335 MB. The installer of 0.10.2 is
 228 MB, against 117 MB for 0.2.0, which came without yt-dlp, FFmpeg and Deno. These two are the
 sizes Windows and the browsers show, where 1 MB is 1,048,576 bytes.
 
@@ -1121,7 +1126,7 @@ new version.
 3. Make the release. The tag is the version with a `v` in front, and all three files go in:
 
    ```powershell
-   gh release create v0.10.1 dist/otter-download-manager-0.10.1-setup.exe dist/otter-download-manager-0.10.1-setup.exe.blockmap dist/latest.yml --title "Otter Download Manager 0.10.1" --notes "What changed"
+   gh release create v0.10.2 dist/otter-download-manager-0.10.2-setup.exe dist/otter-download-manager-0.10.2-setup.exe.blockmap dist/latest.yml --title "Otter Download Manager 0.10.2" --notes "What changed"
    ```
 
 4. Look at the [website](#website) a few minutes later. It takes the new release by itself: the
