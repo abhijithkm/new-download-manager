@@ -75,13 +75,16 @@ npm run dev
 
 Click **Add URL**, paste an address that starts with `http`, `https` or `ftp`, or a magnet link,
 and press Enter. The address of a page with a video offers a list of qualities first (see
-[Video](#video)), and a torrent the list of its files (see [Torrents](#torrents)).
+[Video](#video)), and a torrent the list of its files (see [Torrents](#torrents)). Under
+**Save to** you can choose a folder for this download alone (see
+[A folder for one download](#a-folder-for-one-download)).
 
 - Select rows with a click, Ctrl+click or Shift+click, then use **Resume**, **Pause** or
   **Delete**. The arrow keys, Delete and Ctrl+A work too.
 - Double-click a finished row to open the file. For a torrent of several files it opens the folder.
-- The **...** button on a row, or a right-click, gives Show in folder, Copy address (for a torrent,
-  a magnet link), Restart, and Retry on a failed row.
+- The **...** button on a row, or a right-click, gives Details, Show in folder, Copy address (for a
+  torrent, a magnet link), Restart, and Retry on a failed row.
+- **Details** opens a panel under the list (see [Details of a download](#details-of-a-download)).
 - **Clear finished** removes finished rows from the list. The files stay.
 - Tick **Download later** in the Add dialog, or pick it from a row's menu, to leave a download to
   the schedule. With the schedule off it waits until you resume it. **Download now** in the same
@@ -97,6 +100,38 @@ and press Enter. The address of a page with a video offers a list of qualities f
   about the page. The app takes a magnet link and the full path of a `.torrent` file in the same
   way. For those the window always comes forward, with the torrent's files to choose from. Put a
   magnet link in quotes: PowerShell does not take the `&` in it otherwise.
+
+### Details of a download
+
+**Details** in a row's menu opens a panel under the list. While it is open, it shows the row you
+choose, the one clicked last when you choose several. The cross or Escape closes it. What it shows
+is asked for once a second, and only while the panel is open and the window is on the screen.
+
+- **Overview**: how much is there, the speed and the time left, when it was added and finished, the
+  folder with **Open folder**, and **Copy address** or **Copy magnet link**. Beside it stands a map
+  of the pieces of the download: a full square is there, a pale one partly, an empty one is missing.
+  With many pieces one square stands for several. The map needs the size of the file and shows from
+  the moment the download runs.
+- **Files**, for a torrent: each chosen file with how much of it is there, and its size.
+- **Peers**, for a torrent that is not done: the others the app is connected to, with their address,
+  the program they use, how much of the torrent they have, and the speed from and to each of them.
+- **Connections**, for a file that is not done: the servers it comes from, the number of connections
+  to each, and their speed.
+
+A video has the overview only, without a map: yt-dlp tells no more than the row shows.
+
+### A folder for one download
+
+**Save to** in the Add dialog is for the download you are adding, and changes nothing in Settings.
+Type a folder or pick one with **Browse**. A folder that is not there yet is made. While you leave the
+field empty, or as the dialog filled it in, the download goes to the folder for its type.
+
+The line under the field says how much is free on that drive. When the size is known and it is more
+than that, the line says so: "This needs 60.0 GB, and only 45.2 GB is free on this drive." You can
+still go on, for example when you are about to make room.
+
+Nothing is added while the field holds a folder the app cannot use. It then says "Enter a full folder
+path, for example C:\Downloads", "This drive cannot be reached" or "There is a file with this name".
 
 ## Settings
 
@@ -737,9 +772,12 @@ A magnet link only names a torrent. The app first has to find somebody who has i
 "Looking for the torrent…" meanwhile. **Cancel** or Escape stops the search. After two minutes
 without success it ends with "Nobody who has this torrent could be found. Try again later."
 
-Then the dialog shows the torrent's name and its files, all ticked. Take the tick off the files you
-do not want; **All files** ticks or unticks them all. A line under the list counts them, such as
-`3 of 4 files · 58 MB`. Click **Download**. The files of a torrent are never downloaded before
+Then the dialog shows the torrent's name and its files in their folders, all ticked. Take the tick
+off the files you do not want. The box of a folder ticks or unticks all that is in it, and **All
+files** does so for the whole torrent. A click on a folder's name opens or shuts it; with more than
+100 files they are shut at first. **Find a file** leaves the files with that text in their path, and
+the box at the top then ticks or unticks only those. A line under the list counts the ticked files,
+such as `3 of 4 files · 58 MB`. Click **Download**. The files of a torrent are never downloaded before
 that, whichever way the torrent came. **Download later** and **Back** work as for any download. A
 list can be chosen from for 30 minutes; after that the dialog says "That list is out of date. Add
 the torrent again."
@@ -752,9 +790,10 @@ In the list:
 
 - One torrent is one row. It says how much is there, the speed, the time left, and with how many
   others the app is connected: `12 MB of 58 MB · 6.4 MB/s · 8 s left · 14 peers`. While there is
-  nobody, it says `looking for peers`.
+  nobody, it says `looking for peers`. **Details** in the row's menu shows who they are and how far
+  each file is (see [Details of a download](#details-of-a-download)).
 - A torrent goes to the folder `Torrents` in your `Downloads` folder, unless Settings says
-  otherwise. A torrent of one file arrives as that file, one of several files as a folder with its
+  otherwise or you choose another folder as you add it. A torrent of one file arrives as that file, one of several files as a folder with its
   name.
 - The queue, pause, resume, **Restart**, **Download later** and the schedule work as for a file,
   and an unfinished torrent carries on after a restart of the app. The speed limit holds for all
@@ -844,8 +883,8 @@ What is refused, and the words for it:
 - a torrent of the newer format (version 2) alone: "This torrent is in a newer format this app
   cannot use". One that has both formats works.
 - names the app cannot make a file of: "This torrent has file names this app cannot use", or "The
-  path of the Torrents folder is too long for this torrent". For the second one, choose a folder
-  with a shorter path under **Settings** > **Folders**.
+  path of the folder is too long for this torrent". For the second one, choose a folder with a
+  shorter path under **Save to**, or under **Settings** > **Folders** for all torrents.
 - a magnet link without a torrent in it, or with one of the newer format alone: "This magnet link
   cannot be used"
 - a torrent that is in the list and not done: "This torrent is already in the list"
@@ -862,9 +901,9 @@ with Escape, and choose **Retry** on the row.
 
 What the app does not do:
 
-- send a torrent to others after it is done, count how much was sent, or limit it
-- change the choice of files after the start
-- show the others who share a torrent, or its trackers
+- send a torrent to others after it is done, or limit what is sent
+- change the choice of files after the start, or fetch one file before the others
+- show the trackers of a torrent
 - look for others in your home network, or over IPv6 in the DHT
 - open a port in your router
 
@@ -894,23 +933,28 @@ item of the Internet Archive.
 5. Click **Add URL** and **Open a .torrent file**. Windows shows its window for picking a file, with
    `.torrent` files only. Pick one: the app shows its files.
 6. Untick some files of a torrent of several files. Only the ticked ones arrive.
-7. Pause a torrent, quit the app from the tray, start it again and resume the torrent. It carries
+7. While a torrent runs, choose **Details** in its menu. **Peers** lists the others with their
+   programs and speeds, **Files** how far each file is, and the map in **Overview** fills up. Click
+   another row: the panel shows that one.
+8. Add a torrent with another folder under **Save to**, on another drive if there is one. The line
+   under the field names the free space Windows shows for that drive, and the files arrive there.
+9. Pause a torrent, quit the app from the tray, start it again and resume the torrent. It carries
    on.
-8. Put a file of your own into the folder of a torrent, then delete the torrent with its files. The
-   torrent's files are gone, and yours is still there.
-9. On a PC where no other program has magnet links: switch off **Open magnet links and .torrent
-   files with this app**. `reg query "HKCU\Software\Classes\magnet"` finds nothing, and Download
-   Manager is no choice under Default apps any more. Switch it on again: both are back. What
-   `reg query "HKCU\Software\DownloadManager"` says is the same throughout: that key is another
-   program's.
-10. On a PC where another torrent program has magnet links, Settings says so, and that program still
+10. Put a file of your own into the folder of a torrent, then delete the torrent with its files. The
+    torrent's files are gone, and yours is still there.
+11. On a PC where no other program has magnet links: switch off **Open magnet links and .torrent
+    files with this app**. `reg query "HKCU\Software\Classes\magnet"` finds nothing, and Download
+    Manager is no choice under Default apps any more. Switch it on again: both are back. What
+    `reg query "HKCU\Software\DownloadManager"` says is the same throughout: that key is another
+    program's.
+12. On a PC where another torrent program has magnet links, Settings says so, and that program still
     opens them.
-11. Switch the speed limit on. The torrent keeps to it.
-12. Tick **Download later** on the list of files. The torrent waits for the schedule.
-13. Paste a magnet link that names no tracker. Its torrent is found within two minutes. One that
+13. Switch the speed limit on. The torrent keeps to it.
+14. Tick **Download later** on the list of files. The torrent waits for the schedule.
+15. Paste a magnet link that names no tracker. Its torrent is found within two minutes. One that
     nobody has ends with `Nobody who has this torrent could be found. Try again later.`
-14. Start a program out of a torrent from Explorer. Windows asks first.
-15. Remove the app after Windows has asked about `aria2c.exe`. Look whether a firewall entry for
+16. Start a program out of a torrent from Explorer. Windows asks first.
+17. Remove the app after Windows has asked about `aria2c.exe`. Look whether a firewall entry for
     `aria2c.exe` stays: Windows Security > Firewall & network protection > Allow an app through
     firewall.
 
