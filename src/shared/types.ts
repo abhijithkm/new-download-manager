@@ -62,6 +62,54 @@ export interface DownloadRow extends DownloadRecord {
   connections: number
 }
 
+/** One of the computers a torrent is loaded from. */
+export interface PeerDetails {
+  address: string
+  /** The program it runs, "qBittorrent 5.1.1". null when that is not known. */
+  program: string | null
+  /** How much of the torrent it has, 0 to 100. */
+  has: number
+  /** What it gives. */
+  downBps: number
+  /** What it gets. */
+  upBps: number
+}
+
+/** A server a web download is loaded from. */
+export interface ServerDetails {
+  host: string
+  connections: number
+  speedBps: number
+}
+
+/** What the window shows of one download beside its row. */
+export interface DownloadDetails {
+  /** null: the engine cannot tell, because the download has no job there or its size is unknown. */
+  pieces: {
+    have: number
+    total: number
+    /** The size of one. */
+    bytes: number
+    /** From the first piece to the last in at most 528 squares: how full each is, 0 to 100. */
+    map: number[]
+  } | null
+  /** What went out to peers so far, and now. null: no torrent, or no job. */
+  sent: { bytes: number; bps: number } | null
+  /** The files chosen from a torrent. null: no torrent, or its torrent file is missing. */
+  files:
+    | {
+        path: string
+        bytes: number
+        /** null while that is not known. */
+        doneBytes: number | null
+      }[]
+    | null
+  /** Who it is connected to, who gives most first. null: no torrent, or no job. */
+  peers: PeerDetails[] | null
+  /** null: not loaded from servers, or no job. */
+  servers: ServerDetails[] | null
+}
+
 export type NewDownload = Omit<DownloadRecord, 'id' | 'queuePosition'>
 
 /** The qualities a video can be asked for, best first. */

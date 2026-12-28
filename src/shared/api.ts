@@ -1,6 +1,7 @@
 import type {
   AddResult,
   BrowserLinkStatus,
+  DownloadDetails,
   DownloadRow,
   EngineStatus,
   OutsideTorrent,
@@ -14,6 +15,8 @@ import type {
 /** Everything the window can ask the main process for. Exposed as window.api. */
 export interface Api {
   listDownloads(): Promise<DownloadRow[]>
+  /** What there is to see of one download, as it is now. null when it has gone from the list. */
+  downloadDetails(id: number): Promise<DownloadDetails | null>
   /** later: mark it "Download later", so it waits for the schedule. */
   addUrl(url: string, later?: boolean): Promise<AddResult>
   /**
@@ -92,6 +95,7 @@ export interface Api {
 
 export const CHANNELS = {
   list: 'downloads:list',
+  details: 'downloads:details',
   add: 'downloads:add',
   addVideo: 'downloads:addVideo',
   addTorrent: 'downloads:addTorrent',

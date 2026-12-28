@@ -14,6 +14,7 @@ function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
 
 const api: Api = {
   listDownloads: () => ipcRenderer.invoke(CHANNELS.list),
+  downloadDetails: (id) => ipcRenderer.invoke(CHANNELS.details, id),
   addUrl: (url, later) => ipcRenderer.invoke(CHANNELS.add, url, later === true),
   addVideo: (offerId, format, later) =>
     ipcRenderer.invoke(CHANNELS.addVideo, offerId, format, later === true),

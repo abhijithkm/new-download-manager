@@ -1,7 +1,7 @@
 import type { IpcMain, Shell } from 'electron'
 import { win32 as path } from 'node:path'
 import { CHANNELS } from '../shared/api'
-import type { AddResult, DownloadRow, OutsideTorrent } from '../shared/types'
+import type { AddResult, DownloadDetails, DownloadRow, OutsideTorrent } from '../shared/types'
 import type { DownloadManager } from './downloads/manager'
 import type { Engine } from './engine/engine'
 import type { TorrentLook, TorrentService } from './torrent/service'
@@ -17,6 +17,8 @@ export interface IpcDeps {
   torrents: Pick<TorrentService, 'fromMagnet' | 'resolve' | 'stopLooking'>
   /** Lets the owner pick a torrent file and reads it. null when none was picked. */
   pickTorrent(): Promise<TorrentLook | null>
+  /** What there is to see of one download. null: there is none with this id. */
+  details(id: number): Promise<DownloadDetails | null>
   /** The torrents from outside the window that it has not shown yet. */
   outside: { first(): OutsideTorrent | null; shown(): void }
   shell: Pick<Shell, 'openPath' | 'showItemInFolder' | 'openExternal'>
@@ -101,7 +103,8 @@ function webPageOf(row: DownloadRow): string | null {
 }
 
 export function registerIpc(deps: IpcDeps): void {
-  const { ipcMain, manager, engine, video, torrents, pickTorrent, outside, shell, send } = deps
+  const { ipcMain, manager, engine, video, torrents, pickTorrent, details, outside, shell, send } =
+    deps
 
   function handle(channel: string, answer: (...args: unknown[]) => unknown): void {
     ipcMain.handle(channel, async (_event, ...args: unknown[]) => answer(...args))
@@ -112,6 +115,7 @@ export function registerIpc(deps: IpcDeps): void {
   }
 
   handle(CHANNELS.list, () => manager.list().map(forWindow))
+  handle(CHANNELS.details, (id) => details(asId(id)))
   handle(CHANNELS.add, async (url, later) => {
     const keepForLater = later === undefined ? false : asFlag(later)
     const link = typeof url === 'string' ? url.trim() : invalid()

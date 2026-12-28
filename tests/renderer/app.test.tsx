@@ -68,6 +68,7 @@ function renderApp(
   let saved: Settings = { ...SAVED, ...over.settings }
   const api = {
     listDownloads: vi.fn<Api['listDownloads']>(async () => rows),
+    downloadDetails: vi.fn<Api['downloadDetails']>(async () => null),
     addUrl: vi.fn<Api['addUrl']>(async () => ({ ok: true, id: 1 })),
     addVideo: vi.fn<Api['addVideo']>(async () => ({ ok: true, id: 2 })),
     addTorrent: vi.fn<Api['addTorrent']>(async () => ({ ok: true, id: 3 })),

@@ -765,6 +765,9 @@ export function createYtdlpEngine(deps: YtdlpDeps): YtdlpEngine {
 
     has: (jobId) => jobs.has(jobId),
 
+    // yt-dlp says how much there is and how fast it comes, which every progress event tells.
+    details: async () => null,
+
     async pause(jobId): Promise<void> {
       const job = jobs.get(jobId)
       if (!job || job.paused) return

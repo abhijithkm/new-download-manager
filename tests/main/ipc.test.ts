@@ -74,6 +74,7 @@ let video: { resolve: Mock<VideoService['resolve']> }
 let torrents: { [K in keyof IpcDeps['torrents']]: Mock<TorrentService[K]> }
 let pickTorrent: Mock<IpcDeps['pickTorrent']>
 let outside: WaitingTorrents
+let details: Mock<IpcDeps['details']>
 let send: ReturnType<typeof vi.fn<(channel: string, payload: unknown) => void>>
 
 /** Calls a handler the way Electron does: a throw and a rejection look the same to the caller. */
@@ -100,6 +101,7 @@ beforeEach(() => {
     stopLooking: vi.fn<TorrentService['stopLooking']>()
   }
   pickTorrent = vi.fn<IpcDeps['pickTorrent']>(async () => null)
+  details = vi.fn<IpcDeps['details']>(async () => null)
   outside = createWaitingTorrents({ now: () => new Date(), gone: () => {} })
   registerIpc({
     ipcMain: { handle: (channel: string, handler: Handler) => void handlers.set(channel, handler) },
@@ -110,6 +112,7 @@ beforeEach(() => {
     torrents,
     pickTorrent,
     outside,
+    details,
     send
   })
 })
@@ -142,6 +145,20 @@ it('adds a download for later only when the window says so', async () => {
   expect(manager.addUrl).toHaveBeenLastCalledWith('https://h/b', { later: true })
   await invoke(CHANNELS.add, 'https://h/c', false)
   expect(manager.addUrl).toHaveBeenLastCalledWith('https://h/c', { later: false })
+})
+
+describe('the details of a download', () => {
+  it('are asked for by its id', async () => {
+    const answer = { pieces: null, sent: null, files: null, peers: null, servers: null }
+    details.mockResolvedValue(answer)
+    expect(await invoke(CHANNELS.details, 7)).toEqual(answer)
+    expect(details).toHaveBeenCalledWith(7)
+  })
+
+  it.each([undefined, '7', 1.5, null, [7]])('are not asked for by %j', async (id) => {
+    await expect(invoke(CHANNELS.details, id)).rejects.toThrow('Invalid request')
+    expect(details).not.toHaveBeenCalled()
+  })
 })
 
 describe('adding a video', () => {

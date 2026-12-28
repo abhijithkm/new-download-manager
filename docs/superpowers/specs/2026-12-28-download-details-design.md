@@ -26,12 +26,12 @@ The owner has seen both drawings and said: build both.
   Escape close it. With no row chosen it says "Choose a download to see its details".
 - FDM has five tabs. Here are up to three, each only where there is something to show:
 
-| | Torrent | Web address | Video |
-|---|---|---|---|
-| **Overview** | yes | yes | yes |
-| **Files** | the chosen files, each with how much is there | - | - |
-| **Peers** | address, program, has, gives you, gets | - | - |
-| **Connections** | - | server, connections, speed | - |
+|                 | Torrent                                       | Web address                | Video |
+| --------------- | --------------------------------------------- | -------------------------- | ----- |
+| **Overview**    | yes                                           | yes                        | yes   |
+| **Files**       | the chosen files, each with how much is there | -                          | -     |
+| **Peers**       | address, program, has, gives you, gets        | -                          | -     |
+| **Connections** | -                                             | server, connections, speed | -     |
 
 - **Overview** has the facts on the left: Downloaded, Speed, Sent, Peers or Connections, Added,
   Finished, Saved in with **Open folder**, Address with **Copy magnet link** or **Copy address**. A

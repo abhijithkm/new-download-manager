@@ -26,6 +26,7 @@ import { createBrowserLink } from './capture/link'
 import { createRegistration, createRelayHold } from './capture/register'
 import { createSecrets } from './capture/secrets'
 import { createCapture } from './capture/service'
+import { createDetails } from './downloads/details'
 import { createDownloadManager } from './downloads/manager'
 import { createAria2Engine } from './engine/aria2/engine'
 import { VERSION_ARGS } from './engine/ytdlp/args'
@@ -416,6 +417,11 @@ async function startApp(): Promise<void> {
       const file = await pickTorrentFile()
       return file === null ? null : torrents.fromFile(file)
     },
+    details: createDetails({
+      rows: () => manager.list(),
+      engines: [engine, ytdlp],
+      contents: (row) => torrents.contents(row)
+    }),
     outside: waitingTorrents,
     shell,
     send: sendToWindow

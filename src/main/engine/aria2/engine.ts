@@ -1,7 +1,7 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, rmSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { win32 as path } from 'node:path'
-import type { EngineStatus } from '../../../shared/types'
+import type { EngineStatus, ServerDetails } from '../../../shared/types'
 import { isNotThere, patiently } from '../../files/patiently'
 import { numbersOf } from '../../torrent/layout'
 import { MAX_TORRENT_BYTES } from '../../torrent/meta'
@@ -11,10 +11,12 @@ import {
   type Engine,
   type EngineEvent,
   type EngineJobSpec,
+  type JobDetails,
   type JobFile,
   type TorrentJob
 } from '../engine'
 import { isRefusal, reasonFor } from './errors'
+import { peerDetails, type Aria2Peer } from './peers'
 import { createAria2Process, type TorrentSetup } from './process'
 import { connectAria2Rpc, NeverSent, UNREADABLE, type Aria2Rpc } from './rpc'
 
@@ -57,6 +59,12 @@ const STOP_AFTER_POLLS = 1800
  */
 const USED_UP = 0.8
 
+/**
+ * aria2 tells of its peers only all it knows, with a bit for every piece they have. Of a torrent
+ * with more pieces than this that is too much to ask for at every poll, only to count them.
+ */
+const MAX_PIECES_TO_COUNT_PEERS = 50000
+
 /** How aria2 tells that a job ended. The last is for one that was taken out. */
 const ENDINGS = new Set([
   'aria2.onDownloadComplete',
@@ -71,8 +79,10 @@ const PROGRESS_KEYS = [
   'downloadSpeed',
   'connections',
   'verifiedLength',
-  'verifyIntegrityPending'
+  'verifyIntegrityPending',
+  'numPieces'
 ]
+const DETAIL_KEYS = ['bitfield', 'numPieces', 'pieceLength', 'uploadLength', 'uploadSpeed']
 /** Without "files": asked for the files of a torrent, aria2 can end itself. */
 const RESULT_KEYS = ['gid', 'status', 'completedLength', 'totalLength', 'errorCode', 'errorMessage']
 
@@ -115,6 +125,12 @@ interface Aria2Status {
   totalLength: string
   downloadSpeed?: string
   connections?: string
+  /** One bit for each piece that is there, as hex. */
+  bitfield?: string
+  numPieces?: string
+  pieceLength?: string
+  uploadLength?: string
+  uploadSpeed?: string
   /** Only there while aria2 checks what is on the disk. */
   verifiedLength?: string
   /** Only there while that check waits for another one to end. */
@@ -124,6 +140,11 @@ interface Aria2Status {
   /** Only a torrent has one, and a search for a torrent. */
   infoHash?: string
   files?: { path: string }[]
+}
+
+/** A file, with the servers it is loaded from: one entry for each connection. */
+interface Aria2FileServers {
+  servers: { currentUri: string; downloadSpeed: string }[]
 }
 
 function sleep(ms: number): Promise<void> {
@@ -160,6 +181,30 @@ function countOf(job: Job, s: Aria2Status): { doneBytes: number; totalBytes: num
   if (!job.torrent) return { doneBytes: completed, totalBytes: total === 0 ? null : total }
   const { bytes } = job.torrent
   return { doneBytes: total === 0 ? 0 : Math.floor((completed * bytes) / total), totalBytes: bytes }
+}
+
+/** The connections, put together by server. An address can hold a login: only its host is told. */
+function serverDetails(files: Aria2FileServers[]): ServerDetails[] {
+  const byHost = new Map<string, ServerDetails>()
+  for (const { currentUri, downloadSpeed } of files.flatMap((file) => file.servers)) {
+    const host = URL.parse(currentUri)?.hostname
+    if (!host) continue
+    const server = byHost.get(host) ?? { host, connections: 0, speedBps: 0 }
+    server.connections++
+    server.speedBps += Number(downloadSpeed)
+    byHost.set(host, server)
+  }
+  return [...byHost.values()]
+}
+
+function piecesOf({ bitfield, numPieces, pieceLength }: Aria2Status): JobDetails['pieces'] {
+  const count = Number(numPieces ?? 0)
+  const bytes = Number(pieceLength ?? 0)
+  if (count === 0 || bytes === 0) return null
+  // aria2 leaves the bits out while there is not one piece.
+  const bits = Buffer.alloc(Math.ceil(count / 8))
+  bits.write(bitfield ?? '', 'hex')
+  return { bits, count, bytes }
 }
 
 /**
@@ -408,13 +453,31 @@ export function createAria2Engine(
     return rpc
   }
 
+  /**
+   * How many peers a running torrent is connected to. aria2's own number has those in it that it
+   * only tries to reach: measured, 6 with 3 peers.
+   */
+  async function countPeers(current: Aria2Rpc, s: Aria2Status): Promise<number> {
+    const connections = Number(s.connections ?? 0)
+    if (connections === 0 || Number(s.numPieces ?? 0) > MAX_PIECES_TO_COUNT_PEERS) {
+      return connections
+    }
+    const peers = await current.call<unknown[]>('aria2.getPeers', s.gid).catch(() => null)
+    return peers?.length ?? connections
+  }
+
   async function poll(): Promise<void> {
     const current = rpc
     if (!current || polling) return
     polling = true
     try {
       const active = await current.call<Aria2Status[]>('aria2.tellActive', PROGRESS_KEYS)
-      for (const s of active) {
+      const counts = await Promise.all(
+        active.map((s) =>
+          jobs.get(s.gid)?.torrent ? countPeers(current, s) : Number(s.connections ?? 0)
+        )
+      )
+      for (const [at, s] of active.entries()) {
         const job = jobs.get(s.gid)
         if (!job || job.givenUp) continue
         // Nothing is told of a torrent that is being checked: the row keeps the count it had.
@@ -428,7 +491,7 @@ export function createAria2Engine(
           jobId: s.gid,
           ...countOf(job, s),
           speedBps: Number(s.downloadSpeed ?? 0),
-          connections: Number(s.connections ?? 0)
+          connections: counts[at]
         })
         // One that has just been paused is left alone: aria2 would let go of it without a word.
         if (!job.torrent || job.paused) continue
@@ -730,6 +793,35 @@ export function createAria2Engine(
     },
 
     has: (jobId) => jobs.has(jobId),
+
+    async details(jobId) {
+      const current = rpc
+      const job = jobs.get(jobId)
+      if (!current || !job) return null
+      const isTorrent = job.torrent !== undefined
+      try {
+        // aria2 names no servers of a job that does not run.
+        const [s, peers, files] = await Promise.all([
+          current.call<Aria2Status>('aria2.tellStatus', jobId, DETAIL_KEYS),
+          isTorrent ? current.call<Aria2Peer[]>('aria2.getPeers', jobId) : [],
+          isTorrent
+            ? []
+            : current.call<Aria2FileServers[]>('aria2.getServers', jobId).catch(() => [])
+        ])
+        const pieces = piecesOf(s)
+        return {
+          pieces,
+          sent: isTorrent
+            ? { bytes: Number(s.uploadLength ?? 0), bps: Number(s.uploadSpeed ?? 0) }
+            : null,
+          peers: isTorrent ? peers.map((peer) => peerDetails(peer, pieces?.count ?? 0)) : null,
+          servers: isTorrent ? null : serverDetails(files)
+        }
+      } catch {
+        // The job ended meanwhile, or aria2 did.
+        return null
+      }
+    },
 
     async pause(jobId) {
       const current = connected()

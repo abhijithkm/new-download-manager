@@ -733,17 +733,18 @@ describe('fromBrowser', () => {
   )
 })
 
-describe('layout', () => {
-  function row(over: Partial<TorrentRow> = {}): TorrentRow {
-    return {
-      torrentHash: HARBOUR.hash,
-      torrentFiles: '1,3',
-      folder: 'C:\\Dl\\Torrents',
-      fileName: 'Harbour (1)',
-      ...over
-    }
+/** Of a row in the list, what tells where its torrent's files go. */
+function row(over: Partial<TorrentRow> = {}): TorrentRow {
+  return {
+    torrentHash: HARBOUR.hash,
+    torrentFiles: '1,3',
+    folder: 'C:\\Dl\\Torrents',
+    fileName: 'Harbour (1)',
+    ...over
   }
+}
 
+describe('layout', () => {
   it("lays a row's torrent out", async () => {
     const { service } = rig()
     await offered(service)
@@ -852,6 +853,32 @@ describe('layout', () => {
     await expect(service.layout(row({ folder: `C:\\${'r'.repeat(200)}` }))).rejects.toThrow(
       'The path of the Torrents folder is too long for this torrent'
     )
+  })
+})
+
+describe('contents', () => {
+  it('tells where each chosen file lies in the torrent, fillers counted', async () => {
+    const { service } = rig()
+    await offered(service)
+    expect(await service.contents(row())).toEqual([
+      { path: 'readme.txt', bytes: 1000, start: 0 },
+      { path: 'sub/film.mkv', bytes: 70000, start: 65536 }
+    ])
+    expect(await service.contents(row({ torrentFiles: '3' }))).toEqual([
+      { path: 'sub/film.mkv', bytes: 70000, start: 65536 }
+    ])
+  })
+
+  it('cuts names without end as an offer does', async () => {
+    const { service } = rig()
+    await offered(service, ENDLESS)
+    const parts = await service.contents(row({ torrentHash: ENDLESS.hash, torrentFiles: '1-2' }))
+    expect(parts.map((part) => part.path)).toEqual(ENDLESS_OFFER.files.map((file) => file.path))
+  })
+
+  it('says so when the torrent file is gone', async () => {
+    const { service } = rig()
+    await expect(service.contents(row())).rejects.toThrow(new Error(FILE_GONE))
   })
 })
 

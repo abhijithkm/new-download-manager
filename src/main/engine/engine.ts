@@ -1,5 +1,5 @@
 import type { SiteCookie } from '../../shared/capture'
-import type { EngineKind, EngineStatus } from '../../shared/types'
+import type { EngineKind, EngineStatus, PeerDetails, ServerDetails } from '../../shared/types'
 
 /** What an engine needs to run a torrent. */
 export interface TorrentJob {
@@ -66,6 +66,7 @@ export type EngineEvent =
       /** null while the size is not known. */
       totalBytes: number | null
       speedBps: number
+      /** For a torrent the peers it is connected to. */
       connections: number
     }
   /**
@@ -78,6 +79,21 @@ export type EngineEvent =
   | { type: 'status'; status: EngineStatus }
   /** The engine came back after a crash. Every earlier jobId is now dead. */
   | { type: 'restarted' }
+
+/** What an engine knows of a job at one moment. */
+export interface JobDetails {
+  /**
+   * What is there, piece by piece: the first piece is the highest bit of the first byte. null
+   * while the size is not known.
+   */
+  pieces: { bits: Uint8Array; count: number; bytes: number } | null
+  /** What went out to peers so far, and now. null: it is no torrent. */
+  sent: { bytes: number; bps: number } | null
+  /** null: it is no torrent. */
+  peers: PeerDetails[] | null
+  /** null: it is not loaded from servers. */
+  servers: ServerDetails[] | null
+}
 
 /**
  * What the app needs from a download engine. Nothing above this interface
@@ -96,6 +112,8 @@ export interface Engine {
    */
   start(spec: EngineJobSpec): Promise<string>
   has(jobId: string): boolean
+  /** Never rejects. null: the engine knows no such job, or can tell nothing about it. */
+  details(jobId: string): Promise<JobDetails | null>
   pause(jobId: string): Promise<void>
   resume(jobId: string): Promise<void>
   /** Stops the job. Leaves its files on disk. */

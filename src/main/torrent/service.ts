@@ -1,6 +1,6 @@
 import { mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { win32 as path } from 'node:path'
-import type { AddResult, TorrentOffer } from '../../shared/types'
+import type { AddResult, DownloadRow, TorrentOffer } from '../../shared/types'
 import {
   pageAddress,
   refererFor,
@@ -8,6 +8,7 @@ import {
   type TorrentLayout,
   type TorrentRow
 } from '../downloads/manager'
+import type { TorrentPart } from '../downloads/details'
 import { TORRENT_REFUSED } from '../downloads/torrent-rows'
 import type { TorrentSearch } from '../engine/aria2/engine'
 import { cleanFileName, endingOf, startOf, withoutDirectionSigns } from '../files/names'
@@ -57,7 +58,12 @@ export interface TorrentService {
   ): { ok: true; torrent: NewTorrent } | { ok: false; message: string }
   /** For ManagerDeps.torrents. */
   layout(row: TorrentRow): Promise<TorrentLayout>
+  /** The files chosen for a row, in the torrent's order. Rejects with an Error for the owner. */
+  contents(row: WhichFiles): Promise<TorrentPart[]>
 }
+
+/** What of a row tells which files of which torrent it is. */
+type WhichFiles = Pick<DownloadRow, 'torrentHash' | 'torrentFiles'>
 
 const TOO_BIG = 'This torrent file is too big for this app (16 MB at most)'
 const UNREADABLE = 'Could not read the torrent file'
@@ -249,6 +255,15 @@ export function createTorrentService(deps: {
     }
   }
 
+  /** The kept torrent of a row, with the numbers of its chosen files. */
+  async function chosenOf(row: WhichFiles): Promise<{ meta: TorrentMeta; numbers: number[] }> {
+    const meta = await keptTorrent(row.torrentHash ?? '')
+    const numbers = numbersOf(row.torrentFiles ?? '')
+    const isThere = (file: TorrentFile | undefined): boolean => file?.padding === false
+    if (!meta || !numbers?.every((n) => isThere(meta.files[n - 1]))) throw new Error(FILE_GONE)
+    return { meta, numbers }
+  }
+
   function offerOf(meta: TorrentMeta): TorrentOffer {
     const files = meta.files.flatMap((file, at) =>
       file.padding ? [] : [{ n: at + 1, path: shownPath(file), bytes: file.bytes }]
@@ -412,10 +427,7 @@ export function createTorrentService(deps: {
       // Every name the app gives a row is clean. With "..", or with none at all, the row's place
       // would be a folder that is not its own, and what is empty in there would be deleted.
       if (cleanFileName(row.fileName) !== row.fileName) throw new Error(TORRENT_REFUSED)
-      const meta = await keptTorrent(hash)
-      const numbers = numbersOf(select)
-      const isThere = (file: TorrentFile | undefined): boolean => file?.padding === false
-      if (!meta || !numbers?.every((n) => isThere(meta.files[n - 1]))) throw new Error(FILE_GONE)
+      const { meta, numbers } = await chosenOf(row)
       const places = placesOf(meta, path.join(row.folder, row.fileName))
       const bytes = bytesOf(numbers.map((n) => meta.files[n - 1]))
       return {
@@ -423,6 +435,17 @@ export function createTorrentService(deps: {
         all: places,
         chosen: numbers.map((n) => places[n - 1])
       }
+    },
+
+    async contents(row) {
+      const { meta, numbers } = await chosenOf(row)
+      const chosen = new Set(numbers)
+      let start = 0
+      return meta.files.flatMap((file, at) => {
+        const from = start
+        start += file.bytes
+        return chosen.has(at + 1) ? [{ path: shownPath(file), bytes: file.bytes, start: from }] : []
+      })
     }
   }
 }

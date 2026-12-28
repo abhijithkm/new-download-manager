@@ -1,5 +1,5 @@
 import { win32 as path } from 'node:path'
-import type { Engine, EngineEvent, EngineJobSpec } from '../../src/main/engine/engine'
+import type { Engine, EngineEvent, EngineJobSpec, JobDetails } from '../../src/main/engine/engine'
 import type { EngineKind, EngineStatus } from '../../src/shared/types'
 
 export type FakeEngine = Engine & {
@@ -13,6 +13,8 @@ export type FakeEngine = Engine & {
   leftovers: Set<string>
   /** The jobs it knows, each with whether it runs. */
   jobs: Map<string, 'runs' | 'paused'>
+  /** What it answers about a job, by the job's id. */
+  told: Map<string, JobDetails>
   /** Ends by itself, as aria2 can: every job is forgotten. */
   crash(): void
   /** Is there again after a crash, and says so in the order the real engine does. */
@@ -23,6 +25,7 @@ export type FakeEngine = Engine & {
 export function createFakeEngine(kind: EngineKind = 'aria2'): FakeEngine {
   const listeners = new Set<(e: EngineEvent) => void>()
   const jobs: FakeEngine['jobs'] = new Map()
+  const told: FakeEngine['told'] = new Map()
   const started: EngineJobSpec[] = []
   const calls: string[] = []
   const leftovers = new Set<string>()
@@ -42,6 +45,7 @@ export function createFakeEngine(kind: EngineKind = 'aria2'): FakeEngine {
     calls,
     leftovers,
     jobs,
+    told,
     async init() {
       // Nothing to start: the fake is ready from the first moment.
     },
@@ -54,6 +58,7 @@ export function createFakeEngine(kind: EngineKind = 'aria2'): FakeEngine {
       return id
     },
     has: (jobId) => jobs.has(jobId),
+    details: async (jobId) => (jobs.has(jobId) ? (told.get(jobId) ?? null) : null),
     async pause(jobId) {
       calls.push(`pause:${jobId}`)
       if (jobs.has(jobId)) jobs.set(jobId, 'paused')
