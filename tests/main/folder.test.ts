@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, statfs, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { win32 as path } from 'node:path'
-import { createFolderInfo, fullFolder } from '../../src/main/files/folder'
+import { createFolderInfo, fullFolder, kindOf, makeFolder } from '../../src/main/files/folder'
 
 const NOT_FULL = 'Enter a full folder path, for example C:\\Downloads'
 
@@ -9,7 +9,11 @@ describe('fullFolder', () => {
   it.each([
     [' C:\\Downloads ', 'C:\\Downloads'],
     ['d:/a/../b/', 'd:\\b'],
-    ['\\\\server\\share\\x', '\\\\server\\share\\x']
+    ['\\\\server\\share\\x', '\\\\server\\share\\x'],
+    ['d:\\', 'd:\\'],
+    // aria2 and Windows leave these out, and Node does not: the file would lie in another folder.
+    ['D:\\Bills\\Acme Inc.', 'D:\\Bills\\Acme Inc'],
+    ['D:\\Bills. .\\a.b \\c.', 'D:\\Bills\\a.b\\c']
   ])('takes %j as %j', (given, folder) => {
     expect(fullFolder(given)).toBe(folder)
   })
@@ -22,6 +26,7 @@ describe('fullFolder', () => {
     '\\x',
     'C:\\a|b',
     'C:\\a:b',
+    'C:\\a\\...\\b',
     `C:\\${'x'.repeat(240)}`,
     7,
     null
@@ -95,6 +100,15 @@ describe('folderInfo', () => {
     })
   })
 
+  it('says that a network share is not there', async () => {
+    const folder = '\\\\127.0.0.1\\no share of this name\\Films'
+    expect(await info(folder, 'video')).toEqual({
+      folder,
+      freeBytes: null,
+      problem: 'This drive cannot be reached'
+    })
+  })
+
   it('says what is wrong with a text that is no folder', async () => {
     expect(await info('Films', 'video')).toEqual({
       folder: 'Films',
@@ -102,4 +116,52 @@ describe('folderInfo', () => {
       problem: NOT_FULL
     })
   })
+})
+
+describe('makeFolder', () => {
+  let base: string
+
+  beforeEach(async () => {
+    base = await mkdtemp(path.join(tmpdir(), 'dm-make-'))
+  })
+
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true })
+  })
+
+  it('makes a folder and those above it, and is content with one that is there', async () => {
+    const folder = path.join(base, 'new', 'one')
+    await makeFolder(folder)
+    await makeFolder(folder)
+    expect(await kindOf(folder)).toBe('folder')
+  })
+
+  // Windows refuses to make it, although it is there.
+  it('is content with the root of a drive', async () => {
+    await expect(makeFolder(path.parse(base).root)).resolves.toBeUndefined()
+  })
+
+  it.each(['taken', 'taken\\below'])('says that a file is in the way: %s', async (way) => {
+    await writeFile(path.join(base, 'taken'), 'x')
+    await expect(makeFolder(path.join(base, way))).rejects.toThrow(
+      new Error('There is a file with this name')
+    )
+  })
+
+  it('says that a network share is not there', async () => {
+    await expect(makeFolder('\\\\127.0.0.1\\no share of this name\\Films')).rejects.toThrow(
+      new Error('This drive cannot be reached')
+    )
+  })
+
+  it('says so when Windows does not let it', async () => {
+    const locked = path.join(path.parse(base).root, 'System Volume Information', 'dm-test')
+    await expect(makeFolder(locked)).rejects.toThrow(new Error('Could not make the folder'))
+  })
+})
+
+it('kindOf tells a file from a folder and from nothing', async () => {
+  expect(await kindOf(__filename)).toBe('file')
+  expect(await kindOf(tmpdir())).toBe('folder')
+  expect(await kindOf(path.join(tmpdir(), 'nothing of this name'))).toBeNull()
 })

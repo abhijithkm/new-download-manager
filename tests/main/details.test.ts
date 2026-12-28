@@ -17,7 +17,7 @@ function pieces(which: string): NonNullable<JobDetails['pieces']> {
 }
 
 function told(over: Partial<JobDetails> = {}): JobDetails {
-  return { pieces: null, sent: null, peers: null, servers: null, ...over }
+  return { checking: false, pieces: null, sent: null, peers: null, servers: null, ...over }
 }
 
 let engine: FakeEngine
@@ -48,7 +48,8 @@ it('has nothing to say of a row that is not there', async () => {
 
 it('has nothing but the empty answer for a download without a job', async () => {
   rows.push(row())
-  const empty = { pieces: null, sent: null, files: null, peers: null, servers: null }
+  const nothing = { pieces: null, sent: null, files: null, peers: null, servers: null }
+  const empty = { checking: false, ...nothing }
   expect(await details(1)).toEqual(empty)
   expect(contents).not.toHaveBeenCalled()
 })
@@ -57,6 +58,16 @@ it('passes on what is told of the servers, and of what was sent', async () => {
   const servers = [{ host: 'files.example', connections: 8, speedBps: 5000 }]
   await torrent({ servers, sent: { bytes: 70, bps: 7 } })
   expect(await details(1)).toMatchObject({ servers, sent: { bytes: 70, bps: 7 } })
+})
+
+it('tells of one that is being checked, and counts nothing of its files then', async () => {
+  contents.mockResolvedValue([{ path: 'a.txt', bytes: 150, start: 0 }])
+  await torrent({ checking: true })
+  expect(await details(1)).toMatchObject({
+    checking: true,
+    pieces: null,
+    files: [{ path: 'a.txt', bytes: 150, doneBytes: null }]
+  })
 })
 
 describe('the files of a torrent', () => {

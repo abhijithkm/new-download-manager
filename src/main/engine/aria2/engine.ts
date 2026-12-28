@@ -82,7 +82,15 @@ const PROGRESS_KEYS = [
   'verifyIntegrityPending',
   'numPieces'
 ]
-const DETAIL_KEYS = ['bitfield', 'numPieces', 'pieceLength', 'uploadLength', 'uploadSpeed']
+const DETAIL_KEYS = [
+  'bitfield',
+  'numPieces',
+  'pieceLength',
+  'uploadLength',
+  'uploadSpeed',
+  'verifiedLength',
+  'verifyIntegrityPending'
+]
 /** Without "files": asked for the files of a torrent, aria2 can end itself. */
 const RESULT_KEYS = ['gid', 'status', 'completedLength', 'totalLength', 'errorCode', 'errorMessage']
 
@@ -808,8 +816,10 @@ export function createAria2Engine(
             ? []
             : current.call<Aria2FileServers[]>('aria2.getServers', jobId).catch(() => [])
         ])
-        const pieces = piecesOf(s)
+        const checking = isChecking(s)
+        const pieces = checking ? null : piecesOf(s)
         return {
+          checking,
           pieces,
           sent: isTorrent
             ? { bytes: Number(s.uploadLength ?? 0), bps: Number(s.uploadSpeed ?? 0) }

@@ -82,9 +82,11 @@ export type EngineEvent =
 
 /** What an engine knows of a job at one moment. */
 export interface JobDetails {
+  /** Whether it still looks through what is on the disk. Until then nobody knows what is there. */
+  checking: boolean
   /**
    * What is there, piece by piece: the first piece is the highest bit of the first byte. null
-   * while the size is not known.
+   * while the size is not known, and while it is checking.
    */
   pieces: { bits: Uint8Array; count: number; bytes: number } | null
   /** What went out to peers so far, and now. null: it is no torrent. */

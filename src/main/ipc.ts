@@ -32,6 +32,8 @@ export interface IpcDeps {
    * downloads of this category go to. Never rejects.
    */
   folderInfo(folder: string | null, category: Category): Promise<FolderInfo>
+  /** What is at a path. null: nothing. */
+  kindOf(place: string): Promise<'file' | 'folder' | null>
   /** The torrents from outside the window that it has not shown yet. */
   outside: { first(): OutsideTorrent | null; shown(): void }
   shell: Pick<Shell, 'openPath' | 'showItemInFolder' | 'openExternal'>
@@ -209,9 +211,18 @@ export function registerIpc(deps: IpcDeps): void {
     if (problem) throw new Error('Could not open the file')
   })
 
-  handle(CHANNELS.showInFolder, (id) => {
+  handle(CHANNELS.showInFolder, async (id) => {
     const row = find(asId(id))
-    if (row) shell.showItemInFolder(fileOf(row))
+    if (!row) return
+    // Windows shows no file that is not there, and says nothing of it: one that waits, or a video
+    // before it is whole. Then there is its folder to see.
+    if ((await deps.kindOf(fileOf(row))) !== null) {
+      shell.showItemInFolder(fileOf(row))
+      return
+    }
+    // Only a folder: a file would be run.
+    const isThere = (await deps.kindOf(row.folder)) === 'folder'
+    if (!isThere || (await shell.openPath(row.folder))) throw new Error('This folder is not there')
   })
 
   handle(CHANNELS.openSourcePage, async (id) => {

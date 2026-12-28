@@ -260,9 +260,12 @@ function CopyButton({
   )
 }
 
+const CHECKING = 'Checking what is there already.'
+
 /** Why there is no map. null: there is nothing to wait for, or it is there in a moment. */
 function whyNoMap({ row, details }: PartProps): string | null {
   if (details === undefined || row.engine !== 'aria2' || row.status === 'done') return null
+  if (details?.checking) return `${CHECKING} The map comes after that.`
   if (row.totalBytes === null) return 'Its size is not known, so there is no map.'
   return row.status === 'running' ? null : 'The map of its pieces comes when it runs.'
 }
@@ -341,6 +344,7 @@ function Files({ row, details }: PartProps): React.JSX.Element | null {
   const isCounted = files.every((file) => file.doneBytes !== null)
   return (
     <>
+      {details.checking && <Words>{CHECKING}</Words>}
       {!isCounted && row.status !== 'running' && (
         <Words>How much of each file is there shows when it runs.</Words>
       )}

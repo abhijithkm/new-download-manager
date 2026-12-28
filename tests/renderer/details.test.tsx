@@ -38,7 +38,8 @@ const DISK = row({
 const CLIP = row({ id: 3, fileName: 'clip.mp4', engine: 'ytdlp', category: 'video' })
 
 function details(over: Partial<DownloadDetails> = {}): DownloadDetails {
-  return { pieces: null, sent: null, files: null, peers: null, servers: null, ...over }
+  const nothing = { pieces: null, sent: null, files: null, peers: null, servers: null }
+  return { checking: false, ...nothing, ...over }
 }
 
 const FILM_DETAILS = details({
@@ -273,6 +274,17 @@ describe('the overview', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Copy magnet link' })), {
       timeout: 3000
     })
+  })
+
+  it('says that it looks through what is there, and not that nothing is', async () => {
+    const files = [{ path: 'film.mkv', bytes: 90 * MB, doneBytes: null }]
+    open([FILM], { 1: details({ checking: true, files, peers: [] }) })
+    await askFor('Harbour')
+    const words = 'Checking what is there already. The map comes after that.'
+    await waitFor(() => expect(panel()).toHaveTextContent(words))
+    await user.click(screen.getByRole('tab', { name: /^Files/ }))
+    expect(panel()).toHaveTextContent('Checking what is there already.')
+    expect(panel()).not.toHaveTextContent('0%')
   })
 
   it('says so when it could not copy', async () => {

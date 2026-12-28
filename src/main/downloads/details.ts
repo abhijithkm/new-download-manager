@@ -92,6 +92,7 @@ export function createDetails(deps: {
       return { path: part.path, bytes: part.bytes, doneBytes }
     })
     return {
+      checking: now?.checking ?? false,
       pieces: pieces && drawn(pieces),
       sent: now?.sent ?? null,
       files: files ?? null,

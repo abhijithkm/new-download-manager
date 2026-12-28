@@ -84,7 +84,12 @@ export interface ServerDetails {
 
 /** What the window shows of one download beside its row. */
 export interface DownloadDetails {
-  /** null: the engine cannot tell, because the download has no job there or its size is unknown. */
+  /** Whether the engine still looks through what is on the disk. That can take minutes. */
+  checking: boolean
+  /**
+   * null: the engine cannot tell. The download has no job there, its size is unknown, or it is
+   * being checked.
+   */
   pieces: {
     have: number
     total: number

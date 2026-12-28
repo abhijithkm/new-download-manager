@@ -111,7 +111,8 @@ is asked for once a second, and only while the panel is open and the window is o
   folder with **Open folder**, and **Copy address** or **Copy magnet link**. Beside it stands a map
   of the pieces of the download: a full square is there, a pale one partly, an empty one is missing.
   With many pieces one square stands for several. The map needs the size of the file and shows from
-  the moment the download runs.
+  the moment the download runs. After a crash the app looks through what is there of a torrent
+  first: the panel says so, and the map comes after that.
 - **Files**, for a torrent: each chosen file with how much of it is there, and its size.
 - **Peers**, for a torrent that is not done: the others the app is connected to, with their address,
   the program they use, how much of the torrent they have, and the speed from and to each of them.
@@ -132,6 +133,7 @@ still go on, for example when you are about to make room.
 
 Nothing is added while the field holds a folder the app cannot use. It then says "Enter a full folder
 path, for example C:\Downloads", "This drive cannot be reached" or "There is a file with this name".
+A full stop or a space at the end of a folder's name is left out, as Windows does it.
 
 ## Settings
 

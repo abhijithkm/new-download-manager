@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { createAria2Engine } from '../../src/main/engine/aria2/engine'
 import type { Engine, EngineEvent, JobDetails } from '../../src/main/engine/engine'
 import { startRangeServer, type RangeServer } from '../helpers/range-server'
+import { makeTorrent } from '../helpers/torrent'
 import { ARIA2, PATIENCE, startSeeder, startTracker, type Seeder } from './torrent-lab'
 
 const PIECE = 65536
@@ -15,6 +16,8 @@ const FILES = [
 ]
 const SIZE = 3000900
 const WEB_SIZE = 12 * 1024 * 1024
+/** aria2 looks through this for a good part of a second. */
+const CHECKED_SIZE = 256 * 1024 * 1024
 
 /** The bytes the pieces hold that are there. */
 function bytesIn({ pieces }: JobDetails): number {
@@ -117,6 +120,47 @@ describe.skipIf(!existsSync(ARIA2))('the details of a job', () => {
     }, PATIENCE)
     await engine.cancel(job)
     expect(await engine.details(job)).toBeNull()
+  })
+
+  it('of a torrent that is being checked: that it is, and not that nothing is there', async () => {
+    const data = Buffer.alloc(CHECKED_SIZE)
+    const { bytes, hash } = makeTorrent('Big', [{ parts: ['zeros.bin'], data }], {
+      announce: tracker.announce
+    })
+    const file = join(folder, 'big.torrent')
+    const root = join(folder, 'Big')
+    await mkdir(root)
+    await Promise.all([writeFile(file, bytes), writeFile(join(root, 'zeros.bin'), data)])
+    const ended = new Promise((resolve) => engine.on((e) => e.type === 'done' && resolve(e)))
+    const job = await engine.start({
+      url: '',
+      folder,
+      fileName: 'Big',
+      connections: 8,
+      headers: {},
+      // All of it is there, and nothing beside it says so: aria2 has to look through it.
+      continuePartial: true,
+      videoFormat: null,
+      torrent: {
+        file,
+        hash,
+        single: false,
+        select: '1-1',
+        places: [join(root, 'zeros.bin')],
+        bytes: CHECKED_SIZE
+      }
+    })
+    const answers: JobDetails[] = []
+    for (let now = await engine.details(job); now; now = await engine.details(job)) {
+      answers.push(now)
+    }
+    expect(await ended).toMatchObject({ jobId: job })
+    const checking = answers.filter((now) => now.checking)
+    expect(checking.length).toBeGreaterThan(0)
+    expect(checking.every((now) => now.pieces === null)).toBe(true)
+    // Not once was it said that not a piece is there.
+    const empty = answers.filter((now) => now.pieces?.bits.every((bits) => bits === 0))
+    expect(empty).toHaveLength(0)
   })
 
   it('of a web download: its server with every connection, and nothing of an address', async () => {

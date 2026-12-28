@@ -76,6 +76,7 @@ let pickTorrent: Mock<IpcDeps['pickTorrent']>
 let outside: WaitingTorrents
 let details: Mock<IpcDeps['details']>
 let folderInfo: Mock<IpcDeps['folderInfo']>
+let kindOf: Mock<IpcDeps['kindOf']>
 let send: ReturnType<typeof vi.fn<(channel: string, payload: unknown) => void>>
 
 /** Calls a handler the way Electron does: a throw and a rejection look the same to the caller. */
@@ -108,6 +109,7 @@ beforeEach(() => {
     freeBytes: 5000,
     problem: null
   }))
+  kindOf = vi.fn<IpcDeps['kindOf']>(async () => 'file')
   outside = createWaitingTorrents({ now: () => new Date(), gone: () => {} })
   registerIpc({
     ipcMain: { handle: (channel: string, handler: Handler) => void handlers.set(channel, handler) },
@@ -120,6 +122,7 @@ beforeEach(() => {
     outside,
     details,
     folderInfo,
+    kindOf,
     send
   })
 })
@@ -156,7 +159,8 @@ it('adds a download for later only when the window says so', async () => {
 
 describe('the details of a download', () => {
   it('are asked for by its id', async () => {
-    const answer = { pieces: null, sent: null, files: null, peers: null, servers: null }
+    const nothing = { pieces: null, sent: null, files: null, peers: null, servers: null }
+    const answer = { checking: false, ...nothing }
     details.mockResolvedValue(answer)
     expect(await invoke(CHANNELS.details, 7)).toEqual(answer)
     expect(details).toHaveBeenCalledWith(7)
@@ -529,7 +533,27 @@ it('shows a row in its folder and ignores an unknown id', async () => {
   expect(shell.showItemInFolder).not.toHaveBeenCalled()
   await invoke(CHANNELS.showInFolder, 2)
   expect(shell.showItemInFolder).toHaveBeenCalledWith('C:\\dl\\a.zip')
+  expect(shell.openPath).not.toHaveBeenCalled()
 })
+
+// Windows shows no file that is not there, and says nothing of it.
+it('opens the folder of a row whose file is not there yet', async () => {
+  manager.list.mockReturnValue([row({ id: 2, folder: 'C:\\dl', fileName: 'a.zip' })])
+  kindOf.mockImplementation(async (path) => (path === 'C:\\dl' ? 'folder' : null))
+  await invoke(CHANNELS.showInFolder, 2)
+  expect(shell.showItemInFolder).not.toHaveBeenCalled()
+  expect(shell.openPath).toHaveBeenCalledWith('C:\\dl')
+})
+
+it.each([null, 'file'] as const)(
+  'says so when the folder of a row is not there: %s',
+  async (kind) => {
+    manager.list.mockReturnValue([row({ id: 2, folder: 'C:\\dl', fileName: 'a.zip' })])
+    kindOf.mockImplementation(async (path) => (path === 'C:\\dl' ? kind : null))
+    await expect(invoke(CHANNELS.showInFolder, 2)).rejects.toThrow('This folder is not there')
+    expect(shell.openPath).not.toHaveBeenCalled()
+  }
+)
 
 it('forwards manager changes and engine status to the window', () => {
   manager.emitChanged([row({ id: 1 })])
