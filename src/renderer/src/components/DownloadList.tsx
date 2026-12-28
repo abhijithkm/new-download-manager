@@ -3,7 +3,8 @@ import type { DownloadRow as RowData } from '../../../shared/types'
 import { DownloadRow, type SelectHow } from './DownloadRow'
 
 /** later: mark it "Download later". now: start a marked one now, or let a running one go on past the stop time. */
-export type RowAction = 'show' | 'source' | 'copy' | 'restart' | 'retry' | 'later' | 'now'
+export type RowAction =
+  'details' | 'show' | 'source' | 'copy' | 'restart' | 'retry' | 'later' | 'now'
 
 interface Props {
   /** The rows to show, already narrowed to the chosen category. */
@@ -134,6 +135,7 @@ function RowMenu({ row, x, y, onAction, onClose }: MenuProps): React.JSX.Element
     ...(row.status === 'failed' ? [{ action: 'retry' as const, label: 'Retry' }] : []),
     ...(canStartNow ? [{ action: 'now' as const, label: 'Download now' }] : []),
     ...(canMarkLater ? [{ action: 'later' as const, label: 'Download later' }] : []),
+    { action: 'details', label: 'Details' },
     { action: 'show', label: 'Show in folder' },
     // Only a download a browser handed over knows the page it came from.
     ...(row.sourcePage !== null ? [{ action: 'source' as const, label: 'Open source page' }] : []),

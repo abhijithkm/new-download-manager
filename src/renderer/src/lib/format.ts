@@ -24,14 +24,31 @@ export function formatEta(
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min left`
 }
 
-/** A whole number, rounded down so 100 shows only at the end. null when the size is unknown. */
-export function percent(row: DownloadRow): number | null {
-  if (row.totalBytes === null) return null
-  if (row.totalBytes <= 0) return 100
-  return Math.min(100, Math.max(0, Math.floor((row.doneBytes / row.totalBytes) * 100)))
+/** How much of it is there, 0 to 100. Rounded down, so 100 shows only at the end. */
+export function share(doneBytes: number, totalBytes: number): number {
+  if (totalBytes <= 0) return 100
+  return Math.min(100, Math.max(0, Math.floor((doneBytes / totalBytes) * 100)))
 }
 
-function received(row: DownloadRow): string {
+/** share, of a download. null when its size is unknown. */
+export function percent(row: DownloadRow): number | null {
+  return row.totalBytes === null ? null : share(row.doneBytes, row.totalBytes)
+}
+
+/** "Today, 04:09", "Yesterday, 23:59", "26 December, 00:05". null for what is no moment. */
+export function formatWhen(moment: string, now: Date): string | null {
+  const when = new Date(moment)
+  if (Number.isNaN(when.getTime())) return null
+  const time = when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  if (when.toDateString() === now.toDateString()) return `Today, ${time}`
+  if (when.toDateString() === yesterday.toDateString()) return `Yesterday, ${time}`
+  const year = when.getFullYear() === now.getFullYear() ? undefined : 'numeric'
+  return `${when.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year })}, ${time}`
+}
+
+/** "2.6 GB of 6.9 GB" */
+export function received(row: DownloadRow): string {
   if (row.totalBytes === null) return formatBytes(row.doneBytes > 0 ? row.doneBytes : null)
   return `${formatBytes(row.doneBytes)} of ${formatBytes(row.totalBytes)}`
 }
@@ -41,9 +58,10 @@ export function waitsForLater(row: DownloadRow): boolean {
   return row.later && row.status === 'paused'
 }
 
-/** What a folder is called: the last part of its path. The path itself for a drive. */
-export function folderName(folder: string): string {
-  return folder.split(/[\\/]/).findLast((part) => part !== '') ?? folder
+/** The last parts of a folder's path: "Downloads\\Torrents". A drive is its own name. */
+export function folderTail(folder: string, parts = 2): string {
+  const all = folder.split(/[\\/]/).filter((part) => part !== '')
+  return all.slice(-parts).join('\\')
 }
 
 /** The grey line under a row's name. scheduleOn: whether the schedule is switched on in Settings. */
@@ -76,7 +94,7 @@ export function factsLine(row: DownloadRow, scheduleOn = false): string {
       return (
         formatBytes(row.totalBytes ?? row.doneBytes) +
         SEPARATOR +
-        `saved to ${folderName(row.folder)}`
+        `saved to ${folderTail(row.folder, 1)}`
       )
     case 'failed':
       return row.error ?? 'Download failed'

@@ -1,4 +1,5 @@
 import {
+  formatWhen,
   choiceLine,
   factsLine,
   formatBytes,
@@ -169,4 +170,17 @@ describe('choiceLine', () => {
   it('leaves the size out when it is not known', () => {
     expect(choiceLine({ ...HD, label: '2160p', totalBytes: null })).toBe('2160p · MP4')
   })
+})
+
+it('writes a moment as the owner would say it', () => {
+  const now = new Date(2026, 11, 28, 12, 0)
+  const at = (...when: [number, number, number, number, number]): string =>
+    new Date(...when).toISOString()
+  expect(formatWhen(at(2026, 11, 28, 4, 9), now)).toBe('Today, 04:09')
+  expect(formatWhen(at(2026, 11, 27, 23, 59), now)).toBe('Yesterday, 23:59')
+  expect(formatWhen(at(2026, 11, 26, 0, 5), now)).toBe('26 December, 00:05')
+  expect(formatWhen(at(2025, 0, 3, 18, 30), now)).toBe('3 January 2025, 18:30')
+  // The first of a month: yesterday is in another one.
+  expect(formatWhen(at(2026, 1, 28, 9, 0), new Date(2026, 2, 1, 8, 0))).toBe('Yesterday, 09:00')
+  expect(formatWhen('', now)).toBeNull()
 })

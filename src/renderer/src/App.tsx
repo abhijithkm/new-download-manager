@@ -11,6 +11,7 @@ import {
 import { AddUrlDialog } from './components/AddUrlDialog'
 import { CategoryNav, type CategoryFilter } from './components/CategoryNav'
 import { DeleteDialog } from './components/DeleteDialog'
+import { DetailsPanel } from './components/DetailsPanel'
 import { DownloadList, type RowAction } from './components/DownloadList'
 import type { SelectHow } from './components/DownloadRow'
 import { Header } from './components/Header'
@@ -40,6 +41,9 @@ function App(): React.JSX.Element {
   const [selected, setSelected] = useState<ReadonlySet<number>>(NO_SELECTION)
   /** Where a Shift-click range starts. */
   const anchor = useRef<number | null>(null)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  /** The row that was clicked, or reached with the keyboard, last. */
+  const [lastChosen, setLastChosen] = useState<number | null>(null)
   /** null while no Add dialog is open. start: the torrent from outside that it opens with. */
   const [adding, setAdding] = useState<{ start?: OutsideTorrent } | null>(null)
   const [deleting, setDeleting] = useState<{ ids: number[]; hasTorrent: boolean } | null>(null)
@@ -170,6 +174,9 @@ function App(): React.JSX.Element {
   // A selected row that has gone, or is filtered out, is not acted on.
   const picked = visible.filter((row) => selected.has(row.id))
   const pickedIds = picked.map((row) => row.id)
+  /** The one the details are of. */
+  const shown = picked.find((row) => row.id === lastChosen) ?? picked.at(-1) ?? null
+  const main = useRef<HTMLDivElement>(null)
   const summary = summarize(all, new Date())
 
   /** Runs a request and shows the reason if it fails. */
@@ -178,6 +185,7 @@ function App(): React.JSX.Element {
   }
 
   function select(id: number, how: SelectHow): void {
+    setLastChosen(id)
     if (how === 'range' && anchor.current !== null) {
       const from = visible.findIndex((row) => row.id === anchor.current)
       const to = visible.findIndex((row) => row.id === id)
@@ -231,8 +239,36 @@ function App(): React.JSX.Element {
     if (row.status === 'done') run(() => window.api.openFile(row.id))
   }
 
+  /** Resolves to whether it was copied. */
+  async function copyAddress(row: RowData): Promise<boolean> {
+    try {
+      await navigator.clipboard.writeText(row.url)
+      return true
+    } catch {
+      setNotice('Could not copy the address')
+      return false
+    }
+  }
+
+  function showDetails(row: RowData): void {
+    if (selected.has(row.id)) setLastChosen(row.id)
+    else select(row.id, 'single')
+    setDetailsOpen(true)
+  }
+
+  function closeDetails(): void {
+    // The keyboard does not go with the panel: it is given to the row that the panel was of.
+    if (document.activeElement?.closest('.details')) {
+      main.current?.querySelector<HTMLElement>(`[data-row-id="${shown?.id}"]`)?.focus()
+    }
+    setDetailsOpen(false)
+  }
+
   function menuAction(action: RowAction, row: RowData): void {
     switch (action) {
+      case 'details':
+        showDetails(row)
+        break
       case 'show':
         run(() => window.api.showInFolder(row.id))
         break
@@ -240,13 +276,7 @@ function App(): React.JSX.Element {
         run(() => window.api.openSourcePage(row.id))
         break
       case 'copy':
-        run(async () => {
-          try {
-            await navigator.clipboard.writeText(row.url)
-          } catch {
-            throw new Error('Could not copy the address')
-          }
-        })
+        void copyAddress(row)
         break
       case 'restart':
         // Restart deletes what is on disk, so it asks first when there is something to lose. Of a
@@ -343,58 +373,74 @@ function App(): React.JSX.Element {
         />
       )}
       {!showSettings && <SummaryTiles summary={summary} />}
-      <div className="main" hidden={showSettings}>
+      <div ref={main} className="main" hidden={showSettings}>
         <CategoryNav counts={countByCategory(all)} selected={filter} onSelect={chooseFilter} />
-        <section className="card list-card" aria-label="Downloads">
-          <Toolbar
-            hasSelection={pickedIds.length > 0}
-            hasFinished={all.some((row) => row.status === 'done')}
-            onResume={resume}
-            onPause={() => run(() => window.api.pause(pickedIds))}
-            onDelete={askToDelete}
-            onClearFinished={() => run(() => window.api.clearFinished())}
-          />
-          {engineStatus === 'down' && (
-            <div className="banner" role="alert">
-              <TriangleAlert size={18} aria-hidden="true" />
-              <span>Download engine could not start</span>
-            </div>
-          )}
-          {videoEngine?.state === 'down' && (
-            <div className="banner" role="alert">
-              <TriangleAlert size={18} aria-hidden="true" />
-              <span>Video engine could not start</span>
-            </div>
-          )}
-          {notice && (
-            <div className="banner" role="alert">
-              <TriangleAlert size={18} aria-hidden="true" />
-              <span>{notice}</span>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="Dismiss"
-                onClick={() => setNotice(null)}
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
-            </div>
-          )}
-          {rows !== null && (
-            <DownloadList
-              rows={visible}
-              selected={selected}
-              scheduleOn={scheduleOn}
-              empty={empty}
-              onSelect={select}
-              onSelectAll={() => setSelected(new Set(visible.map((row) => row.id)))}
-              onClearSelection={clearSelection}
-              onOpen={open}
+        <div
+          className="side"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && detailsOpen) closeDetails()
+          }}
+        >
+          <section className="card list-card" aria-label="Downloads">
+            <Toolbar
+              hasSelection={pickedIds.length > 0}
+              hasFinished={all.some((row) => row.status === 'done')}
+              onResume={resume}
+              onPause={() => run(() => window.api.pause(pickedIds))}
               onDelete={askToDelete}
-              onMenuAction={menuAction}
+              onClearFinished={() => run(() => window.api.clearFinished())}
+            />
+            {engineStatus === 'down' && (
+              <div className="banner" role="alert">
+                <TriangleAlert size={18} aria-hidden="true" />
+                <span>Download engine could not start</span>
+              </div>
+            )}
+            {videoEngine?.state === 'down' && (
+              <div className="banner" role="alert">
+                <TriangleAlert size={18} aria-hidden="true" />
+                <span>Video engine could not start</span>
+              </div>
+            )}
+            {notice && (
+              <div className="banner" role="alert">
+                <TriangleAlert size={18} aria-hidden="true" />
+                <span>{notice}</span>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Dismiss"
+                  onClick={() => setNotice(null)}
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+            )}
+            {rows !== null && (
+              <DownloadList
+                rows={visible}
+                selected={selected}
+                scheduleOn={scheduleOn}
+                empty={empty}
+                onSelect={select}
+                onSelectAll={() => setSelected(new Set(visible.map((row) => row.id)))}
+                onClearSelection={clearSelection}
+                onOpen={open}
+                onDelete={askToDelete}
+                onMenuAction={menuAction}
+              />
+            )}
+          </section>
+          {detailsOpen && (
+            <DetailsPanel
+              row={shown}
+              hidden={showSettings}
+              onOpenFolder={(row) => run(() => window.api.showInFolder(row.id))}
+              onCopy={copyAddress}
+              onClose={closeDetails}
             />
           )}
-        </section>
+        </div>
       </div>
       {/* Of two open dialogs the later one here is drawn over the other. Only the countdown opens
           while another one is open, so it comes last. */}
