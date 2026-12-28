@@ -747,7 +747,8 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
 
     /**
      * The engine asks once. aria2's answer is made up: this one job, with these values, and one
-     * more for each speed of another download.
+     * more for each speed of another download. So is the one about the job's peers: while the
+     * engine waits for aria2 it does not ask again, and a test would count one time too many.
      */
     async function poll(over: Record<string, string> = {}, others: number[] = []): Promise<void> {
       const quiet = { completedLength: '0', totalLength: '100000', downloadSpeed: '0' }
@@ -761,7 +762,9 @@ describe.skipIf(!existsSync(ARIA2))('with aria2c.exe present', () => {
       wire.before = (method) =>
         method === 'aria2.tellActive'
           ? Promise.resolve([...beside, { gid: id, connections: '0', ...quiet, ...over }])
-          : undefined
+          : method === 'aria2.getPeers'
+            ? Promise.resolve([])
+            : undefined
       vi.advanceTimersByTime(1000)
       await pause(0)
     }
