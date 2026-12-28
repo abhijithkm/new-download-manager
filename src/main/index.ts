@@ -27,7 +27,7 @@ import { createBrowserLink } from './capture/link'
 import { createRegistration, createRelayHold } from './capture/register'
 import { createSecrets } from './capture/secrets'
 import { createCapture } from './capture/service'
-import { dataFolder, removeOldUpdates } from './data-folder'
+import { dataFolder, LIST_FILE, removeOldUpdates } from './data-folder'
 import { createDetails } from './downloads/details'
 import { createDownloadManager } from './downloads/manager'
 import { createAria2Engine } from './engine/aria2/engine'
@@ -269,7 +269,7 @@ function pickTorrentFile(): Promise<string | null> {
 /** Opens the store, starts the engine, the queue and everything around them, then the window. */
 async function startApp(): Promise<void> {
   const store = openStore(
-    join(app.getPath('userData'), 'downloads.db'),
+    join(app.getPath('userData'), LIST_FILE),
     defaultSettings(app.getPath('downloads'))
   )
   const settings = createSettings(store)

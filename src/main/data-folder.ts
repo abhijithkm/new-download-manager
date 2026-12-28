@@ -7,16 +7,18 @@ const NAME = 'otter-download-manager'
 /** What it was called up to version 0.9.0. */
 const OLD_NAME = 'download-manager'
 /** The list of downloads. Where it lies is the folder in use: Electron makes folders by itself. */
-const LIST = 'downloads.db'
+export const LIST_FILE = 'downloads.db'
 
 /**
  * Where the app keeps its data. A PC that had the app before the new name keeps the old folder:
- * the browsers load the extension from there, and would lose it if it moved.
+ * the browsers load the extension from there, and would lose it if it moved. That goes for an old
+ * folder whose list was deleted, too.
  */
 export function dataFolder(appData: string): string {
   const own = join(appData, NAME)
   const old = join(appData, OLD_NAME)
-  return !existsSync(join(own, LIST)) && existsSync(join(old, LIST)) ? old : own
+  if (existsSync(join(own, LIST_FILE))) return own
+  return [LIST_FILE, 'extension'].some((name) => existsSync(join(old, name))) ? old : own
 }
 
 /**

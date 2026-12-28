@@ -62,9 +62,17 @@ it('keeps what an installed copy is known by', () => {
   expect(pkg).not.toHaveProperty('productName')
   // Which data folder it is has to be settled before the first thing that is kept there.
   const main = read('src/main/index.ts')
-  const settled = main.indexOf("app.setPath('userData', dataFolder(app.getPath('appData')))")
+  const settled = main.indexOf(
+    "\nif (usesOwnFolder) app.setPath('userData', dataFolder(app.getPath('appData')))\n"
+  )
   expect(settled).toBeGreaterThan(0)
   expect(settled).toBeLessThan(main.indexOf('app.requestSingleInstanceLock()'))
+  // A copy under test has a folder of its own. It must not open the real list, nor delete anything.
+  expect(main).toContain("\nconst usesOwnFolder = !app.commandLine.hasSwitch('user-data-dir')\n")
+  expect(main).toContain('\n  const ownsLink = app.isPackaged && usesOwnFolder\n')
+  expect(main).toContain("\n  if (ownsLink) void removeOldUpdates(process.env['LOCALAPPDATA'])\n")
+  // The list the choice looks for is the one the app opens.
+  expect(main).toContain("join(app.getPath('userData'), LIST_FILE)")
   // The app tells Windows the id its shortcuts carry. With another one it shows no notification.
   expect(main).toContain("const APP_ID = 'com.abhijithkm.download-manager'\n")
   // The browsers know a loaded extension by this one, and the app lets no other in.

@@ -21,9 +21,9 @@ still said `download-manager`. The owner wants them to match.
 
 - The package name is `otter-download-manager`. It names the program folder of a new installation,
   the installer's file and the folder of downloaded updates.
-- The data folder is `%APPDATA%\otter-download-manager`, unless only `%APPDATA%\download-manager`
-  holds a list of downloads. Then it is that one. The list decides and not the folder, because
-  Electron makes folders by itself.
+- The data folder is `%APPDATA%\otter-download-manager`, unless that has no list of downloads and
+  `%APPDATA%\download-manager` has one, or has the extension. Then it is that one. A folder alone
+  decides nothing, because Electron makes folders by itself.
 - `%LOCALAPPDATA%\download-manager-updater`, about 460 MB of old installers, is removed.
 - The repository is `abhijithkm/otter-download-manager`, and the website is at
   `https://abhijithkm.space/otter-download-manager/`. GitHub leads the old address of the

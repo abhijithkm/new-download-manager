@@ -44,7 +44,13 @@ describe('dataFolder', () => {
     expect(dataFolder(root)).toBe(now())
   })
 
-  it('is the new one when the old one holds no list', () => {
+  // The browsers load it from there, and only the folder in use gets the extension of an update.
+  it('stays the old one while that holds the extension, also when its list was deleted', () => {
+    folder('download-manager/extension', 'manifest.json')
+    expect(dataFolder(root)).toBe(before())
+  })
+
+  it('is the new one when the old one holds neither', () => {
     folder('download-manager', 'Preferences')
     expect(dataFolder(root)).toBe(now())
   })

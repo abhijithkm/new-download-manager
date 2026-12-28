@@ -727,8 +727,9 @@ If videos stop working after such an update, and **Update video engine** brings 
 back to the yt-dlp that came with the app:
 
 1. Right-click the tray icon and choose **Quit**. Closing the window is not enough.
-2. Delete the file `%APPDATA%\otter-download-manager\video-engine\yt-dlp.exe`. Leave the other files in
-   that folder.
+2. Delete the file `%APPDATA%\otter-download-manager\video-engine\yt-dlp.exe`. On a PC that had the
+   app before version 0.10.0 it is `%APPDATA%\download-manager\video-engine\yt-dlp.exe`. Leave the
+   other files in that folder.
 3. Start the app. It puts the shipped copy in place, and **Settings** > **Video** shows its
    version.
 
@@ -1164,6 +1165,9 @@ GitHub are links only. The tests in `tests/main/website-page.test.ts` hold it to
 
 ## Where things live
 
+On a PC that had the app before version 0.10.0, read `%APPDATA%\download-manager` for
+`%APPDATA%\otter-download-manager`, here and everywhere above.
+
 | What                                 | Where                                                                                                                                                                                                                                                                                                   |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Finished files                       | Your `Downloads` folder, in `Video`, `Music`, `Documents`, `Programs`, `Archives`, `Torrents` or `Other`, unless Settings says otherwise. A torrent of several files has a folder of its own in `Torrents`                                                                                              |
@@ -1176,12 +1180,11 @@ GitHub are links only. The tests in `tests/main/website-page.test.ts` hold it to
 | The browser extension                | `%APPDATA%\otter-download-manager\extension`, copied there from the app each time it starts                                                                                                                                                                                                             |
 | The browser link                     | `%APPDATA%\otter-download-manager\browser-link`: the launcher the browsers start, its manifest, `link.json` while the app runs, and a file named `updating` while an update is installed                                                                                                                |
 
-On a PC that had the app before version 0.10.0, the folder in `%APPDATA%` is still called
-`download-manager`, and the app goes on using it. Uninstalling and installing the app again does not
-change that. To give it the new name, choose **Quit** in the tray, close the browsers, which use the
-folder too, rename it to `otter-download-manager` and start the app: the list and the settings are
-there as before. Then
-[load the extension](#load-the-extension) again in each browser, from the new folder.
+A PC that had the app before version 0.10.0 keeps the old folder in `%APPDATA%`, also when the app is
+uninstalled and installed again. To give it the new name, choose **Quit** in the tray, close the
+browsers, which use the folder too, rename it to `otter-download-manager` and start the app: the list
+and the settings are there as before. Then [load the extension](#load-the-extension) again in each
+browser, from the new folder.
 
 Nothing is overwritten: a second file with the same name is saved as `name (1).ext`. The folder of
 a torrent gets its number at the very end, as in `Ubuntu 24.04 (1)`.
