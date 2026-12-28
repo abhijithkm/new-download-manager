@@ -18,6 +18,14 @@ which of the files you want (see [Torrents](#torrents)). The design is in
 The page to download it from, with the set-up in pictures, is
 <https://abhijithkm.space/otter-download-manager/> (see [Website](#website)).
 
+## Why an otter?
+
+A great many programs are simply called "download manager", and at first so was this one. It needed a
+name of its own that people can remember, search for and tell apart. The two words stayed in it,
+because they say what the app does. The otter is there because it does the same job in the water: it
+dives, picks up what it came for, and brings it back up. The one in the icon carries the download
+arrow on its chest.
+
 ## Install
 
 Download `otter-download-manager-<version>-setup.exe` from the
