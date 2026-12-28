@@ -34,7 +34,7 @@ export function Header({
 
   return (
     <header className="header">
-      <img className="app-icon" src={icon} alt="" width="46" height="46" />
+      <img className="app-icon" src={icon} alt="" width="46" height="46" draggable={false} />
       <div>
         <h1>{inSettings ? 'Settings' : APP_NAME}</h1>
         <div className="status-row">

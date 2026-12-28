@@ -1,6 +1,6 @@
 # Third-party software
 
-The installer of Download Manager carries these programs made by others.
+The installer of Otter Download Manager carries these programs made by others.
 
 ## aria2
 

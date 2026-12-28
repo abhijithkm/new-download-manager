@@ -1760,10 +1760,18 @@ describe('settings', () => {
   it("shows the app's own icon in the header", async () => {
     renderApp([])
     await screen.findByRole('button', { name: 'Settings' })
-    const src = document.querySelector('.header img')!.getAttribute('src')!
-    // Small enough to be built into the page itself.
-    expect(src).toMatch(/^data:image\/svg\+xml;base64,/)
-    expect(atob(src.slice(src.indexOf(',') + 1))).toBe(readFileSync('build/icon.svg', 'utf8'))
+    const icon = document.querySelector('.header img')!
+    // Small enough to be built into the page itself. Vite picks one of two ways to write it, and
+    // changes quotes and spaces in one of them.
+    const [, base64, data] = /^data:image\/svg\+xml(;base64)?,(.*)$/.exec(
+      icon.getAttribute('src')!
+    )!
+    const plain = (svg: string): string =>
+      svg.trim().replace(/>\s+</g, '><').replace(/\s+/g, ' ').replaceAll('"', "'")
+    expect(plain(base64 ? atob(data) : decodeURIComponent(data))).toBe(
+      plain(readFileSync('build/icon.svg', 'utf8'))
+    )
+    expect(icon).toHaveAttribute('draggable', 'false')
   })
 
   it('opens on a double click, and does not lead straight back', async () => {

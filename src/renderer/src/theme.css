@@ -3,8 +3,8 @@
  * Components carry class names only; every colour and size is set here.
  *
  * Every colour is a token with a light and a dark value, and no rule below the two lists says a
- * colour of its own, but for the tile of the app icon. Which list holds is the main process's to
- * say: it tells Electron the theme chosen in Settings, and the page asks prefers-color-scheme.
+ * colour of its own. Which list holds is the main process's to say: it tells Electron the theme
+ * chosen in Settings, and the page asks prefers-color-scheme.
  */
 :root {
   /* What the browser draws by itself, like scroll bars, tick boxes and lists, follows as well. */

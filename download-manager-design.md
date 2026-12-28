@@ -1,4 +1,4 @@
-# Download manager: design
+# Otter Download Manager: design
 
 Date: 2026-12-22
 Status: approved by the owner on 2026-12-22. Changed the same day at the
@@ -12,8 +12,9 @@ pasted into Add URL: sections 2, 5.2, 5.3, 7.2, 7.4, 7.6, 7.7, 7.9, 7.11, 8,
 of video, the button over the player and the login switch: sections 5.2,
 7.4, 7.7, 8, 9, 10, 11 and 12. Brought up to date on 2026-12-26 with
 torrents as they were built: sections 5.1, 5.3, 5.4, 6, 7.2, 7.3, 7.6, 7.7,
-7.10, 7.11, 8, 9, 10, 11 and 12.
-Working name: "Download manager" (real name not chosen yet)
+7.10, 7.11, 8, 9, 10, 11 and 12. On 2026-12-28 the owner chose the name Otter
+Download Manager and the otter as its icon: section 6, and
+[the design of the new name](docs/superpowers/specs/2026-12-28-otter-rename-design.md).
 
 Throughout this document, "decided" marks something the owner said or picked.
 "Call" marks a choice made on the owner's behalf that they have seen and not
@@ -272,9 +273,9 @@ As built (calls):
   supported", "This video needs a login", "This page has several videos.
   Open the one you want on its own page and press the button there.", or
   another reason of section 9. When the app goes away meanwhile it says
-  "Download Manager is not running", and without an answer for 90 seconds,
-  or 20 after a pick, "Download Manager did not answer". A pick without an
-  answer may still have started its download.
+  "Otter Download Manager is not running", and without an answer for 90
+  seconds, or 20 after a pick, "Otter Download Manager did not answer". A
+  pick without an answer may still have started its download.
 - Three of the reasons come with a hint. After "No video found on this
   page" the button's list adds "Reload the page and try again.": after a
   reload of the extension, or after going back to a page, the worker has no
@@ -487,17 +488,18 @@ call.
   in the page's colours. Snapping, the snap layouts on the maximise button
   and double-click to maximise work as in any window. The strip stays
   undimmed above the backdrop of a dialog, as a title bar would. (Call.)
-- The app icon is an original mark: two chevrons running down to a line,
-  white on a blue rounded tile. One drawing, `build/icon.svg`, is the source
-  of the icon of the installer and the exe, of the window and its taskbar
-  button, of the tray and of the notifications. The header tile in the
-  window shows the same mark. (Call.)
+- The app icon is an original drawing: a standing otter with a download arrow
+  on its chest, on a blue rounded tile. The owner picked it from three. One
+  drawing, `build/icon.svg`, is the source of the icon of the installer and
+  the exe, of the window and its taskbar button, of the tray, of the
+  notifications, of the extension and of the website. The header of the
+  window shows the drawing itself.
 
 Layout:
 
 ```
 +----------------------------------------------------------------------+
-| [icon] Download manager                       [+ Add URL] [Settings] |
+| [icon] Otter Download Manager                 [+ Add URL] [Settings] |
 |        3 active - capture on        (tags: "limit on", "schedule on")|
 +----------------------------------------------------------------------+
 | [Speed now 12.6 MB/s] [Active 3] [Queued 2] [Done today 14]          |
