@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { DARK, DARK_TOKENS, LIGHT_TOKENS, RULES, token } from '../helpers/theme-css'
 
 // The page has two themes and one style sheet. A colour is a token with a light and a dark value,
@@ -6,7 +8,7 @@ import { DARK, DARK_TOKENS, LIGHT_TOKENS, RULES, token } from '../helpers/theme-
 /** Every colour word of CSS. "transparent", "inherit" and "currentcolor" bring no colour in. */
 const NAMED =
   /^(aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|dark[a-z]+|deeppink|deepskyblue|dimgr[ae]y|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gr[ae]y|green|greenyellow|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|light[a-z]+|lime|limegreen|linen|magenta|maroon|medium[a-z]+|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|pale[a-z]+|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategr[ae]y|snow|springgreen|steelblue|tan|teal|thistle|tomato|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen)$/i
-const WRITTEN = /#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(/i
+const WRITTEN = /#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i
 
 /** Does this value say a colour itself, rather than name a token? */
 function saysColour(value: string): boolean {
@@ -62,10 +64,21 @@ describe('the two themes in theme.css', () => {
   })
 
   it('names only tokens that are there', () => {
+    // Those of one rule: it sets them itself, or a component does.
+    const components = join(__dirname, '../../src/renderer/src/components')
+    const written = readdirSync(components, { recursive: true, encoding: 'utf8' })
+      .filter((name) => name.endsWith('.tsx'))
+      .map((name) => readFileSync(join(components, name), 'utf8'))
+    const own = [
+      ...RULES.slice(2).flatMap((rule) => rule.declarations.map(([name]) => name)),
+      ...written.flatMap((text) => [...text.matchAll(/'(--[\w-]+)'[:,]/g)].map((match) => match[1]))
+    ].filter((name) => name.startsWith('--'))
+    expect(own).toContain('--full')
+    const known = new Set([...LIGHT_TOKENS.keys(), ...own.map((name) => name.slice(2))])
     const named = RULES.flatMap((rule) => rule.declarations)
       .flatMap(([, value]) => [...value.matchAll(/var\(--([\w-]+)/g)])
       .map((match) => match[1])
-    expect([...new Set(named)].filter((name) => !LIGHT_TOKENS.has(name))).toEqual([])
+    expect([...new Set(named)].filter((name) => !known.has(name))).toEqual([])
   })
 
   it('has no colour outside the two lists', () => {
@@ -86,6 +99,9 @@ it.each([
   ['1px solid DarkSlateGray', true],
   ['1px solid var(--red-fg)', false],
   ['var(--track) transparent', false],
+  // Mixed of two tokens it is right in both themes.
+  ['color-mix(in srgb, var(--red-fg) 10%, var(--track))', false],
+  ['color-mix(in srgb, white 10%, var(--track))', true],
   ['inherit', false],
   ["'Segoe UI', system-ui, sans-serif", false]
 ])('knows whether %s says a colour itself: %s', (value, says) => {

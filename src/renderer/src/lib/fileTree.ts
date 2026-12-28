@@ -26,24 +26,27 @@ export type TreeNode = FileNode | FolderNode
 /** The files of a torrent in their folders. All stand in the torrent's order, a folder where its first file is. */
 export function treeOf(files: TorrentFile[]): TreeNode[] {
   const top: TreeNode[] = []
-  const folders = new Map<string, FolderNode>()
+  /** The folders in each list, by name. */
+  const foldersIn = new Map<TreeNode[], Map<string, FolderNode>>()
   for (const file of files) {
     const parts = file.path.split('/')
+    const name = parts.pop() ?? ''
     let inside = top
-    for (let depth = 1; depth < parts.length; depth++) {
-      const key = parts.slice(0, depth).join('/')
-      let folder = folders.get(key)
+    for (const [depth, part] of parts.entries()) {
+      let folders = foldersIn.get(inside)
+      if (!folders) foldersIn.set(inside, (folders = new Map()))
+      let folder = folders.get(part)
       if (!folder) {
-        const name = parts[depth - 1]
-        folder = { kind: 'folder', name, key, bytes: 0, numbers: [], inside: [] }
-        folders.set(key, folder)
+        const key = parts.slice(0, depth + 1).join('/')
+        folder = { kind: 'folder', name: part, key, bytes: 0, numbers: [], inside: [] }
+        folders.set(part, folder)
         inside.push(folder)
       }
       folder.bytes += file.bytes
       folder.numbers.push(file.n)
       inside = folder.inside
     }
-    inside.push({ kind: 'file', name: parts[parts.length - 1], file })
+    inside.push({ kind: 'file', name, file })
   }
   return top
 }

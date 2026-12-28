@@ -434,14 +434,15 @@ describe('what the page in website/ says about torrents', () => {
       'Faster downloads',
       'Video from web pages',
       'Torrents',
+      'Details of a download',
       'Browser capture',
       'Speed limit and schedule',
       'Folders by type'
     ])
     expect(wordsOf(entry('Torrents')?.querySelector('p'))).toBe(
-      'Magnet links and .torrent files. Choose which files you want. Parts of a torrent are sent ' +
-        'to others while it downloads, and they can see your internet address. Sending stops ' +
-        'when the download is done.'
+      'Magnet links and .torrent files. Choose which files you want and the folder they go to. ' +
+        'Parts of a torrent are sent to others while it downloads, and they can see your ' +
+        'internet address. Sending stops when the download is done.'
     )
   })
 
