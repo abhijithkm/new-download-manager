@@ -13,7 +13,7 @@ import type {
 } from '../../src/shared/types'
 
 const SAVED = defaultSettings('C:\\Users\\me\\Downloads')
-const EXTENSION_FOLDER = 'C:\\Users\\me\\AppData\\Roaming\\download-manager\\extension'
+const EXTENSION_FOLDER = 'C:\\Users\\me\\AppData\\Roaming\\otter-download-manager\\extension'
 /** One browser in each of the three cases. */
 const LINK: BrowserLinkStatus = {
   browsers: {

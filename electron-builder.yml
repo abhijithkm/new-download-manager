@@ -51,4 +51,4 @@ npmRebuild: false
 publish:
   provider: github
   owner: abhijithkm
-  repo: new-download-manager
+  repo: otter-download-manager

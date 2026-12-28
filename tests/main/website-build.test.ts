@@ -51,8 +51,8 @@ vi.mock('node:fs', async (importOriginal) => {
 
 const root = join(__dirname, '..', '..')
 const FIXTURE = join(root, 'tests', 'fixtures', 'latest-release.json')
-const INSTALLER = 'download-manager-0.4.0-setup.exe'
-const REPOSITORY = 'https://github.com/abhijithkm/new-download-manager'
+const INSTALLER = 'otter-download-manager-0.4.0-setup.exe'
+const REPOSITORY = 'https://github.com/abhijithkm/otter-download-manager'
 const DOWNLOADS = `${REPOSITORY}/releases/download/`
 /** The same place in a repository that is not this one. */
 const ELSEWHERE = DOWNLOADS.replace('abhijithkm', 'someone')
@@ -162,12 +162,12 @@ describe('releaseFacts', () => {
     const facts = releaseFacts(
       changed((r) => {
         r.tag_name = 'v1.20.3'
-        r.assets[0].name = 'download-manager-1.20.3-setup.exe'
-        r.assets[0].browser_download_url = `${DOWNLOADS}v1.20.3/download-manager-1.20.3-setup.exe`
+        r.assets[0].name = 'otter-download-manager-1.20.3-setup.exe'
+        r.assets[0].browser_download_url = `${DOWNLOADS}v1.20.3/otter-download-manager-1.20.3-setup.exe`
       })
     )
     expect(facts.version).toBe('1.20.3')
-    expect(facts.fileName).toBe('download-manager-1.20.3-setup.exe')
+    expect(facts.fileName).toBe('otter-download-manager-1.20.3-setup.exe')
   })
 
   it.each<[string, (release: Answer) => void, RegExp]>([
@@ -181,18 +181,18 @@ describe('releaseFacts', () => {
     [
       'a release without the installer',
       (r) => r.assets.shift(),
-      /no file named download-manager-0\.4\.0-setup\.exe/
+      /no file named otter-download-manager-0\.4\.0-setup\.exe/
     ],
     [
       'an installer of another version',
-      (r) => (r.assets[0].name = 'download-manager-0.3.0-setup.exe'),
-      /no file named download-manager-0\.4\.0-setup\.exe/
+      (r) => (r.assets[0].name = 'otter-download-manager-0.3.0-setup.exe'),
+      /no file named otter-download-manager-0\.4\.0-setup\.exe/
     ],
     ['a release without files', (r) => (r.assets = []), /no file named/],
     [
       'two installers',
       (r) => r.assets.push({ ...r.assets[0] }),
-      /2 files named download-manager-0\.4\.0-setup\.exe/
+      /2 files named otter-download-manager-0\.4\.0-setup\.exe/
     ],
     [
       'an installer that is still being uploaded',
@@ -202,12 +202,12 @@ describe('releaseFacts', () => {
     [
       'an address on another site',
       (r) => (r.assets[0].browser_download_url = `https://example.com/${INSTALLER}`),
-      /address .* is not https:\/\/github\.com\/abhijithkm\/new-download-manager\/releases\//
+      /address .* is not https:\/\/github\.com\/abhijithkm\/otter-download-manager\/releases\//
     ],
     [
       'an address in another repository',
       (r) => (r.assets[0].browser_download_url = `${ELSEWHERE}v0.4.0/${INSTALLER}`),
-      /address .* is not https:\/\/github\.com\/abhijithkm\/new-download-manager\/releases\//
+      /address .* is not https:\/\/github\.com\/abhijithkm\/otter-download-manager\/releases\//
     ],
     [
       'an address of another file',
@@ -461,7 +461,7 @@ describe('fillRelease', () => {
     ['a version that is none', { version: 'newest' }],
     ['a version that is no text', { version: 4 }],
     ['a file with another name', { fileName: 'setup.exe' }],
-    ['a file of another version', { fileName: 'download-manager-0.3.0-setup.exe' }],
+    ['a file of another version', { fileName: 'otter-download-manager-0.3.0-setup.exe' }],
     ['an address on another site', { url: `https://example.com/${INSTALLER}` }],
     ['an address that is a script', { url: 'javascript:alert(1)' }],
     ['an address with markup', { url: `${DOWNLOADS}v0.4.0/${INSTALLER}"><script>` }],
@@ -674,7 +674,7 @@ describe('newestRelease', () => {
     const { asked, ask } = github(200, readFileSync(FIXTURE, 'utf8'))
     expect(await newestRelease(undefined, ask)).toEqual(answer())
     expect(asked.map((one) => one.address)).toEqual([
-      'https://api.github.com/repos/abhijithkm/new-download-manager/releases/latest'
+      'https://api.github.com/repos/abhijithkm/otter-download-manager/releases/latest'
     ])
   })
 

@@ -21,22 +21,22 @@ const root = join(__dirname, '..', '..')
 const WEBSITE = join(root, 'website')
 /** GitHub's answer for the release 0.4.0, cut down. The build in these tests is made from it. */
 const FIXTURE = join(root, 'tests', 'fixtures', 'latest-release.json')
-const REPOSITORY = 'https://github.com/abhijithkm/new-download-manager'
+const REPOSITORY = 'https://github.com/abhijithkm/otter-download-manager'
 /** Where a download link leads in the page's source: to whatever release is the newest. */
 const LATEST = `${REPOSITORY}/releases/latest`
 /** Where the page is published. It is the only address the page may name in full. */
-const ADDRESS = 'https://abhijithkm.space/new-download-manager/'
+const ADDRESS = 'https://abhijithkm.space/otter-download-manager/'
 /** The whole page, pictures included, weighs less than this many bytes. */
 const LIMIT = 1_500_000
 /** Where a download link leads in a build from the fixture: to the installer itself. */
-const INSTALLER = `${REPOSITORY}/releases/download/v0.4.0/download-manager-0.4.0-setup.exe`
+const INSTALLER = `${REPOSITORY}/releases/download/v0.4.0/otter-download-manager-0.4.0-setup.exe`
 /** What a build from the fixture shows in each place. */
 const SHOWN: Record<string, string> = {
   version: '0.4.0',
   size: '228 MB',
   date: '24 December 2026',
   sha256: '51fad6f525f7d5dac5aade2cb14ab7894141807ca64e7ef1b3545b6e68136a52',
-  file: 'download-manager-0.4.0-setup.exe'
+  file: 'otter-download-manager-0.4.0-setup.exe'
 }
 
 /** A check looks at a page's folder and says what is wrong with it. */
@@ -744,13 +744,13 @@ describe('the checks of the page', () => {
       'a link to a repository whose name only begins the same',
       linkProblems,
       `<a href="${REPOSITORY}-copy/releases">Elsewhere</a>`,
-      /new-download-manager-copy\/releases leads away/
+      /otter-download-manager-copy\/releases leads away/
     ],
     [
       'a link to the repository without https',
       linkProblems,
       `<a href="${REPOSITORY.replace('https', 'http')}">GitHub</a>`,
-      /link http:\/\/github\.com\/abhijithkm\/new-download-manager leads away/
+      /link http:\/\/github\.com\/abhijithkm\/otter-download-manager leads away/
     ],
     [
       'a link that writes a letter',
@@ -787,13 +787,13 @@ describe('the checks of the page', () => {
       'an address of the page that is another',
       addressProblems,
       { 'index.html': page('', '<link rel="canonical" href="https://example.com/">') },
-      /canonical https:\/\/example\.com\/ is not https:\/\/abhijithkm\.space\/new-download-manager\//
+      /canonical https:\/\/example\.com\/ is not https:\/\/abhijithkm\.space\/otter-download-manager\//
     ],
     [
       'an address for sharing that is another',
       addressProblems,
       { 'index.html': page('', `<meta property="og:url" content="${ADDRESS}index.html">`) },
-      /og:url .*index\.html is not https:\/\/abhijithkm\.space\/new-download-manager\//
+      /og:url .*index\.html is not https:\/\/abhijithkm\.space\/otter-download-manager\//
     ],
     [
       'a sharing picture on another server',
@@ -1103,7 +1103,7 @@ describe('the checks of the page', () => {
         '<p data-release-shown>Version <span data-release="version">0.4.0</span>, ' +
         '<span data-release="size">228 MB</span>, ' +
         '<time data-release="date" datetime="2026-12-24">24 December 2026</time>, ' +
-        '<span data-release="file">download-manager-0.4.0-setup.exe</span> ' +
+        '<span data-release="file">otter-download-manager-0.4.0-setup.exe</span> ' +
         `<code data-release="sha256">${SHOWN.sha256}</code></p>` +
         `<a data-release="installer" href="${INSTALLER}">Download again</a>`
     ]

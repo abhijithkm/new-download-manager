@@ -45,21 +45,28 @@ it('has its name in the installer, the shortcuts and the list of installed apps'
   expect(yml).toMatch(/^ {2}uninstallDisplayName: \$\{productName\}$/m)
 })
 
-// By these Windows, the updater and the data folder know an installed copy. With another one an
-// update would be a second app beside the first, with an empty list.
+// By these Windows, the browsers and the updater know an installed copy. With another one an update
+// would be a second app beside the first, or the last one that copy finds.
 it('keeps what an installed copy is known by', () => {
   const yml = read('electron-builder.yml')
   expect(yml).toMatch(/^appId: com\.abhijithkm\.download-manager$/m)
   expect(yml).toMatch(/^ {2}executableName: download-manager$/m)
   expect(yml).toMatch(/^ {2}artifactName: \$\{name\}-\$\{version\}-setup\.\$\{ext\}$/m)
   expect(yml).toMatch(/^ {2}owner: abhijithkm$/m)
-  expect(yml).toMatch(/^ {2}repo: new-download-manager$/m)
+  expect(yml).toMatch(/^ {2}repo: otter-download-manager$/m)
   const pkg = JSON.parse(read('package.json')) as Record<string, unknown>
-  expect(pkg.name).toBe('download-manager')
-  // Electron names the data folder after this where it is there, and after "name" where it is not.
+  // The installer names the program folder and its own file after this. An update stays in the
+  // folder the app is in.
+  expect(pkg.name).toBe('otter-download-manager')
+  // Electron would name its own folders after this one.
   expect(pkg).not.toHaveProperty('productName')
+  // Which data folder it is has to be settled before the first thing that is kept there.
+  const main = read('src/main/index.ts')
+  const settled = main.indexOf("app.setPath('userData', dataFolder(app.getPath('appData')))")
+  expect(settled).toBeGreaterThan(0)
+  expect(settled).toBeLessThan(main.indexOf('app.requestSingleInstanceLock()'))
   // The app tells Windows the id its shortcuts carry. With another one it shows no notification.
-  expect(read('src/main/index.ts')).toContain("const APP_ID = 'com.abhijithkm.download-manager'\n")
+  expect(main).toContain("const APP_ID = 'com.abhijithkm.download-manager'\n")
   // The browsers know a loaded extension by this one, and the app lets no other in.
   expect(EXTENSION_ID).toBe('ghojaedineiebemlgnahefejjongcfkc')
 })

@@ -16,12 +16,12 @@ which of the files you want (see [Torrents](#torrents)). The design is in
 [download-manager-design.md](download-manager-design.md).
 
 The page to download it from, with the set-up in pictures, is
-<https://abhijithkm.space/new-download-manager/> (see [Website](#website)).
+<https://abhijithkm.space/otter-download-manager/> (see [Website](#website)).
 
 ## Install
 
-Download `download-manager-<version>-setup.exe` from the
-[latest release](https://github.com/abhijithkm/new-download-manager/releases/latest) and run it.
+Download `otter-download-manager-<version>-setup.exe` from the
+[latest release](https://github.com/abhijithkm/otter-download-manager/releases/latest) and run it.
 It installs for the current user and needs nothing else on the computer. Browser capture and video
 need 0.3.0 or newer, the button over a video player 0.4.0 or newer, and torrents 0.5.0 or newer.
 
@@ -197,7 +197,8 @@ the one exception to "never none": if the app ends before you have chosen, nobod
 Install the app and start it once. Then, in each browser you use:
 
 1. In the app, open **Settings**, choose **Browser** and click **Show extension folder**.
-   The folder is `%APPDATA%\download-manager\extension`.
+   The folder is `%APPDATA%\otter-download-manager\extension`, or
+   `%APPDATA%\download-manager\extension` on a PC that had the app before version 0.10.0.
 2. In the browser, open the Extensions page: `chrome://extensions`, `edge://extensions` or
    `brave://extensions`.
 3. Switch on **Developer mode**.
@@ -387,7 +388,7 @@ Good to know:
   fails, as a rule with "This video needs a login". Start it again from its page: that makes a new
   row, and you can delete the failed one.
 - The app keeps the login in memory. It never writes it to its list of downloads, and never shows
-  it. yt-dlp reads it from a file in `%APPDATA%\download-manager\video-engine\cookies`, which is
+  it. yt-dlp reads it from a file in `%APPDATA%\otter-download-manager\video-engine\cookies`, which is
   deleted when that run of yt-dlp ends. If the app crashes in between, the file goes when the app
   starts again.
 - Some cookies are for one address only, `example.com` but not `media.example.com`. yt-dlp does
@@ -455,11 +456,12 @@ uninstaller does not. If the app is gone already, see
 [Remove the entries for torrents by hand](#remove-the-entries-for-torrents-by-hand).
 
 Remove the extension on each browser's Extensions page. Uninstalling the app leaves its folder
-`%APPDATA%\download-manager` behind, with your settings, the list of downloads, the torrent files of
-the torrents in the list and the extension; delete that folder if you do not want to keep them. The
-files you downloaded are not in it. The uninstaller also leaves three small registry entries, one
-per browser. Each only names a file in `%APPDATA%\download-manager\browser-link`, and none does
-anything once the app is gone. These commands remove them:
+`%APPDATA%\otter-download-manager` behind, with your settings, the list of downloads, the torrent
+files of the torrents in the list and the extension; delete that folder if you do not want to keep
+them. On a PC that had the app before version 0.10.0 it is `%APPDATA%\download-manager`. The files
+you downloaded are not in it. The uninstaller also leaves three small registry entries, one per
+browser. Each only names a file in the folder `browser-link` in there, and none does anything once
+the app is gone. These commands remove them:
 
 ```powershell
 reg delete "HKCU\Software\Google\Chrome\NativeMessagingHosts\com.abhijithkm.download_manager" /f
@@ -677,7 +679,7 @@ Good to know:
 
 ### The video engine
 
-The app runs its own copy of yt-dlp, `%APPDATA%\download-manager\video-engine\yt-dlp.exe`. The
+The app runs its own copy of yt-dlp, `%APPDATA%\otter-download-manager\video-engine\yt-dlp.exe`. The
 copy inside the installed app is the spare: it is put there when there is no copy, when an app
 update brings a newer version, and when the copy does not run. FFmpeg and Deno are always the
 ones inside the app; a yt-dlp, FFmpeg, Deno or Node that is installed on the PC is never used,
@@ -720,7 +722,7 @@ If videos stop working after such an update, and **Update video engine** brings 
 back to the yt-dlp that came with the app:
 
 1. Right-click the tray icon and choose **Quit**. Closing the window is not enough.
-2. Delete the file `%APPDATA%\download-manager\video-engine\yt-dlp.exe`. Leave the other files in
+2. Delete the file `%APPDATA%\otter-download-manager\video-engine\yt-dlp.exe`. Leave the other files in
    that folder.
 3. Start the app. It puts the shipped copy in place, and **Settings** > **Video** shows its
    version.
@@ -1028,17 +1030,17 @@ npm run build:win
 
 This makes three files in `dist`:
 
-- `download-manager-<version>-setup.exe`, the installer. It installs the app for the current
+- `otter-download-manager-<version>-setup.exe`, the installer. It installs the app for the current
   user with `aria2c.exe`, `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe` and `deno.exe` inside, so
   the computer it is installed on needs neither Node.js nor the set-up steps above. It is not
   signed, so Windows SmartScreen asks before running it.
-- `download-manager-<version>-setup.exe.blockmap`, which lets an update download only the parts
+- `otter-download-manager-<version>-setup.exe.blockmap`, which lets an update download only the parts
   that changed.
 - `latest.yml`, which names the version and the SHA-512 of the installer. The app reads it to
   find out whether a newer version exists.
 
 The video programs make the app much larger. Unpacked (`dist\win-unpacked`), the app folder is
-about 709 MB, of which its tools folder `resources\bin` is about 335 MB. The installer of 0.9.0 is
+about 709 MB, of which its tools folder `resources\bin` is about 335 MB. The installer of 0.10.0 is
 228 MB, against 117 MB for 0.2.0, which came without yt-dlp, FFmpeg and Deno. These two are the
 sizes Windows and the browsers show, where 1 MB is 1,048,576 bytes.
 
@@ -1052,11 +1054,16 @@ drawn from one file, `build/icon.svg`. After changing it, run `npm run icon`. Th
 `build/icon.png`, `resources/icon.png` and three files in `website/assets`. They are kept in the
 repository, so a build does not need this step.
 
-People read the name Otter Download Manager. Windows, the browsers and the updater know the app by
-older names, which must stay: the app id `com.abhijithkm.download-manager`, the package name
-`download-manager`, which also names the data folder and the installer's file,
-`download-manager.exe`, and what the browser link and the magnet links are registered under. With
-another one an update would become a second app beside the first, with an empty list.
+People read the name Otter Download Manager. Windows and the browsers know the app by older names,
+which must stay: the app id `com.abhijithkm.download-manager`, `download-manager.exe`, and what the
+browser link and the magnet links are registered under. With another one an update would become a
+second app beside the first.
+
+The folders got the new name in version 0.10.0, on new PCs only. The installer puts an update into
+the program folder the app is in already, and the app goes on using the data folder that has its
+list (`src/main/data-folder.ts`). The repository was called `new-download-manager` until then.
+GitHub leads the old address here, and apps up to version 0.9.0 find their updates that way. Never
+make another repository of that name: it would end that.
 
 The programs by others that the installer carries are listed in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
@@ -1099,7 +1106,7 @@ new version.
 3. Make the release. The tag is the version with a `v` in front, and all three files go in:
 
    ```powershell
-   gh release create v0.9.0 dist/download-manager-0.9.0-setup.exe dist/download-manager-0.9.0-setup.exe.blockmap dist/latest.yml --title "Otter Download Manager 0.9.0" --notes "What changed"
+   gh release create v0.10.0 dist/otter-download-manager-0.10.0-setup.exe dist/otter-download-manager-0.10.0-setup.exe.blockmap dist/latest.yml --title "Otter Download Manager 0.10.0" --notes "What changed"
    ```
 
 4. Look at the [website](#website) a few minutes later. It takes the new release by itself: the
@@ -1116,13 +1123,13 @@ app reads the releases without signing in.
 
 ## Website
 
-<https://abhijithkm.space/new-download-manager/> is the page where people download the installer
+<https://abhijithkm.space/otter-download-manager/> is the page where people download the installer
 and read how to set the app up. It is the GitHub Pages site of this repository.
 
 Its files are in `website`: `index.html`, `styles.css`, `script.js` (the small demo of the video
 button, and nothing else) and the pictures in `website/assets`. As it stands there, the page names
 no version, and its download button leads to the
-[latest release](https://github.com/abhijithkm/new-download-manager/releases/latest).
+[latest release](https://github.com/abhijithkm/otter-download-manager/releases/latest).
 
 The build, `scripts/build-website.mjs`, copies `website` to a folder of its own, asks GitHub for
 the newest release, and fills in what the page shows of it: the installer's own address for the
@@ -1152,17 +1159,23 @@ GitHub are links only. The tests in `tests/main/website-page.test.ts` hold it to
 
 ## Where things live
 
-| What                                 | Where                                                                                                                                                                                                                                                                                             |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Finished files                       | Your `Downloads` folder, in `Video`, `Music`, `Documents`, `Programs`, `Archives`, `Torrents` or `Other`, unless Settings says otherwise. A torrent of several files has a folder of its own in `Torrents`                                                                                        |
-| A download in progress               | The same folder, with an `.aria2` file beside it until it is done. For a torrent of several files the `.aria2` file is in the torrent's own folder                                                                                                                                                |
-| A video in progress                  | Its parts in a folder of its own inside `.video-parts` in the same folder, until it is done                                                                                                                                                                                                       |
-| The video engine                     | `%APPDATA%\download-manager\video-engine`: the copy of `yt-dlp.exe` that runs, `yt-dlp.previous.exe` after an update, yt-dlp's cache and temporary files, the engine's notes on its programs and its checks, and `cookies`, which holds a site's login only while a program of the engine uses it |
-| The list of downloads, settings      | `%APPDATA%\download-manager\downloads.db` (SQLite)                                                                                                                                                                                                                                                |
-| What the app keeps of torrents       | `%APPDATA%\download-manager\torrents`: the torrent file of each torrent in the list, and of each you only looked at, until the first start when no row needs it; what a search for a magnet link has found so far, in `incoming`; and `dht.dat`, aria2's list of other PCs to ask                 |
-| A downloaded update, until installed | `%LOCALAPPDATA%\download-manager-updater`                                                                                                                                                                                                                                                         |
-| The browser extension                | `%APPDATA%\download-manager\extension`, copied there from the app each time it starts                                                                                                                                                                                                             |
-| The browser link                     | `%APPDATA%\download-manager\browser-link`: the launcher the browsers start, its manifest, `link.json` while the app runs, and a file named `updating` while an update is installed                                                                                                                |
+| What                                 | Where                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Finished files                       | Your `Downloads` folder, in `Video`, `Music`, `Documents`, `Programs`, `Archives`, `Torrents` or `Other`, unless Settings says otherwise. A torrent of several files has a folder of its own in `Torrents`                                                                                              |
+| A download in progress               | The same folder, with an `.aria2` file beside it until it is done. For a torrent of several files the `.aria2` file is in the torrent's own folder                                                                                                                                                      |
+| A video in progress                  | Its parts in a folder of its own inside `.video-parts` in the same folder, until it is done                                                                                                                                                                                                             |
+| The video engine                     | `%APPDATA%\otter-download-manager\video-engine`: the copy of `yt-dlp.exe` that runs, `yt-dlp.previous.exe` after an update, yt-dlp's cache and temporary files, the engine's notes on its programs and its checks, and `cookies`, which holds a site's login only while a program of the engine uses it |
+| The list of downloads, settings      | `%APPDATA%\otter-download-manager\downloads.db` (SQLite)                                                                                                                                                                                                                                                |
+| What the app keeps of torrents       | `%APPDATA%\otter-download-manager\torrents`: the torrent file of each torrent in the list, and of each you only looked at, until the first start when no row needs it; what a search for a magnet link has found so far, in `incoming`; and `dht.dat`, aria2's list of other PCs to ask                 |
+| A downloaded update, until installed | `%LOCALAPPDATA%\otter-download-manager-updater`                                                                                                                                                                                                                                                         |
+| The browser extension                | `%APPDATA%\otter-download-manager\extension`, copied there from the app each time it starts                                                                                                                                                                                                             |
+| The browser link                     | `%APPDATA%\otter-download-manager\browser-link`: the launcher the browsers start, its manifest, `link.json` while the app runs, and a file named `updating` while an update is installed                                                                                                                |
+
+On a PC that had the app before version 0.10.0, the folder in `%APPDATA%` is still called
+`download-manager`, and the app goes on using it. Uninstalling and installing the app again does not
+change that. To give it the new name, choose **Quit** in the tray, rename the folder to
+`otter-download-manager` and start the app: the list and the settings are there as before. Then
+[load the extension](#load-the-extension) again in each browser, from the new folder.
 
 Nothing is overwritten: a second file with the same name is saved as `name (1).ext`. The folder of
 a torrent gets its number at the very end, as in `Ubuntu 24.04 (1)`.

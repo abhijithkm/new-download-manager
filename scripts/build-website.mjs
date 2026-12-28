@@ -40,7 +40,7 @@ const MARKER_TEXT =
   'Made by scripts/build-website.mjs. The next build deletes everything in this folder.\n'
 
 const USAGE = 'node scripts/build-website.mjs [--out <folder>] [--release <file.json>]'
-const REPOSITORY = 'abhijithkm/new-download-manager'
+const REPOSITORY = 'abhijithkm/otter-download-manager'
 /** Where GitHub says which release is the newest. */
 const NEWEST = `https://api.github.com/repos/${REPOSITORY}/releases/latest`
 /** Every file of a release is below this address. */
@@ -97,7 +97,7 @@ function isTime(value) {
 
 /**
  * The facts the page shows, from GitHub's answer for the newest release
- * (GET /repos/abhijithkm/new-download-manager/releases/latest). Anything unexpected is an
+ * (GET /repos/abhijithkm/otter-download-manager/releases/latest). Anything unexpected is an
  * error that says what was wrong: a page with a wrong fact is worse than no new page.
  */
 export function releaseFacts(answer) {
@@ -114,7 +114,7 @@ export function releaseFacts(answer) {
   if (answer.draft) throw new Error(`The release ${tag} is a draft.`)
   if (answer.prerelease) throw new Error(`The release ${tag} is a pre-release.`)
 
-  const fileName = `download-manager-${version}-setup.exe`
+  const fileName = `otter-download-manager-${version}-setup.exe`
   const files = answer.assets.filter((file) => file?.name === fileName)
   if (files.length === 0) throw new Error(`The release ${tag} has no file named ${fileName}.`)
   if (files.length > 1) {
@@ -170,7 +170,7 @@ function textsOf(facts) {
   const { version, fileName, url, bytes, sha256, publishedAt } = Object(facts)
   const right = {
     version: typeof version === 'string' && VERSION.test(version),
-    fileName: fileName === `download-manager-${version}-setup.exe`,
+    fileName: fileName === `otter-download-manager-${version}-setup.exe`,
     url: url === `${DOWNLOADS}v${version}/${fileName}`,
     bytes: isSize(bytes),
     sha256: sha256 === null || (typeof sha256 === 'string' && HEX.test(sha256)),

@@ -4,7 +4,7 @@ import type { BrowserName, LinkedBrowser } from '../../src/shared/capture'
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown
 
-const FOLDER = 'C:\\Users\\me\\AppData\\Roaming\\download-manager\\extension'
+const FOLDER = 'C:\\Users\\me\\AppData\\Roaming\\otter-download-manager\\extension'
 
 interface Rig {
   /** The browsers linked right now, by the name each gave. */

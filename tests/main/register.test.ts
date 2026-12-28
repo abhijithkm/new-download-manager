@@ -13,11 +13,11 @@ import {
 } from '../../src/main/capture/register'
 import { EXTENSION_ORIGIN } from '../../src/shared/capture'
 
-const DIR = 'C:\\Users\\me\\AppData\\Roaming\\download-manager\\browser-link'
+const DIR = 'C:\\Users\\me\\AppData\\Roaming\\otter-download-manager\\browser-link'
 const PATHS = {
   exe: 'C:\\Apps\\dm\\download-manager.exe',
   script: 'C:\\Apps\\dm\\resources\\app.asar\\out\\main\\native-host.js',
-  linkFile: 'C:\\Users\\me\\AppData\\Roaming\\download-manager\\browser-link\\link.json'
+  linkFile: 'C:\\Users\\me\\AppData\\Roaming\\otter-download-manager\\browser-link\\link.json'
 }
 const BAT = `${DIR}\\host.bat`
 const MANIFEST = `${DIR}\\com.abhijithkm.download_manager.json`
@@ -83,7 +83,7 @@ describe('launcherText', () => {
         'if exist "%~dp0updating" exit /b 0\r\n' +
         'chcp 65001 >nul 2>&1\r\n' +
         'set ELECTRON_RUN_AS_NODE=1\r\n' +
-        '"C:\\Apps\\dm\\download-manager.exe" "C:\\Apps\\dm\\resources\\app.asar\\out\\main\\native-host.js" "--link=C:\\Users\\me\\AppData\\Roaming\\download-manager\\browser-link\\link.json" %*\r\n'
+        '"C:\\Apps\\dm\\download-manager.exe" "C:\\Apps\\dm\\resources\\app.asar\\out\\main\\native-host.js" "--link=C:\\Users\\me\\AppData\\Roaming\\otter-download-manager\\browser-link\\link.json" %*\r\n'
     )
   })
 
