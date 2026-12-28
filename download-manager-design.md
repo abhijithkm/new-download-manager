@@ -1302,10 +1302,10 @@ there is no app.
   is there the launcher starts nothing, which the extension takes for "app
   not running". The app takes the file away when it starts. After "Restart
   and update" the file also goes by itself after a minute if the app still
-  runs then: the installer did not start. (Calls: the file and the minute.
-  Built from reading the installer's script and never tried against a real
-  install. An installer the owner starts by hand gets no such hold; the
-  README says to close the browsers first.)
+  runs then: the installer did not start. The uninstaller of 0.10.1 and
+  later puts the file there too (`build/installer.nsh`), so an uninstall,
+  and an installer that is started by hand over such a version, hold the
+  browsers back as well. (Calls: the file and the minute.)
 - Messages are framed the way native messaging frames them, on the pipe
   too: a length, then JSON. One message is at most 1 MB.
 

@@ -466,7 +466,8 @@ uninstaller does not. If the app is gone already, see
 Remove the extension on each browser's Extensions page, then uninstall the app. The browsers may stay
 open. Up to version 0.10.0 the uninstaller left `download-manager.exe` and `app.asar` behind while a
 browser with the extension was open, 240 MB in `%LOCALAPPDATA%\Programs`, in the folder
-`otter-download-manager` or `download-manager`. Remove the extension, and delete that folder.
+`otter-download-manager` or `download-manager`. Remove the extension, and delete that folder, unless
+you have installed the app again and it is in there.
 
 Uninstalling the app leaves its folder
 `%APPDATA%\otter-download-manager` behind, with your settings, the list of downloads, the torrent
@@ -1186,7 +1187,7 @@ On a PC that had the app before version 0.10.0, read `%APPDATA%\download-manager
 | What the app keeps of torrents       | `%APPDATA%\otter-download-manager\torrents`: the torrent file of each torrent in the list, and of each you only looked at, until the first start when no row needs it; what a search for a magnet link has found so far, in `incoming`; and `dht.dat`, aria2's list of other PCs to ask                 |
 | A downloaded update, until installed | `%LOCALAPPDATA%\otter-download-manager-updater`                                                                                                                                                                                                                                                         |
 | The browser extension                | `%APPDATA%\otter-download-manager\extension`, copied there from the app each time it starts                                                                                                                                                                                                             |
-| The browser link                     | `%APPDATA%\otter-download-manager\browser-link`: the launcher the browsers start, its manifest, `link.json` while the app runs, and a file named `updating` while an update is installed                                                                                                                |
+| The browser link                     | `%APPDATA%\otter-download-manager\browser-link`: the launcher the browsers start, its manifest, `link.json` while the app runs, and a file named `updating` while an update is installed and after the app is uninstalled                                                                               |
 
 A PC that had the app before version 0.10.0 keeps the old folder in `%APPDATA%`, also when the app is
 uninstalled and installed again. To give it the new name, choose **Quit** in the tray, close the

@@ -19,7 +19,7 @@ export const REGISTRY_KEYS: Record<LinkedBrowser, string> = {
   brave: `HKCU\\Software\\BraveSoftware\\Brave-Browser\\NativeMessagingHosts\\${HOST_NAME}`
 }
 
-const LAUNCHER_FILE = 'host.bat'
+export const LAUNCHER_FILE = 'host.bat'
 const MANIFEST_FILE = `${HOST_NAME}.json`
 /**
  * While a file of this name lies next to the launcher, the launcher starts no relay.
