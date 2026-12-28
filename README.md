@@ -455,10 +455,10 @@ Before you uninstall the app, switch off **Open magnet links and .torrent files 
 uninstaller does not. If the app is gone already, see
 [Remove the entries for torrents by hand](#remove-the-entries-for-torrents-by-hand).
 
-Remove the extension on each browser's Extensions page, and close the browsers before you uninstall:
-the extension keeps a small part of the app running, and the uninstaller cannot delete the files that
-part uses. Files it left are in `%LOCALAPPDATA%\Programs`, in the folder `otter-download-manager` or
-`download-manager`. Close the browsers and delete that folder.
+Remove the extension on each browser's Extensions page, then uninstall the app. The browsers may stay
+open. Up to version 0.10.0 the uninstaller left `download-manager.exe` and `app.asar` behind while a
+browser with the extension was open, 240 MB in `%LOCALAPPDATA%\Programs`, in the folder
+`otter-download-manager` or `download-manager`. Remove the extension, and delete that folder.
 
 Uninstalling the app leaves its folder
 `%APPDATA%\otter-download-manager` behind, with your settings, the list of downloads, the torrent
