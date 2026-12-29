@@ -145,6 +145,45 @@ describe('moveFile', () => {
     expect(existsSync(from)).toBe(true)
   })
 
+  describe('a file that a virus scanner holds for a moment', () => {
+    /** The first `times` renames of a file fail with the code, as Windows does while it is held. */
+    function held(code: string, times: number): ReturnType<typeof memoryDisk> & { tries: number } {
+      const disk = memoryDisk({ 'C:\\work\\a.zip': 'whole file' })
+      const rename = disk.ops.rename
+      const state = { ...disk, tries: 0 }
+      disk.ops.rename = async (from, to) => {
+        state.tries++
+        if (state.tries <= times) throw Object.assign(new Error('held'), { code })
+        await rename(from, to)
+      }
+      return state
+    }
+
+    it.each(['EBUSY', 'EPERM', 'EACCES'])('is waited for when Windows says %s', async (code) => {
+      const disk = held(code, 3)
+      await moveFile('C:\\work\\a.zip', 'C:\\dl\\a.zip', disk.ops, 0)
+      expect(disk.tries).toBe(4)
+      expect([...disk.files.keys()]).toEqual(['C:\\dl\\a.zip'])
+    })
+
+    it('is given up on when it stays held, with what Windows said', async () => {
+      const disk = held('EBUSY', Infinity)
+      await expect(moveFile('C:\\work\\a.zip', 'C:\\dl\\a.zip', disk.ops, 0)).rejects.toMatchObject(
+        { code: 'EBUSY' }
+      )
+      expect(disk.tries).toBeGreaterThan(5)
+      expect(disk.files.get('C:\\work\\a.zip')).toBe('whole file')
+    })
+
+    it('is not waited for when the trouble is another one', async () => {
+      const disk = held('ENOSPC', Infinity)
+      await expect(moveFile('C:\\work\\a.zip', 'C:\\dl\\a.zip', disk.ops, 0)).rejects.toMatchObject(
+        { code: 'ENOSPC' }
+      )
+      expect(disk.tries).toBe(1)
+    })
+  })
+
   describe('to another drive', () => {
     function acrossDrives(files: Record<string, string>): ReturnType<typeof memoryDisk> {
       const disk = memoryDisk(files)
@@ -204,6 +243,22 @@ describe('moveFile', () => {
       expect([...disk.files.keys()]).toEqual(['D:\\dl\\a.zip'])
     })
 
+    it('never replaces a file that turns up under its name while the copy is made', async () => {
+      const disk = acrossDrives({ 'C:\\work\\a.zip': 'whole file' })
+      // Another program saves a file under the real name while the copy runs.
+      const copy = disk.ops.copy
+      disk.ops.copy = async (from, to) => {
+        await copy(from, to)
+        disk.files.set('D:\\dl\\a.zip', 'the owners own')
+      }
+      await expect(moveFile('C:\\work\\a.zip', 'D:\\dl\\a.zip', disk.ops)).rejects.toMatchObject({
+        code: 'EEXIST'
+      })
+      expect(disk.files.get('D:\\dl\\a.zip')).toBe('the owners own')
+      expect(disk.files.get('C:\\work\\a.zip')).toBe('whole file')
+      expect(disk.files.has('D:\\dl\\a.zip.otter-part')).toBe(false)
+    })
+
     it('has moved it when the source cannot be removed afterwards', async () => {
       const disk = acrossDrives({ 'C:\\work\\a.zip': 'whole file' })
       const remove = disk.ops.remove
@@ -231,6 +286,13 @@ describe('whyNotMoved', () => {
     ['EWHATEVER', 'Windows did not allow it']
   ])('says what %s means, with no path in it', (code, words) => {
     expect(whyNotMoved(Object.assign(new Error('C:\\secret\\place'), { code }))).toBe(words)
+  })
+
+  it('reads the code of what an error was made of, as the one that makes a folder says it', () => {
+    const cause = Object.assign(new Error('C:\\secret\\place'), { code: 'ENOENT' })
+    expect(whyNotMoved(new Error('No such drive', { cause }))).toBe(
+      'the folder or its drive is not there'
+    )
   })
 
   it('has words for an error without a code', () => {

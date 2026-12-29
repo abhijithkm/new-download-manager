@@ -1,6 +1,7 @@
 import { constants, existsSync } from 'node:fs'
 import { copyFile, rename, rm, stat } from 'node:fs/promises'
 import { win32 as path } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { Settings } from '../../shared/types'
 
 /** The folder of the unfinished downloads when the owner named none, under the download folder. */
@@ -63,20 +64,49 @@ const disk: MoveOps = {
   exists: existsSync
 }
 
+/** The code Windows gave, also when the error is one made of it, as the one that makes a folder. */
 function codeOf(err: unknown): string | undefined {
-  return (err as NodeJS.ErrnoException).code
+  const own = (err as NodeJS.ErrnoException).code
+  if (own !== undefined) return own
+  const cause = (err as { cause?: unknown }).cause
+  return cause === undefined || cause === null ? undefined : codeOf(cause)
+}
+
+/** What Windows says of a file that a program holds for a moment, a virus scanner for one. */
+const HELD = new Set(['EBUSY', 'EPERM', 'EACCES'])
+/** How often, and how far apart, a held file is tried: about three seconds in all. */
+const HELD_TRIES = 30
+const HELD_WAIT_MS = 100
+
+/** Does something with a file, and tries again while Windows says that a program holds it. */
+async function whenFree<T>(work: () => Promise<T>, waitMs: number): Promise<T> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await work()
+    } catch (err) {
+      if (tries === HELD_TRIES || !HELD.has(codeOf(err) ?? '')) throw err
+      await sleep(waitMs, undefined, { ref: false })
+    }
+  }
 }
 
 /**
  * Moves a finished file to its place, and never over a file that is there. On the same drive
  * that is a rename. To another drive the file is copied under a name that is not its own, the
  * size is looked at, and only then does the copy take the file's name: what stands under the
- * name is whole or not there at all. The file goes from where it was last.
+ * name is whole or not there at all. The file goes from where it was last. A file that a
+ * program holds for a moment, as a virus scanner holds a new one, is waited for.
  */
-export async function moveFile(from: string, to: string, ops: MoveOps = disk): Promise<void> {
-  if (ops.exists(to)) throw Object.assign(new Error('A file is there'), { code: 'EEXIST' })
+export async function moveFile(
+  from: string,
+  to: string,
+  ops: MoveOps = disk,
+  waitMs: number = HELD_WAIT_MS
+): Promise<void> {
+  const taken = (): Error => Object.assign(new Error('A file is there'), { code: 'EEXIST' })
+  if (ops.exists(to)) throw taken()
   try {
-    await ops.rename(from, to)
+    await whenFree(() => ops.rename(from, to), waitMs)
     return
   } catch (err) {
     if (codeOf(err) !== 'EXDEV') throw err
@@ -85,11 +115,13 @@ export async function moveFile(from: string, to: string, ops: MoveOps = disk): P
   // What an earlier copy that was cut off left.
   await ops.remove(partial)
   try {
-    await ops.copy(from, partial)
+    await whenFree(() => ops.copy(from, partial), waitMs)
     if ((await ops.size(partial)) !== (await ops.size(from))) {
       throw Object.assign(new Error('The copy is short'), { code: 'ESHORT' })
     }
-    await ops.rename(partial, to)
+    // The copy took a while: a rename replaces a file, so look again just before it.
+    if (ops.exists(to)) throw taken()
+    await whenFree(() => ops.rename(partial, to), waitMs)
   } catch (err) {
     await ops.remove(partial).catch(() => {})
     throw err

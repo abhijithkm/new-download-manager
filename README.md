@@ -191,8 +191,14 @@ Good to know:
   `Unfinished` in the download folder unless you pick another one with **Browse**, and it moves to
   its place when it is whole. On the same drive as the download folder that move is at once; on
   another drive the file is copied first. A download that has begun carries on where it began.
-  Torrents seed from their own files, and a video has a hidden folder of its own while it is made, so
-  neither is moved. With the switch off the folder field is locked and keeps what it had.
+  The row stays at 100 % and says where the file goes until it is there; only then is it done. If
+  the file cannot be moved (the disk is full, the folder or its drive is not there), the row fails
+  with the reason and the file waits in its folder: **Retry** moves it again and does not download
+  it again, and so does **Remove** with the files kept, which leaves the row in the list if the move
+  fails once more. A file never goes over one that is there: it takes the next free name, such as
+  `a (1).zip`. Torrents seed from their own files, and a video has a hidden folder of its own while
+  it is made, so neither is moved. With the switch off the folder field is locked and keeps what it
+  had.
 
 ### Notifications
 

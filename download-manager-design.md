@@ -1382,7 +1382,13 @@ moves to its place when it is whole. The unfinished folder is `Unfinished`
 inside the download folder, unless the owner points it elsewhere. On the same
 drive as its place the move is at once; on another drive the file is copied
 first. A download that has begun carries on where it began, also when the
-switch or the folder is changed later. A torrent seeds from its own files and
+switch or the folder is changed later. The row is done, and told, only when the
+file is in its place. A move that fails fails the row with the reason and leaves
+the file in its folder; Retry moves it again, and Remove that keeps the files
+leaves the row if it cannot place the file. A file is never put over one that is
+there. A file counts as whole only when the engine said so and kept its size, so
+a long file with holes, or one that nothing says anything of, is not moved but
+loaded again. A torrent seeds from its own files and
 a video has its hidden folder of its own, so neither is moved. The owner can
 switch it off, and a download is then written at its place. (Decided.)
 
