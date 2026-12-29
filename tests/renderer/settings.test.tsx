@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { useState } from 'react'
+import { unfinishedRoot } from '../../src/main/files/unfinished'
 import { defaultSettings } from '../../src/main/settings/settings'
 import { SettingsScreen } from '../../src/renderer/src/components/SettingsScreen'
 import type { SectionId } from '../../src/renderer/src/lib/settingsWords'
@@ -767,6 +768,144 @@ describe('folders', () => {
     await user.tab()
     expect(onChange).toHaveBeenCalledWith({
       categoryRules: { ...SAVED.categoryRules, video: ['mp4', 'webm'] }
+    })
+  })
+
+  describe('unfinished downloads', () => {
+    const SWITCH = 'Keep unfinished downloads in their own folder'
+    const SWITCH_HINT =
+      'A download is written in a folder of its own and moves to its place when it is whole. ' +
+      'Torrents seed from their own files and videos have a hidden folder of their own, so ' +
+      'neither is moved.'
+    const FOLDER_HINT =
+      'On the same drive as the download folder a move is at once. On another drive the file is ' +
+      'copied first. A download that has begun carries on where it began.'
+
+    const box = (): HTMLElement => screen.getByRole('switch', { name: SWITCH })
+    const field = (): HTMLElement => screen.getByLabelText('Unfinished folder')
+    const browse = (): HTMLElement =>
+      screen.getByRole('button', { name: 'Browse for Unfinished folder' })
+
+    it('has a switch that is on as saved, with its hint', () => {
+      show()
+      expect(box()).toBeChecked()
+      expect(box()).toBeEnabled()
+      expect(box()).toHaveAccessibleDescription(SWITCH_HINT)
+    })
+
+    it('saves the switch off at once, and the same switch saves it back', async () => {
+      const { onChange, saved } = show()
+      await user.click(box())
+      saved({ unfinishedOn: false })
+      expect(box()).not.toBeChecked()
+      await user.click(box())
+      expect(onChange.mock.calls).toEqual([[{ unfinishedOn: false }], [{ unfinishedOn: true }]])
+    })
+
+    it('shows the reason when the switch is refused, and it stays as saved', async () => {
+      const { onChange } = show()
+      onChange.mockRejectedValue(new Error('Could not save the setting'))
+      await user.click(box())
+      expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the setting')
+      expect(box()).toBeChecked()
+    })
+
+    it('has a folder field that is empty, and shows the usual folder in it', () => {
+      show()
+      expect(field()).toHaveValue('')
+      expect(field()).toBeEnabled()
+      expect(field()).toHaveAttribute('placeholder', 'C:\\Users\\me\\Downloads\\Unfinished')
+      expect(field()).toHaveAccessibleDescription(FOLDER_HINT)
+    })
+
+    it('shows as usual the folder that the engine uses when none is named', () => {
+      show({ settings: { baseFolder: 'D:\\Stuff\\' } })
+      const usual = unfinishedRoot({ ...SAVED, baseFolder: 'D:\\Stuff\\' })
+      expect(usual).toBe('D:\\Stuff\\Unfinished')
+      expect(field()).toHaveAttribute('placeholder', usual)
+    })
+
+    it('shows a named folder as the value', () => {
+      show({ settings: { unfinishedFolder: 'E:\\Temp' } })
+      expect(field()).toHaveValue('E:\\Temp')
+    })
+
+    it('saves a typed folder as typed, for the main process to check', async () => {
+      const { onChange } = show()
+      await user.type(field(), 'E:\\Temp')
+      await user.tab()
+      expect(onChange).toHaveBeenCalledWith({ unfinishedFolder: 'E:\\Temp' })
+    })
+
+    it('saves an empty field as the usual folder again', async () => {
+      const { onChange } = show({ settings: { unfinishedFolder: 'E:\\Temp' } })
+      await user.clear(field())
+      await user.tab()
+      expect(onChange).toHaveBeenCalledWith({ unfinishedFolder: '' })
+    })
+
+    it('Browse puts the picked folder in', async () => {
+      const { onChange, api } = show()
+      await user.click(browse())
+      expect(api.pickFolder).toHaveBeenCalledTimes(1)
+      expect(onChange).toHaveBeenCalledWith({ unfinishedFolder: 'D:\\Films' })
+    })
+
+    it('Browse changes nothing when the dialog is closed', async () => {
+      const { onChange, api } = show()
+      api.pickFolder.mockResolvedValue(null)
+      await user.click(browse())
+      expect(onChange).not.toHaveBeenCalled()
+    })
+
+    it('shows the reason when a typed folder is refused', async () => {
+      const { onChange } = show()
+      onChange.mockRejectedValue(new Error('Enter a full folder path, for example C:\\Downloads'))
+      await user.type(field(), 'Temp')
+      await user.tab()
+      expect(await screen.findByRole('alert')).toHaveTextContent('Enter a full folder path')
+      expect(field()).toBeInvalid()
+    })
+
+    describe('with the switch off', () => {
+      const OFF = { unfinishedOn: false, unfinishedFolder: 'E:\\Temp' }
+
+      it('locks the folder and its Browse button, and keeps the folder that was named', () => {
+        show({ settings: OFF })
+        expect(box()).toBeEnabled()
+        expect(box()).not.toBeChecked()
+        expect(field()).toBeDisabled()
+        expect(field()).toHaveValue('E:\\Temp')
+        expect(browse()).toBeDisabled()
+        // One fieldset holds the folder, and it is the one that is disabled.
+        const group = field().closest('fieldset')
+        expect(group).toBeDisabled()
+        expect(group).toContainElement(browse())
+        expect(group).not.toContainElement(box())
+      })
+
+      it('sends nothing when the Browse button is pressed', async () => {
+        const { onChange, api } = show({ settings: OFF })
+        await user.click(browse())
+        expect(api.pickFolder).not.toHaveBeenCalled()
+        expect(onChange).not.toHaveBeenCalled()
+      })
+
+      it('still switches on, and then the folder is there again as it was', async () => {
+        const { onChange, saved } = show({ settings: OFF })
+        await user.click(box())
+        expect(onChange.mock.calls).toEqual([[{ unfinishedOn: true }]])
+        saved({ unfinishedOn: true })
+        expect(field()).toBeEnabled()
+        expect(field()).toHaveValue('E:\\Temp')
+        expect(browse()).toBeEnabled()
+      })
+
+      it('keeps the usual folder in view while the field is empty', () => {
+        show({ settings: { unfinishedOn: false } })
+        expect(field()).toBeDisabled()
+        expect(field()).toHaveAttribute('placeholder', 'C:\\Users\\me\\Downloads\\Unfinished')
+      })
     })
   })
 })

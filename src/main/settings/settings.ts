@@ -73,6 +73,8 @@ export function defaultSettings(downloadsFolder: string): Settings {
       torrents: '',
       other: ''
     },
+    unfinishedOn: true,
+    unfinishedFolder: '',
     autoUpdate: true,
     captureOn: true,
     captureMinSizeOn: false,
@@ -249,7 +251,11 @@ export function checkSettings(patch: unknown, current: Settings): Partial<Settin
       case 'notifyRefused':
       case 'notifyUpdate':
       case 'notifySound':
+      case 'unfinishedOn':
         out[key] = onOrOff(value)
+        break
+      case 'unfinishedFolder':
+        out.unfinishedFolder = folderOrNone(value)
         break
       case 'captureMinSizeKb':
         out.captureMinSizeKb = whole(value, 1, 1000000, MIN_SIZE)

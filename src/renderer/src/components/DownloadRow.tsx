@@ -2,7 +2,7 @@ import { useRef } from 'react'
 import { Ellipsis } from 'lucide-react'
 import type { DownloadRow as RowData, DownloadStatus } from '../../../shared/types'
 import { CATEGORY_ICONS } from '../lib/categoryIcons'
-import { factsLine, percent, waitsForLater } from '../lib/format'
+import { factsLine, isMoving, percent, waitsForLater } from '../lib/format'
 
 /** A plain click, a Ctrl-click, or a Shift-click. */
 export type SelectHow = 'single' | 'toggle' | 'range'
@@ -102,7 +102,7 @@ export function DownloadRow({
             {row.fileName}
           </div>
           <div className="row-facts">{factsLine(row, scheduleOn)}</div>
-          {row.note && <div className="row-note">{row.note}</div>}
+          {row.note && !isMoving(row) && <div className="row-note">{row.note}</div>}
           {showBar && (
             <div
               role="progressbar"

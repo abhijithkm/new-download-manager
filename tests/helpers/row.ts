@@ -26,6 +26,7 @@ export function row(over: Partial<DownloadRow> = {}): DownloadRow {
     torrentHash: null,
     torrentFiles: null,
     torrentStarted: false,
+    workFolder: null,
     queuePosition: 0,
     addedAt: '',
     finishedAt: null,

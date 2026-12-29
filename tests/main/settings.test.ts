@@ -60,7 +60,9 @@ it('starts with the defaults', () => {
     notifyStarted: true,
     notifyRefused: true,
     notifyUpdate: true,
-    notifySound: true
+    notifySound: true,
+    unfinishedOn: true,
+    unfinishedFolder: ''
   })
   expect(now.categoryRules.video).toContain('mp4')
   expect(now.categoryFolders).toEqual({
@@ -215,6 +217,27 @@ describe('refuses, and saves nothing', () => {
       'Enter a full folder path, for example C:\\Downloads'
     ],
     [
+      'an unfinished folder that is not a full path',
+      { unfinishedFolder: 'Unfinished' },
+      'Enter a full folder path, for example C:\\Downloads'
+    ],
+    [
+      'an unfinished folder that is not text',
+      { unfinishedFolder: 5 },
+      'Enter a full folder path, for example C:\\Downloads'
+    ],
+    [
+      'an unfinished folder with a character that no path has',
+      { unfinishedFolder: 'D:\\Un<finished' },
+      'Enter a full folder path, for example C:\\Downloads'
+    ],
+    [
+      'an unfinished folder with a second colon',
+      { unfinishedFolder: 'D:\\Un:finished' },
+      'Enter a full folder path, for example C:\\Downloads'
+    ],
+    ['an unfinished switch that is not on or off', { unfinishedOn: 'yes' }, 'Choose on or off'],
+    [
       'an unknown window choice',
       { whenDownloadStarts: 'hide' },
       'Choose show window, minimized or minimize to system tray'
@@ -368,6 +391,70 @@ describe('the notification switches', () => {
     settings.update({ notifyDone: false })
     const now = settings.get()
     expect(KEYS.filter((key) => !now[key])).toEqual(['notifyDone'])
+  })
+})
+
+describe('unfinished downloads', () => {
+  it('start in a folder of their own, the usual one until another is named', () => {
+    expect(settings.get()).toMatchObject({ unfinishedOn: true, unfinishedFolder: '' })
+  })
+
+  it.each([false, true])('the switch is saved as %s, also over a restart', (on) => {
+    // The other way round first, so that a save is a change in both cases.
+    settings.update({ unfinishedOn: !on })
+    const seen: (keyof Settings)[][] = []
+    settings.onChange((_now, changed) => seen.push(changed))
+    expect(settings.update({ unfinishedOn: on }).unfinishedOn).toBe(on)
+    expect(seen).toEqual([['unfinishedOn']])
+    store.close()
+    store = openStore(file, defaultSettings(DOWNLOADS))
+    expect(createSettings(store).get().unfinishedOn).toBe(on)
+  })
+
+  it('the switch refuses what is no flag, and keeps what was saved', () => {
+    for (const value of ['yes', 'true', 1, 0, null]) {
+      expect(() => settings.update({ unfinishedOn: value })).toThrow('Choose on or off')
+    }
+    expect(settings.get().unfinishedOn).toBe(true)
+  })
+
+  it('a full folder is saved as it is, also over a restart', () => {
+    expect(settings.update({ unfinishedFolder: 'E:\\Temp\\Unfinished' }).unfinishedFolder).toBe(
+      'E:\\Temp\\Unfinished'
+    )
+    store.close()
+    store = openStore(file, defaultSettings(DOWNLOADS))
+    expect(createSettings(store).get().unfinishedFolder).toBe('E:\\Temp\\Unfinished')
+  })
+
+  it('a folder on a network share is a full folder too', () => {
+    expect(settings.update({ unfinishedFolder: '\\\\nas\\share\\partial' }).unfinishedFolder).toBe(
+      '\\\\nas\\share\\partial'
+    )
+  })
+
+  it('a folder loses the spaces around it', () => {
+    expect(settings.update({ unfinishedFolder: ' E:\\Unfinished ' }).unfinishedFolder).toBe(
+      'E:\\Unfinished'
+    )
+  })
+
+  it.each(['', '   '])('an empty folder (%j) is the usual one again', (empty) => {
+    settings.update({ unfinishedFolder: 'E:\\Unfinished' })
+    expect(settings.update({ unfinishedFolder: empty }).unfinishedFolder).toBe('')
+  })
+
+  it('a refused folder changes nothing, not even a switch sent with it', () => {
+    expect(() => settings.update({ unfinishedOn: false, unfinishedFolder: 'Unfinished' })).toThrow(
+      'Enter a full folder path, for example C:\\Downloads'
+    )
+    expect(settings.get()).toMatchObject({ unfinishedOn: true, unfinishedFolder: '' })
+  })
+
+  it('switching off keeps the folder that was named', () => {
+    settings.update({ unfinishedFolder: 'E:\\Unfinished' })
+    const now = settings.update({ unfinishedOn: false })
+    expect(now).toMatchObject({ unfinishedOn: false, unfinishedFolder: 'E:\\Unfinished' })
   })
 })
 

@@ -1376,6 +1376,16 @@ and its files keep their own folders in there. A `.torrent` file that is
 saved as the file it is lands in the Torrents folder too, by its ending.
 (Calls.)
 
+Unfinished downloads are kept apart from the finished ones. While it loads, a
+file is written in a folder of its own inside the unfinished folder, and it
+moves to its place when it is whole. The unfinished folder is `Unfinished`
+inside the download folder, unless the owner points it elsewhere. On the same
+drive as its place the move is at once; on another drive the file is copied
+first. A download that has begun carries on where it began, also when the
+switch or the folder is changed later. A torrent seeds from its own files and
+a video has its hidden folder of its own, so neither is moved. The owner can
+switch it off, and a download is then written at its place. (Decided.)
+
 ### 7.11 Settings screen
 
 Same card style as the main window. Groups:
@@ -1393,6 +1403,14 @@ Same card style as the main window. Groups:
   file types" (the owner's file type filter), "Leave small files to the
   browser" with "Smaller than (KB)" (off by default), and "Sites where
   capture is off".
+- Unfinished downloads (under Folders): the switch "Keep unfinished downloads
+  in their own folder", on by default, and the field "Unfinished folder" with
+  a Browse button. The field is empty by default and shows the usual folder,
+  `Unfinished` under the download folder, as its placeholder. With the switch
+  off the field and its button are locked and the field keeps its value. The
+  switch has a hint on what is moved and what is not, the field one on what a
+  move costs. The folder is checked as every folder is, as a full path, and an
+  empty one means the usual.
 - Folders by type: endings and folder per category.
 - Video: preferred quality, "Update video engine". As built: a list box
   "Preferred quality" with Best available, 2160p (4K), 1440p, 1080p (the

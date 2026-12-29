@@ -2,7 +2,8 @@
 
 A personal download manager for Windows, called Download Manager up to version 0.8.0. It splits each download into several connections to
 make it faster, keeps a queue, resumes after a pause or a restart, and sorts finished files into
-folders by type.
+folders by type. A file is kept in an `Unfinished` folder while it loads, and moves to its place
+when it is whole.
 
 It has a list with pause, resume and delete, a Settings screen, a speed limit, a schedule for
 downloads marked "Download later", a tray icon, and it updates itself from this repository's
@@ -165,7 +166,7 @@ the section with the field opens again.
 | Torrents      | **Open magnet links and .torrent files with this app**, on unless you switch it off, and whether another program opens them on this PC. See [Torrents](#torrents).                                                                                                                                                                                                                                                                  |
 | Schedule      | **Use the schedule**, the days and hours in which downloads marked "Download later" run, and a drawing of the week.                                                                                                                                                                                                                                                                                                                 |
 | Speed         | Downloads at the same time (1 to 10), connections per download (1 to 16), and **Limit download speed**: a limit in KB/s for all file and torrent downloads together. Each video gets the whole limit to itself, from its start; see [Video](#video).                                                                                                                                                                                |
-| Folders       | The download folder. Below it, under **Folders by type**, which file endings count as Video, Music and so on, and a folder of its own for each kind.                                                                                                                                                                                                                                                                                |
+| Folders       | The download folder, and **Keep unfinished downloads in their own folder** with the **Unfinished folder** to use. Below them, under **Folders by type**, which file endings count as Video, Music and so on, and a folder of its own for each kind.                                                                                                                                                                                 |
 | Shut down     | **Shut down Windows when downloads are done**.                                                                                                                                                                                                                                                                                                                                                                                      |
 | Notifications | **Show notifications**, and which of them: a download finishes, a download fails, a download starts from the browser, a link or torrent could not be added, a new version is ready. Also **Play a sound**, **Show a test** and **Windows settings**. See [Notifications](#notifications).                                                                                                                                           |
 | App           | **Theme**: System, Light or Dark. System is the default and follows Windows, also when Windows changes while the app runs. **When a download starts** is what the window does when one starts from outside it: show, minimize, or stay in the system tray. A torrent from outside always brings it forward. Also **Start with Windows**, the installed version, **Check now**, **Restart and update** and **Update automatically**. |
@@ -185,6 +186,13 @@ Good to know:
 - **Shut down Windows when downloads are done** counts down 60 seconds with a Cancel button, then
   shuts the PC down and switches itself off, so it never fires twice.
 - **Start with Windows** starts the app in the tray at sign-in. It works in the installed app.
+- **Keep unfinished downloads in their own folder** is on unless you switch it off. A download is
+  then written in a folder of its own inside the **Unfinished folder**, which is the folder
+  `Unfinished` in the download folder unless you pick another one with **Browse**, and it moves to
+  its place when it is whole. On the same drive as the download folder that move is at once; on
+  another drive the file is copied first. A download that has begun carries on where it began.
+  Torrents seed from their own files, and a video has a hidden folder of its own while it is made, so
+  neither is moved. With the switch off the folder field is locked and keeps what it had.
 
 ### Notifications
 

@@ -555,6 +555,27 @@ it.each([null, 'file'] as const)(
   }
 )
 
+describe('a row whose file is still being written in a folder of the unfinished folder', () => {
+  const WORK = 'C:\\dl\\Unfinished\\4-0a1b2c3d'
+  const unfinished = (): ReturnType<typeof row> =>
+    row({ id: 2, folder: 'C:\\dl\\Archives', fileName: 'a.zip', workFolder: WORK })
+
+  it('shows the file where it is, and not at the place it will have', async () => {
+    manager.list.mockReturnValue([unfinished()])
+    await invoke(CHANNELS.showInFolder, 2)
+    expect(shell.showItemInFolder).toHaveBeenCalledWith(`${WORK}\\a.zip`)
+    expect(shell.openPath).not.toHaveBeenCalled()
+  })
+
+  it('opens its folder when the file is not there yet', async () => {
+    manager.list.mockReturnValue([unfinished()])
+    kindOf.mockImplementation(async (path) => (path === WORK ? 'folder' : null))
+    await invoke(CHANNELS.showInFolder, 2)
+    expect(shell.showItemInFolder).not.toHaveBeenCalled()
+    expect(shell.openPath).toHaveBeenCalledWith(WORK)
+  })
+})
+
 it('forwards manager changes and engine status to the window', () => {
   manager.emitChanged([row({ id: 1 })])
   expect(send).toHaveBeenCalledWith(CHANNELS.changed, [expect.objectContaining({ id: 1 })])

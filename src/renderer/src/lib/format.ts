@@ -1,5 +1,5 @@
 import { formatBytes, KB, MB, SEPARATOR } from '../../../shared/format'
-import type { DownloadRow } from '../../../shared/types'
+import { MOVING_NOTE, type DownloadRow } from '../../../shared/types'
 
 export { choiceLine, formatBytes } from '../../../shared/format'
 
@@ -64,8 +64,23 @@ export function folderTail(folder: string, parts = 2): string {
   return all.slice(-parts).join('\\')
 }
 
+/**
+ * Whether the whole file of a row is on its way from the folder of unfinished downloads to its
+ * place. The row is at 100 % and nothing loads: its line says where the file goes.
+ */
+export function isMoving(row: DownloadRow): boolean {
+  return row.status === 'running' && row.note !== null && row.note.startsWith(MOVING_NOTE)
+}
+
 /** The grey line under a row's name. scheduleOn: whether the schedule is switched on in Settings. */
 export function factsLine(row: DownloadRow, scheduleOn = false): string {
+  if (isMoving(row)) {
+    return (
+      formatBytes(row.totalBytes ?? row.doneBytes) +
+      SEPARATOR +
+      `moving to ${folderTail(row.folder, 1)}`
+    )
+  }
   if (waitsForLater(row)) {
     const size = row.doneBytes > 0 ? received(row) : formatBytes(row.totalBytes)
     return size + SEPARATOR + (scheduleOn ? 'waits for the schedule' : 'waits until you resume it')

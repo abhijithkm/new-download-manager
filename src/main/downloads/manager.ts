@@ -1,13 +1,15 @@
+import { randomBytes } from 'node:crypto'
 import { win32 as path } from 'node:path'
 import { CAPTURE_PROBE_MS, type SiteCookie } from '../../shared/capture'
-import type {
-  AddResult,
-  Category,
-  DownloadRecord,
-  DownloadRow,
-  EngineKind,
-  EngineStatus,
-  NewDownload
+import {
+  MOVING_NOTE,
+  type AddResult,
+  type Category,
+  type DownloadRecord,
+  type DownloadRow,
+  type EngineKind,
+  type EngineStatus,
+  type NewDownload
 } from '../../shared/types'
 import {
   JobRefused,
@@ -20,6 +22,7 @@ import {
 import { categoryFor } from '../../shared/categories'
 import { folderFor } from '../files/categories'
 import { cleanFileName, uniquePath, videoFileName } from '../files/names'
+import { whyNotMoved, workFolderIn } from '../files/unfinished'
 import type { ProbeResult, probeUrl } from '../net/probe'
 import type { Store } from '../store/store'
 import { magnetFor } from '../torrent/meta'
@@ -90,7 +93,19 @@ export interface ManagerDeps {
      * then. Never a file.
      */
     prune?(folder: string): Promise<void>
+    /** The size of a file in bytes. null: it is not there. */
+    size?(p: string): number | null
+    /** Moves a finished file to its place. It never goes over a file that is there. */
+    move?(from: string, to: string): Promise<void>
+    /** Removes the folder made for one download, with what stands in it. */
+    removeFolder?(p: string): Promise<void>
   }
+  /**
+   * The folder where unfinished downloads are written, asked as each download starts: null when
+   * the owner switched it off. A file is then written at its place. Without it, and without
+   * files that can size, move and remove a folder, the same.
+   */
+  unfinishedFolder?: () => string | null
   /** Without it no torrent is added. */
   torrents?: {
     /** Rejects with an Error whose message is for the owner. */
@@ -200,8 +215,17 @@ function fullPath(row: DownloadRow): string {
   return path.join(row.folder, row.fileName)
 }
 
+/** Where the engine writes the row's file: its folder in the unfinished folder, or its place. */
+function workPath(row: DownloadRow): string {
+  return path.join(row.workFolder ?? row.folder, row.fileName)
+}
+
 function jobFile(row: DownloadRow): JobFile {
-  return { folder: row.folder, fileName: row.fileName, torrentHash: row.torrentHash }
+  return {
+    folder: row.workFolder ?? row.folder,
+    fileName: row.fileName,
+    torrentHash: row.torrentHash
+  }
 }
 
 function isTorrent(row: DownloadRow): boolean {
@@ -317,6 +341,11 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
    * finished row that is restarted is not "done" any more when its file is deleted.
    */
   const finishedFiles = new Map<number, string>()
+  /**
+   * Rows whose whole file is being put in its place, from the folder of the unfinished folder.
+   * They run, with no job, until it is there.
+   */
+  const moving = new Set<number>()
   /**
    * Downloads from a browser whose address answered with their file a moment ago. The
    * start that follows at once asks nothing more; every later start asks again.
@@ -463,6 +492,13 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
    * that is a file of the owner's, and stays.
    */
   async function deleteOwnFile(row: DownloadRow): Promise<void> {
+    if (row.workFolder !== null) {
+      // The file is in a folder of its own, with what the engine keeps beside it: all go.
+      if (files.removeFolder) await files.removeFolder(row.workFolder)
+      saveQuietly(row, { workFolder: null })
+      finishedFiles.delete(row.id)
+      return
+    }
     const file = fullPath(row)
     if (row.engine === 'ytdlp' && finishedFiles.get(row.id) !== file) return
     await files.remove(file)
@@ -518,6 +554,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     const jobId = row.engineJobId
     const wroteItAll = fromZero.delete(row.id)
     const file = jobFile(row)
+    const work = row.workFolder
     // Without its job id, nothing more that job reports reaches the row.
     save(
       row,
@@ -535,6 +572,11 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
       // What the engine keeps first: a file left without it is never taken for a part of this download.
       await discardLeftovers(row, file)
       await files.remove(path.join(file.folder, file.fileName))
+      // Nothing of it is left to carry on with: its folder goes too, and the next start makes one.
+      if (work !== null && files.removeFolder) {
+        await files.removeFolder(work)
+        saveQuietly(row, { workFolder: null })
+      }
     })
   }
 
@@ -618,6 +660,118 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     })
   }
 
+  /** Where unfinished downloads are written now, or null: a file is written at its place. */
+  function unfinishedRoot(): string | null {
+    if (!deps.unfinishedFolder || !files.size || !files.move || !files.removeFolder) return null
+    return deps.unfinishedFolder()
+  }
+
+  /**
+   * A download of the file engine that begins from nothing gets a folder of its own in the
+   * unfinished folder, and keeps it until its file is whole and in its place. One that has a part
+   * of its file at its place carries on there, and so does one that has a folder already, whatever
+   * the owner has set since. A folder that cannot be made is no reason to fail the download: it
+   * is written at its place, as it was before.
+   */
+  async function giveWorkFolder(row: DownloadRow): Promise<void> {
+    const root = unfinishedRoot()
+    if (root === null || row.engine !== 'aria2' || isTorrent(row)) return
+    const folder = workFolderIn(root, row.id, randomBytes(4).toString('hex'))
+    try {
+      await files.mkdir(folder)
+    } catch {
+      return
+    }
+    saveQuietly(row, { workFolder: folder })
+  }
+
+  /**
+   * Whether the row's file stands whole in its folder of the unfinished folder, with nothing
+   * kept to carry on with: a move to its place that failed or was cut off. Its size is the size
+   * the server gave.
+   */
+  function wholeFileWaits(row: DownloadRow): boolean {
+    if (row.workFolder === null || row.totalBytes === null || !files.size) return false
+    if (engines.get(row.engine)?.hasLeftovers(jobFile(row))) return false
+    return files.size(workPath(row)) === row.totalBytes
+  }
+
+  /** The name the whole file takes at its place: its own, unless another file is there now. */
+  function nameInPlace(row: DownloadRow): string {
+    const taken = (candidate: string): boolean => {
+      if (files.exists(candidate)) return true
+      const wanted = candidate.toLowerCase()
+      for (const other of rows.values()) {
+        if (other.id !== row.id && fullPath(other).toLowerCase() === wanted) return true
+      }
+      return false
+    }
+    return path.basename(uniquePath(row.folder, row.fileName, taken))
+  }
+
+  /** Moves the whole file to its place and drops its folder. Returns the name it has there. */
+  async function placeFile(row: DownloadRow, work: string): Promise<string> {
+    if (!files.move) throw new Error('No move')
+    const name = nameInPlace(row)
+    await files.mkdir(row.folder)
+    await files.move(path.join(work, row.fileName), path.join(row.folder, name))
+    // What cannot be removed now is only an empty folder, and a file that stands in it.
+    await files.removeFolder?.(work).catch(() => {})
+    return name
+  }
+
+  /**
+   * The whole file of a row goes from its folder of the unfinished folder to its place, and the
+   * row is done. Until then it shows where the file goes. If the move fails the row fails with
+   * the reason, the file stays where it is, and a retry moves it again.
+   */
+  async function putInPlace(row: DownloadRow): Promise<void> {
+    moving.add(row.id)
+    const note = row.note
+    try {
+      const work = row.workFolder
+      if (removing.has(row.id) || work === null) return
+      Object.assign(row, { note: `${MOVING_NOTE}${row.folder}` })
+      changed = true
+      announce()
+      const name = await placeFile(row, work)
+      finishedFiles.set(row.id, path.join(row.folder, name))
+      save(
+        row,
+        {
+          fileName: name,
+          workFolder: null,
+          note,
+          status: 'done',
+          doneBytes: row.totalBytes ?? row.doneBytes,
+          finishedAt: now().toISOString(),
+          error: null,
+          engineJobId: null,
+          headers: withoutCookie(row.headers)
+        },
+        STOPPED
+      )
+      if (row.captured) markFromInternet(row)
+    } catch (err) {
+      if (removing.has(row.id)) return
+      const reason = whyNotMoved(err)
+      save(
+        row,
+        {
+          status: 'failed',
+          error: `Could not move the file to ${row.folder}: ${reason}`,
+          note,
+          engineJobId: null
+        },
+        STOPPED
+      )
+    } finally {
+      moving.delete(row.id)
+      pump()
+      announce()
+    }
+  }
+
   async function launch(id: number, turn: symbol): Promise<void> {
     if (launching.get(id) !== turn) return
     launching.delete(id)
@@ -649,16 +803,28 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           if (removing.has(id) || row.status !== 'running') return
         } else {
           continuePartial = row.doneBytes > 0 || engine.hasLeftovers(jobFile(row))
-          if (!continuePartial && files.exists(fullPath(row))) {
+          // A new start is written in a folder of its own, if the owner keeps unfinished ones apart.
+          if (row.workFolder === null && !continuePartial) {
+            await giveWorkFolder(row)
+            if (removing.has(id) || row.status !== 'running') return
+          }
+          if (row.workFolder !== null) {
+            if (wholeFileWaits(row)) {
+              // It was whole already, and only its move did not happen: no job is needed.
+              await putInPlace(row)
+              return
+            }
+          } else if (!continuePartial && files.exists(fullPath(row))) {
             // A file that is not this download's own is under its name now. It stays as it is.
             save(row, { fileName: path.basename(uniquePath(row.folder, row.fileName, isTaken)) })
           }
         }
-        await files.mkdir(row.folder)
+        const where = row.workFolder ?? row.folder
+        await files.mkdir(where)
         const cookies = logins.get(id)
         const spec: EngineJobSpec = {
           url: row.url,
-          folder: row.folder,
+          folder: where,
           fileName: row.fileName,
           connections: store.getSetting('connectionsPerDownload'),
           headers: headersToSend(row),
@@ -751,7 +917,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         const row = rowForJob(kind, e.jobId)
         if (!row) return
         // Also of a row that is being removed: its file may have to go with it.
-        finishedFiles.set(row.id, fullPath(row))
+        finishedFiles.set(row.id, workPath(row))
         if (removing.has(row.id)) return
         // A small file is whole before the engine has told its size: the count at the end tells.
         if (bringsAnotherFile(row, e.doneBytes)) {
@@ -762,6 +928,17 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         logins.delete(row.id)
         // The engine names the finished file's size when it is not what was counted on the way.
         const totalBytes = e.totalBytes ?? row.totalBytes
+        if (row.workFolder !== null) {
+          // Whole, but in its folder of the unfinished folder: it is done once it is in its place.
+          moving.add(row.id)
+          save(
+            row,
+            { doneBytes: totalBytes ?? row.doneBytes, totalBytes, engineJobId: null },
+            STOPPED
+          )
+          enqueue(row.id, () => putInPlace(row))
+          break
+        }
         save(
           row,
           {
@@ -850,6 +1027,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
 
   /** Stops a row that runs or waits in the queue. The engine work behind it takes its turn. */
   function pauseRow(row: DownloadRow): void {
+    // Its file is whole and on its way to its place: there is nothing left to stop.
+    if (moving.has(row.id)) return
     if (row.status === 'queued') {
       save(row, { status: 'paused' })
       markStopped(row)
@@ -905,11 +1084,12 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   function insertRow(
     d: Omit<
       NewDownload,
-      'doneBytes' | 'status' | 'engineJobId' | 'error' | 'addedAt' | 'finishedAt'
+      'doneBytes' | 'status' | 'engineJobId' | 'error' | 'addedAt' | 'finishedAt' | 'workFolder'
     >
   ): number {
     const record = store.insertDownload({
       ...d,
+      workFolder: null,
       doneBytes: 0,
       status: d.later && !scheduleOpen() ? 'paused' : 'queued',
       engineJobId: null,
@@ -1008,6 +1188,21 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     return row !== undefined && row.status === 'failed' ? (row.error ?? 'Download failed') : null
   }
 
+  /**
+   * A row is removed and its files stay, but its file is in a folder of the unfinished folder.
+   * A whole file goes to its place, where the owner will look for it. A part of one is of no use
+   * without the engine's notes, which go too: it goes with its folder.
+   */
+  async function keepOrDropWork(row: DownloadRow): Promise<void> {
+    const work = row.workFolder
+    if (work === null) return
+    if (wholeFileWaits(row)) {
+      await placeFile(row, work).catch(() => {})
+      return
+    }
+    await deleteOwnFile(row)
+  }
+
   async function removeRows(ids: number[], deleteFiles: boolean): Promise<void> {
     const failures: string[] = []
     for (const row of selected(ids)) {
@@ -1022,6 +1217,7 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
             await (deleteFiles ? torrentRows.deleteFiles(row, 'own') : torrentRows.leaveFiles(row))
           } else {
             if (deleteFiles) await deleteOwnFile(row)
+            else if (row.workFolder !== null) await keepOrDropWork(row)
             // What the engine keeps to carry on goes with an unfinished row, also when its file
             // stays.
             if (deleteFiles || row.status !== 'done') await discardLeftovers(row)

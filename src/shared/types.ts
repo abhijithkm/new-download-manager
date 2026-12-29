@@ -50,6 +50,12 @@ export interface DownloadRecord {
    * own. False for every other download.
    */
   torrentStarted: boolean
+  /**
+   * The folder of its own in the unfinished folder where this download is written while it
+   * loads. Null: the file is written at its place, as a download of an earlier version was, and
+   * as every finished one is.
+   */
+  workFolder: string | null
   queuePosition: number
   /** ISO 8601 UTC. */
   addedAt: string
@@ -224,6 +230,14 @@ export interface Settings {
   categoryRules: CategoryRules
   /** A category's own folder. Empty means the folder named after it under baseFolder. */
   categoryFolders: Record<Category, string>
+  /**
+   * A file is written in a folder of its own in the unfinished folder while it loads, and moves
+   * to its place when it is whole. Off: it is written at its place. Torrents and videos are
+   * not moved either way.
+   */
+  unfinishedOn: boolean
+  /** The unfinished folder. Empty means the folder "Unfinished" under baseFolder. */
+  unfinishedFolder: string
   autoUpdate: boolean
   /** Browser capture as a whole. Off: the browser downloads everything itself. */
   captureOn: boolean
@@ -291,6 +305,12 @@ export interface BrowserLinkStatus {
 }
 
 export type CategoryRules = Record<Exclude<Category, 'other'>, string[]>
+
+/**
+ * What the note of a row begins with while its whole file is put in its place, from the folder of
+ * unfinished downloads. The folder follows. The list says it in the row's own line.
+ */
+export const MOVING_NOTE = 'Moving to '
 
 /** The label shown in the window, and also the folder name on disk. */
 export const CATEGORY_LABELS: Record<Category, string> = {

@@ -216,13 +216,16 @@ export function registerIpc(deps: IpcDeps): void {
     if (!row) return
     // Windows shows no file that is not there, and says nothing of it: one that waits, or a video
     // before it is whole. Then there is its folder to see.
-    if ((await deps.kindOf(fileOf(row))) !== null) {
-      shell.showItemInFolder(fileOf(row))
+    // A file that is still loading stands in its folder of the unfinished folder.
+    const folder = row.workFolder ?? row.folder
+    const file = path.join(folder, row.fileName)
+    if ((await deps.kindOf(file)) !== null) {
+      shell.showItemInFolder(file)
       return
     }
     // Only a folder: a file would be run.
-    const isThere = (await deps.kindOf(row.folder)) === 'folder'
-    if (!isThere || (await shell.openPath(row.folder))) throw new Error('This folder is not there')
+    const isThere = (await deps.kindOf(folder)) === 'folder'
+    if (!isThere || (await shell.openPath(folder))) throw new Error('This folder is not there')
   })
 
   handle(CHANNELS.openSourcePage, async (id) => {

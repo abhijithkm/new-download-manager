@@ -2,13 +2,20 @@ import { useId } from 'react'
 import { CATEGORY_LABELS, type Category, type Settings } from '../../../../shared/types'
 import { CATEGORY_ICONS } from '../../lib/categoryIcons'
 import { endingsFrom } from '../../lib/typed'
-import { SavedInput } from './controls'
+import { SavedInput, SwitchLine } from './controls'
 import { Section, type SectionState } from './Section'
 
 const CATEGORIES = Object.keys(CATEGORY_LABELS) as Category[]
 
+/** The name of the unfinished folder when none is chosen: the same as the main process uses. */
+const UNFINISHED_NAME = 'Unfinished'
+
+function folderIn(baseFolder: string, name: string): string {
+  return `${baseFolder.replace(/[\\/]+$/, '')}\\${name}`
+}
+
 function usualFolder(baseFolder: string, category: Category): string {
-  return `${baseFolder.replace(/[\\/]+$/, '')}\\${CATEGORY_LABELS[category]}`
+  return folderIn(baseFolder, CATEGORY_LABELS[category])
 }
 
 interface Props extends SectionState {
@@ -19,6 +26,8 @@ interface Props extends SectionState {
 export function FoldersSection({ settings, onChange, ...state }: Props): React.JSX.Element {
   const baseId = useId()
   const hintId = useId()
+  const unfinishedId = useId()
+  const unfinishedHintId = useId()
   return (
     <Section title="Folders" {...state}>
       <div className="main-folder">
@@ -37,6 +46,33 @@ export function FoldersSection({ settings, onChange, ...state }: Props): React.J
           under Folders by type.
         </p>
       </div>
+
+      <SwitchLine
+        label="Keep unfinished downloads in their own folder"
+        hint="A download is written in a folder of its own and moves to its place when it is whole. Torrents seed from their own files and videos have a hidden folder of their own, so neither is moved."
+        checked={settings.unfinishedOn}
+        onSave={(unfinishedOn) => onChange({ unfinishedOn })}
+      />
+      {/* Locked while the switch above is off: the folder keeps what it was set to. */}
+      <fieldset className="section-body" disabled={!settings.unfinishedOn}>
+        <div className="main-folder">
+          <label className="line-name" htmlFor={unfinishedId}>
+            Unfinished folder
+          </label>
+          <SavedInput
+            id={unfinishedId}
+            describedBy={unfinishedHintId}
+            value={settings.unfinishedFolder}
+            placeholder={folderIn(settings.baseFolder, UNFINISHED_NAME)}
+            browse="Browse for Unfinished folder"
+            onSave={(unfinishedFolder) => onChange({ unfinishedFolder })}
+          />
+          <p id={unfinishedHintId} className="line-hint">
+            On the same drive as the download folder a move is at once. On another drive the file is
+            copied first. A download that has begun carries on where it began.
+          </p>
+        </div>
+      </fieldset>
 
       <h3>Folders by type</h3>
       <p className="section-text">

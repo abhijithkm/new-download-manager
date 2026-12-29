@@ -13,7 +13,7 @@ import {
   type OpenDialogOptions
 } from 'electron'
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -39,6 +39,7 @@ import { folderFor } from './files/categories'
 import { createFolderInfo, kindOf, makeFolder } from './files/folder'
 import { markFromInternet } from './files/internet-mark'
 import { prune } from './files/prune'
+import { moveFile, removeWorkFolder, unfinishedRoot } from './files/unfinished'
 import { registerIpc } from './ipc'
 import { registerLinkIpc } from './ipc-link'
 import { registerSettingsIpc } from './ipc-settings'
@@ -367,8 +368,20 @@ async function startApp(): Promise<void> {
       mkdir: makeFolder,
       // A file a browser handed over is marked as the browser would have marked it.
       markFromInternet: (file, from) => markFromInternet(file, from),
-      prune
+      prune,
+      // A finished file goes from its folder of the unfinished folder to its place.
+      size: (file) => {
+        try {
+          return statSync(file).size
+        } catch {
+          return null
+        }
+      },
+      move: moveFile,
+      // Only a folder this app made for a download is ever removed with what is in it.
+      removeFolder: removeWorkFolder
     },
+    unfinishedFolder: () => unfinishedRoot(settings.get()),
     torrents: { layout: (row) => torrents.layout(row) },
     now: () => new Date(),
     scheduleOpen: () => scheduler.isOpen(),

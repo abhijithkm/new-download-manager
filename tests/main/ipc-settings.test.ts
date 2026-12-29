@@ -428,7 +428,10 @@ describe('applySettings', () => {
     { whenDownloadStarts: 'show' },
     { shutdownWhenDone: true },
     { blockedTypes: ['pdf'] },
-    { categoryFolders: { video: 'D:\\Films' } as Settings['categoryFolders'] }
+    { categoryFolders: { video: 'D:\\Films' } as Settings['categoryFolders'] },
+    // Read by the manager as each download starts: nothing is applied when they change.
+    { unfinishedOn: false },
+    { unfinishedFolder: 'D:\\Fast' }
   ])('a change of %j applies nothing', (patch) => {
     apply()
     forget()
