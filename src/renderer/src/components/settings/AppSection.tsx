@@ -83,7 +83,7 @@ export function AppSection({
       <ThemeLine value={settings.theme} onSave={(theme) => onChange({ theme })} />
       <ChoiceLine
         label="When a download starts"
-        hint="For downloads that start from outside this window. In the two quiet modes a Windows notification says that the download started."
+        hint="For downloads that start from outside this window. In the two quiet modes a Windows notification says that the download started. Switch these notifications off in Notifications."
         value={settings.whenDownloadStarts}
         choices={START_CHOICES}
         onSave={(whenDownloadStarts) => onChange({ whenDownloadStarts })}

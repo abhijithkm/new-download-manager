@@ -146,7 +146,7 @@ A full stop or a space at the end of a folder's name is left out, as Windows doe
 ## Settings
 
 The **Settings** button is in the header. While Settings is open, the button is called **Downloads**
-and leads back to your downloads. The list on the left has eight sections, in the order of a
+and leads back to your downloads. The list on the left has nine sections, in the order of a
 download, and one section is open at a time: Browser after a start of the app, later the one you had
 open last. With each name the list says how that section is set now, for example "3 at once, no
 limit" for Speed.
@@ -155,16 +155,17 @@ Switches save at once. What you type is saved when you leave the field or press 
 app cannot use is refused with the reason at the field. If you have gone to another section by then,
 the section with the field opens again.
 
-| Section   | What it sets                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Browser   | **Capture downloads from the browser**, the file endings the browser keeps, a smallest size, and the sites where capture is off. Also whether Chrome, Edge and Brave are connected, the extension folder, **Repair browser link** and **Show extension folder**. See [Browser capture](#browser-capture).                                                                                                                           |
-| Video     | **Preferred quality**, the quality chosen first when a video offers several (1080p unless you change it), the video engine's version and the day it was last checked, and **Update video engine**. See [Video](#video).                                                                                                                                                                                                             |
-| Torrents  | **Open magnet links and .torrent files with this app**, on unless you switch it off, and whether another program opens them on this PC. See [Torrents](#torrents).                                                                                                                                                                                                                                                                  |
-| Schedule  | **Use the schedule**, the days and hours in which downloads marked "Download later" run, and a drawing of the week.                                                                                                                                                                                                                                                                                                                 |
-| Speed     | Downloads at the same time (1 to 10), connections per download (1 to 16), and **Limit download speed**: a limit in KB/s for all file and torrent downloads together. Each video gets the whole limit to itself, from its start; see [Video](#video).                                                                                                                                                                                |
-| Folders   | The download folder. Below it, under **Folders by type**, which file endings count as Video, Music and so on, and a folder of its own for each kind.                                                                                                                                                                                                                                                                                |
-| Shut down | **Shut down Windows when downloads are done**.                                                                                                                                                                                                                                                                                                                                                                                      |
-| App       | **Theme**: System, Light or Dark. System is the default and follows Windows, also when Windows changes while the app runs. **When a download starts** is what the window does when one starts from outside it: show, minimize, or stay in the system tray. A torrent from outside always brings it forward. Also **Start with Windows**, the installed version, **Check now**, **Restart and update** and **Update automatically**. |
+| Section       | What it sets                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Browser       | **Capture downloads from the browser**, the file endings the browser keeps, a smallest size, and the sites where capture is off. Also whether Chrome, Edge and Brave are connected, the extension folder, **Repair browser link** and **Show extension folder**. See [Browser capture](#browser-capture).                                                                                                                           |
+| Video         | **Preferred quality**, the quality chosen first when a video offers several (1080p unless you change it), the video engine's version and the day it was last checked, and **Update video engine**. See [Video](#video).                                                                                                                                                                                                             |
+| Torrents      | **Open magnet links and .torrent files with this app**, on unless you switch it off, and whether another program opens them on this PC. See [Torrents](#torrents).                                                                                                                                                                                                                                                                  |
+| Schedule      | **Use the schedule**, the days and hours in which downloads marked "Download later" run, and a drawing of the week.                                                                                                                                                                                                                                                                                                                 |
+| Speed         | Downloads at the same time (1 to 10), connections per download (1 to 16), and **Limit download speed**: a limit in KB/s for all file and torrent downloads together. Each video gets the whole limit to itself, from its start; see [Video](#video).                                                                                                                                                                                |
+| Folders       | The download folder. Below it, under **Folders by type**, which file endings count as Video, Music and so on, and a folder of its own for each kind.                                                                                                                                                                                                                                                                                |
+| Shut down     | **Shut down Windows when downloads are done**.                                                                                                                                                                                                                                                                                                                                                                                      |
+| Notifications | **Show notifications**, and which of them: a download finishes, a download fails, a download starts from the browser, a link or torrent could not be added, a new version is ready. Also **Play a sound**, **Show a test** and **Windows settings**. See [Notifications](#notifications).                                                                                                                                           |
+| App           | **Theme**: System, Light or Dark. System is the default and follows Windows, also when Windows changes while the app runs. **When a download starts** is what the window does when one starts from outside it: show, minimize, or stay in the system tray. A torrent from outside always brings it forward. Also **Start with Windows**, the installed version, **Check now**, **Restart and update** and **Update automatically**. |
 
 Good to know:
 
@@ -181,6 +182,29 @@ Good to know:
 - **Shut down Windows when downloads are done** counts down 60 seconds with a Cancel button, then
   shuts the PC down and switches itself off, so it never fires twice.
 - **Start with Windows** starts the app in the tray at sign-in. It works in the installed app.
+
+### Notifications
+
+The app tells you what happens while you are not looking at it, in Windows notifications.
+**Settings** > **Notifications** switches them all off, or one kind at a time:
+
+- **A download finishes.** The notification names the file and its size. A click shows the file in
+  its folder.
+- **A download fails.** It says why. A click opens the app.
+- **A download starts from the browser** while the window stays in the background. This is what
+  **When a download starts** in App decides.
+- **A link or torrent could not be added.**
+- **A new version is ready.** It says whether the update installs when you quit.
+
+Downloads that end within two seconds of each other share one notification, such as "4 downloads
+finished", so a queue of small files does not cover the screen. While the app's window is in front,
+a finished or failed download is not told, because the list shows it. A download that you paused or
+removed is never told. All kinds are on until you switch them off.
+
+**Play a sound** switches off the sound that Windows plays with a notification. **Show a test**
+shows one at once, also when every kind is off. If you see none, **Windows settings** opens Windows'
+own notification settings: Windows can block notifications for the app, or hold them back while
+Focus or Do not disturb is on, and the app cannot tell.
 
 ## Browser capture
 

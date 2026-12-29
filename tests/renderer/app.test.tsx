@@ -1891,6 +1891,32 @@ describe('settings', () => {
     expect(box).not.toBeChecked()
   })
 
+  it('saves a notification switch through the main process, and the list says how it is set', async () => {
+    const { api, pushSettings } = renderApp([])
+    await openSettings('Notifications')
+    const entry = screen.getByRole('button', { name: /^Notifications\b/ })
+    expect(entry).toHaveAccessibleName('Notifications On')
+    await user.click(screen.getByRole('switch', { name: 'A download fails' }))
+    expect(api.updateSettings.mock.calls).toEqual([[{ notifyFailed: false }]])
+    await waitFor(() => expect(entry).toHaveAccessibleName('Notifications 4 of 5 kinds on'))
+    expect(screen.getByRole('switch', { name: 'A download fails' })).not.toBeChecked()
+
+    // And when the main process changes the whole of it.
+    pushSettings({ notifyOn: false })
+    expect(entry).toHaveAccessibleName('Notifications Off')
+    expect(screen.getByRole('switch', { name: 'Show notifications' })).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: 'A download finishes' })).toBeDisabled()
+  })
+
+  it('shows a test notification and opens the Windows settings through the main process', async () => {
+    const { api } = renderApp([])
+    await openSettings('Notifications')
+    await user.click(screen.getByRole('button', { name: 'Show a test' }))
+    await user.click(screen.getByRole('button', { name: 'Windows settings' }))
+    expect(api.showTestNotification).toHaveBeenCalledTimes(1)
+    expect(api.openNotificationSettings).toHaveBeenCalledTimes(1)
+  })
+
   it('counts running downloads for "Restart and update"', async () => {
     const { api } = renderApp([row({ id: 1, fileName: 'a.zip', status: 'running' })], {
       update: { state: 'ready', newVersion: '0.3.0' }

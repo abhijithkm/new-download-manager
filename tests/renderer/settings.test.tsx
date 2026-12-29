@@ -53,6 +53,8 @@ interface Shown {
     /** What the screen calls to stop hearing about the video engine. */
     stopVideoStatus: ReturnType<typeof vi.fn>
     torrentLinkStatus: ReturnType<typeof vi.fn>
+    showTestNotification: ReturnType<typeof vi.fn>
+    openNotificationSettings: ReturnType<typeof vi.fn>
   }
   /** Shows the screen again with other saved settings, as after a save. */
   saved(settings: Partial<Settings>): void
@@ -134,7 +136,9 @@ function show(
     stopVideoStatus,
     torrentLinkStatus: vi.fn(() =>
       over.torrents ? Promise.resolve(over.torrents) : new Promise<TorrentLinkStatus>(() => {})
-    )
+    ),
+    showTestNotification: vi.fn(async () => {}),
+    openNotificationSettings: vi.fn(async () => {})
   }
   window.api = api as never
   const update = { ...UPDATE, ...over.update }
@@ -174,7 +178,17 @@ beforeEach(() => {
 })
 
 describe('the list of sections', () => {
-  const NAMES = ['Browser', 'Video', 'Torrents', 'Schedule', 'Speed', 'Folders', 'Shut down', 'App']
+  const NAMES = [
+    'Browser',
+    'Video',
+    'Torrents',
+    'Schedule',
+    'Speed',
+    'Folders',
+    'Shut down',
+    'Notifications',
+    'App'
+  ]
 
   it('has them in the order of a download, with how each is set', async () => {
     show({
@@ -192,6 +206,7 @@ describe('the list of sections', () => {
       '3 at once, limit 1 MB/s',
       'C:\\Users\\me\\Downloads',
       'PC stays on',
+      'On',
       'System theme, version 0.2.0'
     ]
     expect(within(list).getAllByRole('button')).toHaveLength(NAMES.length)
@@ -211,6 +226,19 @@ describe('the list of sections', () => {
     expect(screen.getByRole('group', { name: 'Finish' })).toBe(steps[4][0])
   })
 
+  // The line through the steps ends at the second to last child of the list: the last step.
+  it('keeps Notifications and App together at the end, apart from the steps', () => {
+    show()
+    const list = screen.getByRole('navigation', { name: 'Settings' })
+    const apart = list.querySelectorAll('.step.apart')
+    expect(apart).toHaveLength(1)
+    expect([...apart[0].children]).toEqual([entry('Notifications'), entry('App')])
+    expect(list.lastElementChild).toBe(apart[0])
+    expect(list.children[list.children.length - 2]).toBe(
+      screen.getByRole('group', { name: 'Finish' })
+    )
+  })
+
   it('leaves the words out until they are known', () => {
     show()
     expect(entry('Browser')).toHaveAccessibleName('Browser')
@@ -228,6 +256,15 @@ describe('the list of sections', () => {
       browsers: { ...LINK.browsers, edge: { registered: true, connected: true } }
     })
     expect(entry('Browser')).toHaveTextContent('Chrome and Edge connected')
+  })
+
+  it('says how many kinds of notification are on, and that all are off when the switch is', () => {
+    const { saved } = show()
+    expect(entry('Notifications')).toHaveAccessibleName('Notifications On')
+    saved({ notifyDone: false, notifyUpdate: false })
+    expect(entry('Notifications')).toHaveAccessibleName('Notifications 3 of 5 kinds on')
+    saved({ notifyDone: false, notifyUpdate: false, notifyOn: false })
+    expect(entry('Notifications')).toHaveAccessibleName('Notifications Off')
   })
 
   it.each(NAMES)('opens %s, and that one alone', async (name) => {
@@ -607,6 +644,14 @@ describe('choices that save at once', () => {
     ).toEqual(['Show window', 'Minimized', 'Minimize to system tray'])
     await user.selectOptions(select, 'Show window')
     expect(onChange).toHaveBeenCalledWith({ whenDownloadStarts: 'show' })
+  })
+
+  it('says in the App section where the notifications of a start are switched off', () => {
+    section = 'app'
+    show()
+    expect(screen.getByLabelText('When a download starts')).toHaveAccessibleDescription(
+      'For downloads that start from outside this window. In the two quiet modes a Windows notification says that the download started. Switch these notifications off in Notifications.'
+    )
   })
 
   it.each<[string, SectionId, Partial<Settings>]>([
@@ -1353,5 +1398,227 @@ describe('updates', () => {
     expect(screen.getByLabelText('Start with Windows')).toHaveAccessibleDescription(
       'Starts in the tray, without a window. Works in the installed app.'
     )
+  })
+})
+
+describe('notifications', () => {
+  opensOn('notifications')
+
+  const WINDOW_IN_FRONT = "Not shown while the app's window is in front."
+  /** Every switch of the section, in the order of the page: its name, its setting and its hint. */
+  const SWITCHES: [label: string, key: keyof Settings, hint: string | null][] = [
+    ['Show notifications', 'notifyOn', 'Off: the app never shows one.'],
+    [
+      'A download finishes',
+      'notifyDone',
+      `Click it to see the file in its folder. ${WINDOW_IN_FRONT}`
+    ],
+    ['A download fails', 'notifyFailed', `Says why. Click it to open the app. ${WINDOW_IN_FRONT}`],
+    [
+      'A download starts from the browser',
+      'notifyStarted',
+      'Only when "When a download starts" in App keeps the window in the background.'
+    ],
+    ['A link or torrent could not be added', 'notifyRefused', null],
+    ['A new version is ready', 'notifyUpdate', null],
+    ['Play a sound', 'notifySound', null]
+  ]
+  /** The switches that only count while the first one is on, with what they are set to. */
+  const BELOW = SWITCHES.slice(1)
+  const BUTTONS = ['Show a test', 'Windows settings']
+
+  const page = (): HTMLElement => screen.getByRole('region', { name: 'Notifications' })
+
+  it('opens from the list, and shows the switches in groups under their headings', async () => {
+    section = 'app'
+    show()
+    await open('Notifications')
+    expect(page()).toBeVisible()
+    expect(
+      screen.getAllByRole('heading').map((heading) => [heading.tagName, heading.textContent])
+    ).toEqual([
+      ['H2', 'Notifications'],
+      ['H3', 'Tell me when'],
+      ['H3', 'How']
+    ])
+  })
+
+  it('has these switches and no other, all on as saved, each with its hint', () => {
+    show()
+    const boxes = within(page()).getAllByRole('switch')
+    expect(boxes).toHaveLength(SWITCHES.length)
+    SWITCHES.forEach(([label, , hint], i) => {
+      expect(boxes[i]).toHaveAccessibleName(label)
+      expect(boxes[i]).toBeChecked()
+      expect(boxes[i]).toBeEnabled()
+      if (hint) expect(boxes[i]).toHaveAccessibleDescription(hint)
+      else expect(boxes[i]).not.toHaveAccessibleDescription()
+    })
+  })
+
+  it('has its two buttons, named, outlined and enabled', () => {
+    show()
+    expect(
+      within(page())
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual(BUTTONS)
+    for (const name of BUTTONS) {
+      expect(screen.getByRole('button', { name })).toBeEnabled()
+      expect(screen.getByRole('button', { name })).toHaveClass('button')
+    }
+    expect(screen.getByRole('group', { name: 'Not seeing any?' })).toHaveAccessibleDescription(
+      'Windows can block them too.'
+    )
+  })
+
+  it.each(SWITCHES)(
+    '"%s" saves %s at once, and the same switch saves it back',
+    async (label, key) => {
+      const { onChange, saved } = show()
+      await user.click(screen.getByRole('switch', { name: label }))
+      saved({ [key]: false })
+      expect(screen.getByRole('switch', { name: label })).not.toBeChecked()
+      await user.click(screen.getByRole('switch', { name: label }))
+      expect(onChange.mock.calls).toEqual([[{ [key]: false }], [{ [key]: true }]])
+    }
+  )
+
+  it('shows the reason when a switch is refused, and it stays as saved', async () => {
+    const { onChange } = show()
+    onChange.mockRejectedValue(new Error('Could not save the setting'))
+    const box = screen.getByRole('switch', { name: 'A download fails' })
+    await user.click(box)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the setting')
+    expect(box).toBeChecked()
+  })
+
+  describe('with the switch of the whole section off', () => {
+    /** What each switch below was set to before: a mix, so that none of them is just the default. */
+    const CHOSEN: Partial<Settings> = {
+      notifyOn: false,
+      notifyDone: false,
+      notifyFailed: true,
+      notifyStarted: false,
+      notifyRefused: true,
+      notifyUpdate: false,
+      notifySound: false
+    }
+
+    it('locks and dims what is below it, and keeps what each switch was set to', () => {
+      show({ settings: CHOSEN })
+      const master = screen.getByRole('switch', { name: 'Show notifications' })
+      expect(master).toBeEnabled()
+      expect(master).not.toBeChecked()
+      for (const [label, key] of BELOW) {
+        const box = screen.getByRole('switch', { name: label })
+        expect(box, label).toBeDisabled()
+        if (CHOSEN[key]) expect(box, label).toBeChecked()
+        else expect(box, label).not.toBeChecked()
+      }
+      for (const name of BUTTONS) expect(screen.getByRole('button', { name })).toBeDisabled()
+      // One fieldset holds all of it, and it is the one that is disabled.
+      const group = screen.getByRole('switch', { name: 'Play a sound' }).closest('fieldset')
+      expect(group).toBeDisabled()
+      expect(group).toContainElement(screen.getByRole('button', { name: 'Windows settings' }))
+      expect(group).not.toContainElement(master)
+    })
+
+    it('sends nothing when a switch or a button below it is pressed', async () => {
+      const { onChange, api } = show({ settings: CHOSEN })
+      await user.click(screen.getByRole('switch', { name: 'A download finishes' }))
+      await user.click(screen.getByRole('switch', { name: 'Play a sound' }))
+      await user.click(screen.getByRole('button', { name: 'Show a test' }))
+      await user.click(screen.getByRole('button', { name: 'Windows settings' }))
+      expect(onChange).not.toHaveBeenCalled()
+      expect(api.showTestNotification).not.toHaveBeenCalled()
+      expect(api.openNotificationSettings).not.toHaveBeenCalled()
+    })
+
+    it('still switches on, and then everything below it is there again as it was', async () => {
+      const { onChange, saved } = show({ settings: CHOSEN })
+      await user.click(screen.getByRole('switch', { name: 'Show notifications' }))
+      expect(onChange.mock.calls).toEqual([[{ notifyOn: true }]])
+      saved({ notifyOn: true })
+      for (const [label, key] of BELOW) {
+        const box = screen.getByRole('switch', { name: label })
+        expect(box, label).toBeEnabled()
+        if (CHOSEN[key]) expect(box, label).toBeChecked()
+        else expect(box, label).not.toBeChecked()
+      }
+      for (const name of BUTTONS) expect(screen.getByRole('button', { name })).toBeEnabled()
+    })
+
+    it('leaves the keyboard out of what is below it', async () => {
+      show({ settings: CHOSEN })
+      screen.getByRole('switch', { name: 'Show notifications' }).focus()
+      await user.tab()
+      expect(page()).not.toContainElement(document.activeElement as HTMLElement)
+      await user.tab({ shift: true })
+      await user.tab({ shift: true })
+      expect(page()).not.toContainElement(document.activeElement as HTMLElement)
+    })
+  })
+
+  it('is reached by the keyboard from the top down, each control by its name', async () => {
+    show()
+    screen.getByRole('switch', { name: 'Show notifications' }).focus()
+    for (const [label] of [...BELOW, ...BUTTONS.map((name) => [name])]) {
+      await user.tab()
+      expect(document.activeElement).toHaveAccessibleName(label)
+    }
+  })
+
+  describe('the test and the Windows settings', () => {
+    it('shows a test notification, once, and opens nothing else', async () => {
+      const { api } = show()
+      await user.click(screen.getByRole('button', { name: 'Show a test' }))
+      expect(api.showTestNotification).toHaveBeenCalledTimes(1)
+      expect(api.openNotificationSettings).not.toHaveBeenCalled()
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('opens the notification settings of Windows, once, and shows nothing else', async () => {
+      const { api } = show()
+      await user.click(screen.getByRole('button', { name: 'Windows settings' }))
+      expect(api.openNotificationSettings).toHaveBeenCalledTimes(1)
+      expect(api.showTestNotification).not.toHaveBeenCalled()
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it.each<['showTestNotification' | 'openNotificationSettings', string]>([
+      ['showTestNotification', 'Show a test'],
+      ['openNotificationSettings', 'Windows settings']
+    ])('%s: says why it failed, and a second press takes that away', async (method, name) => {
+      const { api } = show()
+      // The way a refusal from the main process arrives in the window.
+      api[method].mockRejectedValueOnce(
+        new Error(
+          `Error invoking remote method 'notify:x': Error: Windows would not open the settings`
+        )
+      )
+      await user.click(screen.getByRole('button', { name }))
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent(/^Windows would not open the settings$/)
+      expect(alert).toHaveClass('field-error')
+      expect(screen.getByRole('group', { name: 'Not seeing any?' })).toHaveAccessibleDescription(
+        'Windows can block them too. Windows would not open the settings'
+      )
+      // The second call does not answer: the reason is gone when the button is pressed.
+      api[method].mockReturnValueOnce(new Promise(() => {}))
+      await user.click(screen.getByRole('button', { name }))
+      expect(api[method]).toHaveBeenCalledTimes(2)
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('takes the reason away when the other button is pressed', async () => {
+      const { api } = show()
+      api.showTestNotification.mockRejectedValueOnce(new Error('Windows keeps them back'))
+      await user.click(screen.getByRole('button', { name: 'Show a test' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Windows keeps them back')
+      await user.click(screen.getByRole('button', { name: 'Windows settings' }))
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(api.openNotificationSettings).toHaveBeenCalledTimes(1)
+    })
   })
 })

@@ -223,4 +223,36 @@ describe('the Settings page', () => {
       expect(rulesFor(shape), shape).toContainEqual(['forced-color-adjust', 'none'])
     }
   })
+
+  // The switch of a section turns a group off with a disabled fieldset: it has no frame of its own,
+  // and it is dimmed as a whole, so that what is in it is not dimmed twice.
+  it('draws a group that is off without a frame, dimmed once', () => {
+    expect(rulesFor('.section-body')).toEqual(
+      expect.arrayContaining([
+        ['margin', '0'],
+        ['padding', '0'],
+        ['border', '0'],
+        ['min-width', '0']
+      ])
+    )
+    expect(rulesFor('.section-body:disabled')).toContainEqual(['opacity', '0.6'])
+    // Not through rulesFor: the comma inside :is() is not one between two selectors.
+    const inside = RULES.find(
+      (one) =>
+        one.at === null && one.selector === '.section-body:disabled :is(.switch, .button):disabled'
+    )
+    expect(inside?.declarations).toContainEqual(['opacity', '1'])
+  })
+
+  it('draws a switch and a button that are off with the arrow, not the hand', () => {
+    expect(rulesFor('.switch:disabled')).toContainEqual(['cursor', 'default'])
+    expect(rulesFor('.button:disabled')).toContainEqual(['cursor', 'default'])
+  })
+
+  // The line through the steps ends at the second to last child of the list. Notifications and App
+  // share the last one, which has no line of its own.
+  it('draws no line through the group at the end of the list', () => {
+    expect(rulesFor('.step.apart::before')).toContainEqual(['content', 'none'])
+    expect(rulesFor('.step:nth-last-child(2)::before').map(([name]) => name)).toContain('bottom')
+  })
 })

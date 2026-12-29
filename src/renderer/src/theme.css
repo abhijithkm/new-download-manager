@@ -1527,6 +1527,23 @@ select {
   color: var(--green-text);
 }
 
+/* What a section's own switch turns off as a whole. A fieldset, so that its controls leave the tab
+   order and cannot be reached. They keep what they were set to, and are drawn dimmed. */
+.section-body {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.section-body > h3:first-child {
+  margin-top: 0;
+}
+
+.section-body:disabled {
+  opacity: 0.6;
+}
+
 /* One setting: its name and hint on the left, its control on the right. */
 .line {
   display: grid;
@@ -1638,6 +1655,16 @@ select {
 .switch:checked::after {
   background: var(--primary-text);
   transform: translateX(18px);
+}
+
+.switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* A group that is off is dimmed once, as a whole: what is in it is not dimmed again. */
+.section-body:disabled :is(.switch, .button):disabled {
+  opacity: 1;
 }
 
 /* The number has its own minus and plus. */

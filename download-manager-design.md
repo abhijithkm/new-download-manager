@@ -190,7 +190,9 @@ capture is never silent. A link sent with "Download later" says "Saved for
 later" instead. A link the app cannot take says "Download not added" with
 the reason, in every mode. (Calls.) A notification is shown one turn after
 it is asked for, because `Notification.isSupported()` says no the first time
-it is asked inside Electron's `second-instance` event (measured).
+it is asked inside Electron's `second-instance` event (measured). Every
+notification of the app goes through `src/main/shell/notices.ts`, which
+applies the switches of Settings > Notifications (section 7.11).
 
 A torrent is the exception. Decided on 25 December 2026: a magnet link or a
 `.torrent` file from outside the window always brings the window forward
@@ -1410,6 +1412,14 @@ Same card style as the main window. Groups:
   program opens magnet links or .torrent files on this PC. To try again,
   switch this off and on.", or names the one of the two that is meant. When
   the app could not find out, it says nothing.
+- Notifications: one switch of the section, "Show notifications" (on by
+  default), and under it, "Tell me when", five switches that are on by
+  default: "A download finishes", "A download fails", "A download starts from
+  the browser", "A link or torrent could not be added" and "A new version is
+  ready"; and under "How", "Play a sound" and a line "Not seeing any?" with
+  the buttons "Show a test" and "Windows settings". With the main switch off
+  the switches under it are off and drawn dimmed, and they keep their state.
+  The list names it with "Off", "On", "Nothing chosen" or "3 of 5 kinds on".
 - Browser link: for each of Chrome, Edge and Brave one of "Connected", "Not
   connected" (linked, but the browser is closed or has no extension loaded)
   and "Not linked" (the registry value is missing or names another copy);
@@ -1437,6 +1447,43 @@ In every dialog the Tab key stays inside the dialog, and a group of radio
 buttons, such as the quality list, counts as one stop. Escape closes the
 open dialog, and Tab comes back into it, also when the focus has gone to the
 page behind. With two dialogs open only the one opened last answers. (Call.)
+
+Notifications (decided on 29 December 2026, "we need a notification
+control"). The app showed two kinds of notification, a download that started
+from outside the window and a link it could not add, and no switch for them.
+Now it shows these, each on its own switch (all on, so an update brings the
+new ones without a visit to Settings):
+
+- A download that finishes, or fails. Told once, when the status of a row goes
+  from queued or running to done or failed. A row that is first seen as done
+  was done before; one the owner paused or removed never counts. The list is
+  looked at once at the start, so what was done then is not news. Downloads
+  that end within 2 seconds of the first one are gathered into one
+  notification each for done and for failed ("4 downloads finished", with two
+  names and "and 2 more"). A single finished download names the file and its
+  size, and a click shows the file in its folder; every other click opens the
+  window. A failed one gives the reason of the row. (Calls: the 2 seconds, and
+  that finished comes before failed.)
+- Neither of the two is told while the window is in front: on screen, not
+  minimized, and with the keyboard. The owner sees the list then, and the
+  shut-down countdown, which brings the window forward, is not told twice.
+  The switches are read when the notification is due, not when the download
+  ended.
+- A new version that is ready, once for each version, also when its switch is
+  off at that moment, so that switching it on later does not tell an old
+  one. It says "It installs when you quit the app." with automatic updates,
+  and else where to click "Restart and update".
+- "Play a sound" off makes every notification silent (`silent: true`);
+  otherwise Windows plays its own sound. "Show a test" shows a notification
+  whatever the switches say, and "Windows settings" opens
+  `ms-settings:notifications`, a fixed address that the window cannot change.
+  The app cannot ask Windows whether it blocks the app, or whether Focus is
+  on, so the test is how the owner finds out. (Calls.)
+- The notifications of outside.ts keep their one `notify(title, body)`; its
+  kind is told by the title: "Download not added" is the refusal, any other
+  the start. A test pins that pairing.
+
+The newest 8 notifications are kept alive so that their clicks work. (Call.)
 
 ### 7.12 App updates
 

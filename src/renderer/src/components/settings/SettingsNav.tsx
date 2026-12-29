@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import {
   AppWindow,
+  Bell,
   CalendarClock,
   Film,
   FolderTree,
@@ -44,8 +45,14 @@ const STEPS: { step: string; entries: Entry[] }[] = [
   }
 ]
 
-/** Not a step of a download: it stands apart, at the end. */
-const APP: Entry = { id: 'app', name: 'App', icon: AppWindow, tone: 'tone-blue' }
+/**
+ * Not steps of a download: they stand apart, at the end, in one group. The line through the steps
+ * ends at the second to last child of the list (theme.css), which must stay the last step.
+ */
+const APART: Entry[] = [
+  { id: 'notifications', name: 'Notifications', icon: Bell, tone: 'tone-orange' },
+  { id: 'app', name: 'App', icon: AppWindow, tone: 'tone-blue' }
+]
 
 interface Props {
   /** How each section is set now. null: not known yet. */
@@ -88,7 +95,7 @@ export function SettingsNav({ words, open, onOpen }: Props): React.JSX.Element {
           {entries.map(button)}
         </div>
       ))}
-      <div className="step apart">{button(APP)}</div>
+      <div className="step apart">{APART.map(button)}</div>
     </nav>
   )
 }

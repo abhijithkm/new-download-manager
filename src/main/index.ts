@@ -58,6 +58,7 @@ import {
   sendToTaskbar,
   type Handover
 } from './shell/outside'
+import { createNotices, outsideKind, type Note } from './shell/notices'
 import { createReg } from './shell/reg'
 import { openStore } from './store/store'
 import { isPublic, isThisPc } from './torrent/addresses'
@@ -89,8 +90,9 @@ let mainWindow: BrowserWindow | null = null
 /** Is the window shown once it is painted for the first time? null: it has been painted. */
 let firstPaint: { show: boolean } | null = null
 let tray: Tray | null = null
-/** The newest notification is kept here, so that its click still works. */
+/** The newest notifications are kept here, so that their clicks still work. */
 const liveNotes = new Set<Notification>()
+const LIVE_NOTES = 8
 /** False until the app's parts are up; a window is not created before that. */
 let started = false
 /** True once the app is really quitting. Until then closing the window only hides it. */
@@ -212,15 +214,27 @@ function createTray(): void {
  * second-instance event, isSupported() says no, and a turn later it says yes (measured). A
  * promise is not late enough: one that is settled already goes on inside the event.
  */
-function notify(title: string, body: string): void {
+function showNote({ title, body, silent, onClick }: Note): void {
   setImmediate(() => {
     if (quitting || !Notification.isSupported()) return
-    const note = new Notification({ title, body, icon: nativeImage.createFromPath(icon) })
-    note.on('click', showWindow)
-    liveNotes.clear()
+    const note = new Notification({ title, body, silent, icon: nativeImage.createFromPath(icon) })
+    note.on('click', onClick)
     liveNotes.add(note)
+    // Sets keep the order they were filled in.
+    for (const old of [...liveNotes].slice(0, -LIVE_NOTES)) liveNotes.delete(old)
     note.show()
   })
+}
+
+/** In front: on screen, not minimized, and with the keyboard. The list is in sight then. */
+function windowInFront(): boolean {
+  return (
+    !!mainWindow &&
+    !mainWindow.isDestroyed() &&
+    mainWindow.isVisible() &&
+    !mainWindow.isMinimized() &&
+    mainWindow.isFocused()
+  )
 }
 
 /** Registers or removes the app's start at Windows sign-in. Only the installed app does this. */
@@ -381,6 +395,29 @@ async function startApp(): Promise<void> {
     beforeInstall: () => relays.hold(INSTALL_HOLD_MS)
   })
 
+  const notices = createNotices({
+    settings: () => settings.get(),
+    show: showNote,
+    windowInFront,
+    showWindow,
+    showFile: (id) => {
+      const row = manager.list().find((other) => other.id === id)
+      const file = row ? join(row.folder, row.fileName) : null
+      // Windows shows no file that is not there, and says nothing of it.
+      if (file !== null && existsSync(file)) shell.showItemInFolder(file)
+      else showWindow()
+    },
+    after: (ms, run) => {
+      const timer = setTimeout(run, ms)
+      timer.unref()
+      return () => clearTimeout(timer)
+    }
+  })
+  // What stands in the list now was told long ago.
+  notices.rowsChanged(manager.list())
+  manager.onChanged((rows) => notices.rowsChanged(rows))
+  updater.onStatus((status) => notices.updateChanged(status))
+
   let counting = false
   const shutdown = createShutdownWatch({
     settings: () => settings.get(),
@@ -398,7 +435,12 @@ async function startApp(): Promise<void> {
   // The torrents from outside the window. Each waits here until the window has shown it.
   const waitingTorrents = createWaitingTorrents({
     now: () => new Date(),
-    gone: () => notify('Download not added', 'That list is out of date. Add the torrent again.')
+    gone: () =>
+      notices.say(
+        'refused',
+        'Download not added',
+        'That list is out of date. Add the torrent again.'
+      )
   })
   // Only the installed app with its usual profile writes the registry: a copy under
   // test must not take the browsers, magnet links and torrent files away from it.
@@ -436,6 +478,8 @@ async function startApp(): Promise<void> {
     updater,
     shutdown,
     torrentLinks,
+    notices,
+    openNotificationSettings: () => shell.openExternal('ms-settings:notifications'),
     pickFolder,
     send: sendToWindow
   })
@@ -466,7 +510,7 @@ async function startApp(): Promise<void> {
     showWindow,
     windowToTaskbar: minimizeWindow,
     fileNameOf: (id: number) => manager.list().find((row) => row.id === id)?.fileName,
-    notify
+    notify: (title: string, body: string) => notices.say(outsideKind(title), title, body)
   }
   // A torrent from outside waits until the window asks for it, and brings the window forward
   // whatever Settings says. A window that is still loading asks once it is ready.
@@ -508,7 +552,7 @@ async function startApp(): Promise<void> {
     engineUp: () => engine.status() !== 'down',
     stopCountdown: () => shutdown.cancel(),
     announce: (id, fallbackName, title) => announceOutside(outside, id, fallbackName, title),
-    refused: (message) => notify('Download not added', message),
+    refused: (message) => notices.say('refused', 'Download not added', message),
     video: {
       find: (ask) => tabSearch.find(ask),
       addVideo: (video) => manager.addVideo(video)
@@ -558,6 +602,7 @@ async function startApp(): Promise<void> {
     stopApplying()
     scheduler.stop()
     shutdown.stop()
+    notices.stop()
     // An update that is ready installs itself once the app has quit.
     if (updater.installsOnQuit()) relays.hold()
     updater.stop()

@@ -10,7 +10,15 @@ import type {
 import { WEEK } from './week'
 
 export type SectionId =
-  'browser' | 'video' | 'torrents' | 'schedule' | 'speed' | 'folders' | 'shutdown' | 'app'
+  | 'browser'
+  | 'video'
+  | 'torrents'
+  | 'schedule'
+  | 'speed'
+  | 'folders'
+  | 'shutdown'
+  | 'notifications'
+  | 'app'
 
 // What the list in Settings says under the name of each section: how it is set now.
 // null means that it is not known yet.
@@ -80,6 +88,25 @@ export function speedWords(
 
 export function shutdownWords(on: boolean): string {
   return on ? 'When downloads are done' : 'PC stays on'
+}
+
+/** Off, or how many of the five kinds are on: the switch of the whole thing comes first. */
+export function notificationWords(
+  settings: Pick<
+    Settings,
+    'notifyOn' | 'notifyDone' | 'notifyFailed' | 'notifyStarted' | 'notifyRefused' | 'notifyUpdate'
+  >
+): string {
+  if (!settings.notifyOn) return 'Off'
+  const on = [
+    settings.notifyDone,
+    settings.notifyFailed,
+    settings.notifyStarted,
+    settings.notifyRefused,
+    settings.notifyUpdate
+  ].filter(Boolean).length
+  if (on === 5) return 'On'
+  return on === 0 ? 'Nothing chosen' : `${on} of 5 kinds on`
 }
 
 export const THEMES: { value: Theme; label: string }[] = [

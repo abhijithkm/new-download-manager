@@ -66,6 +66,8 @@ describe('settings and update channels', () => {
   let shutdown: { cancel: ReturnType<typeof vi.fn> }
   const LINKS: TorrentLinkStatus = { magnet: 'this app', file: 'another program' }
   const torrentLinks = { status: vi.fn(async () => LINKS) }
+  let notices: { test: ReturnType<typeof vi.fn> }
+  let openNotificationSettings: ReturnType<typeof vi.fn>
   let pickFolder: ReturnType<typeof vi.fn>
   let send: ReturnType<typeof vi.fn>
   const ipcMain = {
@@ -88,7 +90,47 @@ describe('settings and update channels', () => {
     shutdown = { cancel: vi.fn() }
     pickFolder = vi.fn(async () => 'D:\\Films')
     send = vi.fn()
-    registerSettingsIpc({ ipcMain, settings, updater, shutdown, torrentLinks, pickFolder, send })
+    notices = { test: vi.fn() }
+    openNotificationSettings = vi.fn(async () => {})
+    registerSettingsIpc({
+      ipcMain,
+      settings,
+      updater,
+      shutdown,
+      torrentLinks,
+      notices,
+      openNotificationSettings,
+      pickFolder,
+      send
+    })
+  })
+
+  it('shows the test notification, and takes nothing from the window for it', async () => {
+    await invoke(CHANNELS.testNotification, { title: 'anything' })
+    expect(notices.test).toHaveBeenCalledTimes(1)
+    expect(notices.test).toHaveBeenCalledWith()
+  })
+
+  it('opens the notification settings of Windows, always the same page', async () => {
+    await invoke(CHANNELS.notificationSettings, 'https://evil.example')
+    expect(openNotificationSettings).toHaveBeenCalledTimes(1)
+    expect(openNotificationSettings).toHaveBeenCalledWith()
+  })
+
+  it('says in plain words when Windows does not open them', async () => {
+    openNotificationSettings.mockRejectedValue(new Error('No application is associated'))
+    await expect(invoke(CHANNELS.notificationSettings)).rejects.toThrow(
+      'Windows did not open its notification settings'
+    )
+  })
+
+  it('saves a notification switch from the window and tells the window', async () => {
+    await invoke(CHANNELS.updateSettings, { notifySound: false })
+    expect(settings.get().notifySound).toBe(false)
+    expect(send).toHaveBeenCalledWith(
+      CHANNELS.settingsChanged,
+      expect.objectContaining({ notifySound: false })
+    )
   })
 
   it('says who has magnet links and torrent files', async () => {

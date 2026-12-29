@@ -4,6 +4,7 @@ import {
   browserWords,
   daysInWords,
   limitInWords,
+  notificationWords,
   scheduleWords,
   shutdownWords,
   speedWords,
@@ -11,7 +12,7 @@ import {
   videoWords
 } from '../../src/renderer/src/lib/settingsWords'
 import { hoursOf } from '../../src/renderer/src/lib/week'
-import type { BrowserLinkStatus, LinkOwner, UpdateStatus } from '../../src/shared/types'
+import type { BrowserLinkStatus, LinkOwner, Settings, UpdateStatus } from '../../src/shared/types'
 
 const SAVED = defaultSettings('C:\\Users\\me\\Downloads')
 
@@ -105,6 +106,58 @@ describe('what the list in Settings says', () => {
   it('of shutting down', () => {
     expect(shutdownWords(false)).toBe('PC stays on')
     expect(shutdownWords(true)).toBe('When downloads are done')
+  })
+
+  describe('of notifications', () => {
+    const KINDS = [
+      'notifyDone',
+      'notifyFailed',
+      'notifyStarted',
+      'notifyRefused',
+      'notifyUpdate'
+    ] as const
+    const ON = {
+      notifyOn: true,
+      notifyDone: true,
+      notifyFailed: true,
+      notifyStarted: true,
+      notifyRefused: true,
+      notifyUpdate: true
+    }
+    const NONE = {
+      ...ON,
+      notifyDone: false,
+      notifyFailed: false,
+      notifyStarted: false,
+      notifyRefused: false,
+      notifyUpdate: false
+    }
+
+    it.each<[string, Parameters<typeof notificationWords>[0]]>([
+      ['Off', { ...ON, notifyOn: false }],
+      // Off says it all: what was chosen below it does not matter.
+      ['Off', { ...NONE, notifyOn: false }],
+      ['On', ON],
+      ['Nothing chosen', NONE],
+      ['4 of 5 kinds on', { ...ON, notifyDone: false }],
+      ['3 of 5 kinds on', { ...ON, notifyDone: false, notifyUpdate: false }],
+      ['2 of 5 kinds on', { ...NONE, notifyFailed: true, notifyRefused: true }],
+      ['1 of 5 kinds on', { ...NONE, notifyStarted: true }]
+    ])('%s', (words, settings) => {
+      expect(notificationWords(settings)).toBe(words)
+    })
+
+    it.each(KINDS)('counts %s as one of the five kinds', (kind) => {
+      expect(notificationWords({ ...ON, [kind]: false })).toBe('4 of 5 kinds on')
+      expect(notificationWords({ ...NONE, [kind]: true })).toBe('1 of 5 kinds on')
+    })
+
+    it('does not count the sound as a kind', () => {
+      const quiet: Settings = { ...SAVED, ...ON, notifySound: false }
+      const loud: Settings = { ...SAVED, ...NONE, notifySound: true }
+      expect(notificationWords(quiet)).toBe('On')
+      expect(notificationWords(loud)).toBe('Nothing chosen')
+    })
   })
 
   it('of the app: a version that waits comes before the theme', () => {

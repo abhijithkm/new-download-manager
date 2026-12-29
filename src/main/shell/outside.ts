@@ -13,7 +13,8 @@ const TORRENT_FILE = /\.torrent$/i
 // eslint-disable-next-line no-control-regex
 const PATH_ON_A_DRIVE = /^[a-z]:\\[^:<>"|?*\u0000-\u001f\u007f]*$/i
 
-const NOT_ADDED = 'Download not added'
+/** The title of a notification that says why something was not added. */
+export const NOT_ADDED = 'Download not added'
 const NO_MAGNET = 'This magnet link cannot be used'
 const NOT_ON_A_DRIVE = 'This torrent file is not on a drive of this PC'
 /** With the names of the two buttons that lead to the same file. */

@@ -53,7 +53,14 @@ it('starts with the defaults', () => {
     captureMinSizeKb: 1024,
     captureOffSites: [],
     videoQuality: '1080p',
-    openTorrentLinks: true
+    openTorrentLinks: true,
+    notifyOn: true,
+    notifyDone: true,
+    notifyFailed: true,
+    notifyStarted: true,
+    notifyRefused: true,
+    notifyUpdate: true,
+    notifySound: true
   })
   expect(now.categoryRules.video).toContain('mp4')
   expect(now.categoryFolders).toEqual({
@@ -330,6 +337,38 @@ it('saves whether Windows opens magnet links and torrent files with the app', ()
   store.close()
   store = openStore(file, defaultSettings(DOWNLOADS))
   expect(createSettings(store).get().openTorrentLinks).toBe(false)
+})
+
+describe('the notification switches', () => {
+  const KEYS = [
+    'notifyOn',
+    'notifyDone',
+    'notifyFailed',
+    'notifyStarted',
+    'notifyRefused',
+    'notifyUpdate',
+    'notifySound'
+  ] as const
+
+  it.each(KEYS)('%s is saved, also over a restart', (key) => {
+    expect(settings.update({ [key]: false })[key]).toBe(false)
+    store.close()
+    store = openStore(file, defaultSettings(DOWNLOADS))
+    expect(createSettings(store).get()[key]).toBe(false)
+  })
+
+  it.each(KEYS)('%s refuses what is no flag, and keeps what was saved', (key) => {
+    for (const value of ['yes', 1, null]) {
+      expect(() => settings.update({ [key]: value })).toThrow('Choose on or off')
+    }
+    expect(settings.get()[key]).toBe(true)
+  })
+
+  it('switching one off leaves the others as they were', () => {
+    settings.update({ notifyDone: false })
+    const now = settings.get()
+    expect(KEYS.filter((key) => !now[key])).toEqual(['notifyDone'])
+  })
 })
 
 describe('capture', () => {

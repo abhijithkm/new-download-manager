@@ -79,7 +79,14 @@ export function defaultSettings(downloadsFolder: string): Settings {
     captureMinSizeKb: 1024,
     captureOffSites: [],
     videoQuality: '1080p',
-    openTorrentLinks: true
+    openTorrentLinks: true,
+    notifyOn: true,
+    notifyDone: true,
+    notifyFailed: true,
+    notifyStarted: true,
+    notifyRefused: true,
+    notifyUpdate: true,
+    notifySound: true
   }
 }
 
@@ -235,6 +242,13 @@ export function checkSettings(patch: unknown, current: Settings): Partial<Settin
       case 'captureOn':
       case 'captureMinSizeOn':
       case 'openTorrentLinks':
+      case 'notifyOn':
+      case 'notifyDone':
+      case 'notifyFailed':
+      case 'notifyStarted':
+      case 'notifyRefused':
+      case 'notifyUpdate':
+      case 'notifySound':
         out[key] = onOrOff(value)
         break
       case 'captureMinSizeKb':

@@ -98,6 +98,8 @@ export function renderApp(
     downloadUpdate: vi.fn<Api['downloadUpdate']>(async () => {}),
     installUpdate: vi.fn<Api['installUpdate']>(async () => {}),
     cancelShutdown: vi.fn<Api['cancelShutdown']>(async () => {}),
+    showTestNotification: vi.fn<Api['showTestNotification']>(async () => {}),
+    openNotificationSettings: vi.fn<Api['openNotificationSettings']>(async () => {}),
     // The answer never comes: the Browser link group stays as it is first drawn.
     browserLinkStatus: vi.fn<Api['browserLinkStatus']>(() => new Promise(() => {})),
     repairBrowserLink: vi.fn<Api['repairBrowserLink']>(() => new Promise(() => {})),

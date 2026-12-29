@@ -73,6 +73,11 @@ export interface Api {
   /** Stops the "shut down when done" countdown. */
   cancelShutdown(): Promise<void>
 
+  /** Shows a notification, to see that Windows lets the app show them. */
+  showTestNotification(): Promise<void>
+  /** Opens the notification settings of Windows. Rejects when Windows does not open them. */
+  openNotificationSettings(): Promise<void>
+
   /** Where the link to each browser stands, and where the extension's files lie. */
   browserLinkStatus(): Promise<BrowserLinkStatus>
   /** Writes the browser link again and answers where it stands then. Rejects with the reason when it could not. */
@@ -133,6 +138,8 @@ export const CHANNELS = {
   downloadUpdate: 'update:download',
   installUpdate: 'update:install',
   cancelShutdown: 'shutdown:cancel',
+  testNotification: 'notify:test',
+  notificationSettings: 'notify:windowsSettings',
   linkStatus: 'link:status',
   repairLink: 'link:repair',
   showExtensionFolder: 'link:showFolder',

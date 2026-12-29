@@ -2,6 +2,7 @@ import type { Settings, UpdateStatus } from '../../../shared/types'
 import {
   appWords,
   browserWords,
+  notificationWords,
   scheduleWords,
   shutdownWords,
   speedWords,
@@ -13,6 +14,7 @@ import { useLiveStatus } from '../lib/useLiveStatus'
 import { AppSection } from './settings/AppSection'
 import { BrowserSection } from './settings/BrowserSection'
 import { FoldersSection } from './settings/FoldersSection'
+import { NotificationsSection } from './settings/NotificationsSection'
 import { ScheduleSection } from './settings/ScheduleSection'
 import type { SectionState } from './settings/Section'
 import { SettingsNav } from './settings/SettingsNav'
@@ -65,6 +67,7 @@ export function SettingsScreen({
     speed: speedWords(settings),
     folders: settings.baseFolder,
     shutdown: shutdownWords(settings.shutdownWhenDone),
+    notifications: notificationWords(settings),
     app: appWords(settings.theme, update)
   }
 
@@ -83,6 +86,7 @@ export function SettingsScreen({
       <SpeedSection {...shared} {...state('speed')} />
       <FoldersSection {...shared} {...state('folders')} />
       <ShutdownSection {...shared} {...state('shutdown')} />
+      <NotificationsSection {...shared} {...state('notifications')} />
       <AppSection
         {...shared}
         {...state('app')}

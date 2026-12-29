@@ -236,6 +236,20 @@ export interface Settings {
   videoQuality: VideoQuality
   /** Windows opens magnet links and torrent files with the app, where no other program has them. */
   openTorrentLinks: boolean
+  /** Windows notifications as a whole. Off: the app shows none. */
+  notifyOn: boolean
+  /** A download finished. Not told while the window is in front. */
+  notifyDone: boolean
+  /** A download failed, and why. Not told while the window is in front. */
+  notifyFailed: boolean
+  /** A download started from outside the window, which stays in the background. */
+  notifyStarted: boolean
+  /** A link or a torrent that could not be added. */
+  notifyRefused: boolean
+  /** A new version is ready. */
+  notifyUpdate: boolean
+  /** Windows plays its sound with a notification. */
+  notifySound: boolean
 }
 
 /** Who opens magnet links, and who opens torrent files, on this PC. unknown: the registry could not be asked. */
