@@ -1,6 +1,6 @@
 {
   "name": "otter-download-manager",
-  "version": "0.10.2",
+  "version": "0.11.0",
   "description": "Personal download manager for Windows",
   "main": "./out/main/index.js",
   "author": "Abhijith KM",
