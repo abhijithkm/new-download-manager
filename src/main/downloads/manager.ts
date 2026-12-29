@@ -519,7 +519,8 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
     if (row.workFolder !== null) {
       // The file is in a folder of its own, with what the engine keeps beside it: all go.
       if (files.removeFolder) await files.removeFolder(row.workFolder)
-      saveQuietly(row, { workFolder: null })
+      // Both at once: a count with no folder would be taken for a part at the place of the file.
+      saveQuietly(row, { workFolder: null, doneBytes: 0 })
       finishedFiles.delete(row.id)
       return
     }
@@ -541,8 +542,10 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         await torrentRows.deleteFiles(row, 'all')
         finishedFiles.delete(row.id)
       } else {
+        // Where the engine's notes are is where the file was, and not where it will be.
+        const file = jobFile(row)
         await deleteOwnFile(row)
-        await discardLeftovers(row)
+        await discardLeftovers(row, file)
       }
     } catch (err) {
       // Only what Windows says of a file has such a code. The rest is in words for the owner.
@@ -796,18 +799,29 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
         engineJobId: null,
         headers: withoutCookie(row.headers)
       } as const
+      let written = true
       try {
         save(row, done, STOPPED)
       } catch {
-        // The file is in its place, whatever the list could not write: the row says so, and the
-        // next change that is written says so too. It is no failure of the move.
+        // The file is in its place, whatever the list could not write: the row says so. It is no
+        // failure of the move, and the list is written again below.
         changed = true
+        written = false
       }
       if (row.captured) markFromInternet(row)
       // The row is done and kept before its folder goes: a program closed in between has the
       // file in its place and a list that says so. What cannot be removed now is only an empty
       // folder, or a file that stands in it.
       await files.removeFolder?.(work).catch(() => {})
+      if (!written) {
+        // Space may be there again. If not, the next start loads the file once more, and the
+        // name of the copy tells the owner.
+        try {
+          store.updateDownload(row.id, done)
+        } catch {
+          // Nothing more can be done for the list now.
+        }
+      }
     } catch (err) {
       // The row may stay, if the removal cannot put the file in its place either: it must not go
       // on saying that it is moving.
@@ -870,14 +884,20 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           if (removing.has(id) || row.status !== 'running') return
         } else {
           const notes = engine.hasLeftovers(jobFile(row))
-          if (row.workFolder !== null && row.doneBytes > 0 && !notes) {
+          if (
+            row.workFolder !== null &&
+            row.doneBytes > 0 &&
+            !notes &&
+            files.exists(workPath(row))
+          ) {
             // A file in a folder of its own that the engine kept no notes of is not carried on:
             // the pieces are written where they belong, so the file can be as long as the
             // download and have holes, and without its notes the engine takes the length of a
-            // file for what is there. It is loaded again, in a folder of its own.
-            if (files.removeFolder) await files.removeFolder(row.workFolder)
-            else await files.remove(workPath(row))
-            save(row, { workFolder: null, doneBytes: 0 })
+            // file for what is there. It is loaded again, in a folder of its own. A file that
+            // cannot be seen is another matter: its drive may not be there yet, and nothing is
+            // forgotten for that.
+            await discardPartial(row)
+            save(row, { doneBytes: 0 })
             if (removing.has(id) || row.status !== 'running') return
           }
           continuePartial = row.doneBytes > 0 || notes
@@ -1023,7 +1043,12 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           const written = e.doneBytes ?? totalBytes ?? row.doneBytes
           moving.add(row.id)
           const work = row.workFolder
-          save(row, { doneBytes: written, totalBytes: written, engineJobId: null }, STOPPED)
+          try {
+            save(row, { doneBytes: written, totalBytes: written, engineJobId: null }, STOPPED)
+          } catch {
+            // The list cannot be written now: the row has the counts, and the move goes on.
+            changed = true
+          }
           enqueue(row.id, () => putInPlace(row, work))
           break
         }
@@ -1290,7 +1315,14 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
   async function keepOrDropWork(row: DownloadRow): Promise<string | null> {
     const work = row.workFolder
     if (work === null) return null
-    if (!wholeFileWaits(row)) {
+    // A job that ended just as the row was removed has no last count, and its file is whole:
+    // the engine's notes are gone and the file is as long as the download. A part has its notes,
+    // and is of no use alone. What is kept in doubt is a file, and not a loss.
+    const asLongAsTheDownload =
+      row.totalBytes !== null &&
+      files.size?.(workPath(row)) === row.totalBytes &&
+      !engines.get(row.engine)?.hasLeftovers(jobFile(row))
+    if (!wholeFileWaits(row) && !asLongAsTheDownload) {
       await deleteOwnFile(row)
       return null
     }
@@ -1320,12 +1352,14 @@ export function createDownloadManager(deps: ManagerDeps): DownloadManager {
           if (isTorrent(row)) {
             await (deleteFiles ? torrentRows.deleteFiles(row, 'own') : torrentRows.leaveFiles(row))
           } else {
+            // Where the engine's notes are is where the file was, and not where it will be.
+            const file = jobFile(row)
             if (deleteFiles) await deleteOwnFile(row)
             else if (row.workFolder !== null) notMoved = await keepOrDropWork(row)
             // What the engine keeps to carry on goes with an unfinished row, also when its file
             // stays.
             if (notMoved === null && (deleteFiles || row.status !== 'done')) {
-              await discardLeftovers(row)
+              await discardLeftovers(row, file)
             }
           }
         } catch {
