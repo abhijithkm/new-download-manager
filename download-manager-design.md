@@ -1388,7 +1388,12 @@ the file in its folder; Retry moves it again, and Remove that keeps the files
 leaves the row if it cannot place the file. A file is never put over one that is
 there. A file counts as whole only when the engine said so and kept its size, so
 a long file with holes, or one that nothing says anything of, is not moved but
-loaded again. A torrent seeds from its own files and
+loaded again, in a folder of its own. Notes that the engine leaves beside a whole
+file do not change that. A file that cannot be seen, as one on a drive that is not
+there yet, is not forgotten: the row fails with the reason and keeps its count.
+Remove that keeps the files keeps a file that is as long as the download, when
+the engine keeps no notes of it, for a job can end just as the row is removed.
+A torrent seeds from its own files and
 a video has its hidden folder of its own, so neither is moved. The owner can
 switch it off, and a download is then written at its place. (Decided.)
 

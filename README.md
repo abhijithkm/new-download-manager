@@ -196,7 +196,8 @@ Good to know:
   with the reason and the file waits in its folder: **Retry** moves it again and does not download
   it again, and so does **Remove** with the files kept, which leaves the row in the list if the move
   fails once more. A file never goes over one that is there: it takes the next free name, such as
-  `a (1).zip`. Torrents seed from their own files, and a video has a hidden folder of its own while
+  `a (1).zip`. A download that stood in a folder on a drive that is not there yet is not forgotten:
+  its row fails with the reason, and **Retry** carries on once the drive is back. Torrents seed from their own files, and a video has a hidden folder of its own while
   it is made, so neither is moved. With the switch off the folder field is locked and keeps what it
   had.
 
