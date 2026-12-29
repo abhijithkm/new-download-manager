@@ -1097,7 +1097,7 @@ This makes three files in `dist`:
   find out whether a newer version exists.
 
 The video programs make the app much larger. Unpacked (`dist\win-unpacked`), the app folder is
-about 709 MB, of which its tools folder `resources\bin` is about 335 MB. The installer of 0.12.0 is
+about 709 MB, of which its tools folder `resources\bin` is about 335 MB. The installer of 0.13.0 is
 228 MB, against 117 MB for 0.2.0, which came without yt-dlp, FFmpeg and Deno. These two are the
 sizes Windows and the browsers show, where 1 MB is 1,048,576 bytes.
 
@@ -1163,7 +1163,7 @@ new version.
 3. Make the release. The tag is the version with a `v` in front, and all three files go in:
 
    ```powershell
-   gh release create v0.12.0 dist/otter-download-manager-0.12.0-setup.exe dist/otter-download-manager-0.12.0-setup.exe.blockmap dist/latest.yml --title "Otter Download Manager 0.12.0" --notes "What changed"
+   gh release create v0.13.0 dist/otter-download-manager-0.13.0-setup.exe dist/otter-download-manager-0.13.0-setup.exe.blockmap dist/latest.yml --title "Otter Download Manager 0.13.0" --notes "What changed"
    ```
 
 4. Look at the [website](#website) a few minutes later. It takes the new release by itself: the
