@@ -166,6 +166,26 @@ describe('moveFile', () => {
       expect([...disk.files.keys()]).toEqual(['C:\\dl\\a.zip'])
     })
 
+    it('never replaces a file that turns up under the name while the held file is waited for', async () => {
+      const disk = memoryDisk({ 'C:\\work\\a.zip': 'whole file' })
+      const rename = disk.ops.rename
+      let tries = 0
+      disk.ops.rename = async (from, to) => {
+        tries++
+        if (tries === 1) {
+          // Another program saves a file under the real name while this one is held.
+          disk.files.set('C:\\dl\\a.zip', 'the owners own')
+          throw Object.assign(new Error('held'), { code: 'EBUSY' })
+        }
+        await rename(from, to)
+      }
+      await expect(moveFile('C:\\work\\a.zip', 'C:\\dl\\a.zip', disk.ops, 0)).rejects.toMatchObject(
+        { code: 'EEXIST' }
+      )
+      expect(disk.files.get('C:\\dl\\a.zip')).toBe('the owners own')
+      expect(disk.files.get('C:\\work\\a.zip')).toBe('whole file')
+    })
+
     it('is given up on when it stays held, with what Windows said', async () => {
       const disk = held('EBUSY', Infinity)
       await expect(moveFile('C:\\work\\a.zip', 'C:\\dl\\a.zip', disk.ops, 0)).rejects.toMatchObject(

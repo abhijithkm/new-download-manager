@@ -443,8 +443,9 @@ describe('a whole file that waits in its folder for its move', () => {
 describe('a file that is not known to be whole', () => {
   const work = `${ROOT}\\7-0a1b2c3d`
 
-  it('is not taken for whole when it is as long as the download but its count is short', async () => {
-    // A file engine writes pieces where they belong: the file can be long and still have holes.
+  it('is not taken for whole when it is as long as the download but its count is short, nor carried on', async () => {
+    // A file engine writes pieces where they belong: the file can be long and still have holes,
+    // and without its notes the engine takes the length of a file for what is there.
     const first = await setup()
     const id = first.store.insertDownload(
       sample({
@@ -457,6 +458,31 @@ describe('a file that is not known to be whole', () => {
     ).id
     first.disk.set(`${work}\\a.zip`, 1000)
     const rig = await setup({ store: first.store, disk: first.disk })
+    await rig.m.resume([id])
+    expect(rig.files.move).not.toHaveBeenCalled()
+    // It is loaded again, in a folder of its own, and what stood in the old one is gone.
+    expect(rig.files.removeFolder).toHaveBeenCalledWith(work)
+    expect(rig.disk.has(`${work}\\a.zip`)).toBe(false)
+    expect(rig.engine.started).toHaveLength(1)
+    expect(rig.engine.started[0]).toMatchObject({ continuePartial: false, fileName: 'a.zip' })
+    expect(rig.engine.started[0].folder).toMatch(OWN_FOLDER)
+    expect(rig.engine.started[0].folder).not.toBe(work)
+  })
+
+  it('is carried on from the notes of the engine, when the count is short', async () => {
+    const first = await setup()
+    const id = first.store.insertDownload(
+      sample({
+        status: 'paused',
+        workFolder: work,
+        doneBytes: 600,
+        totalBytes: 1000,
+        folder: `${base}\\Archives`
+      })
+    ).id
+    first.disk.set(`${work}\\a.zip`, 1000)
+    first.engine.leftovers.add(`${work}\\a.zip`)
+    const rig = await setup({ store: first.store, disk: first.disk, engines: [first.engine] })
     await rig.m.resume([id])
     expect(rig.files.move).not.toHaveBeenCalled()
     expect(rig.engine.started).toHaveLength(1)
@@ -602,18 +628,18 @@ describe('a part of a file', () => {
     expect(rig.row().workFolder).toBe(work)
   })
 
-  it('is no whole file when the engine still keeps its notes beside it, whatever its size', async () => {
-    // A file engine can make a file as big as the download at the start.
+  it('is a whole file when its count and its size say so, whatever notes the engine keeps beside it', async () => {
+    // The engine counts a piece only when it is written: a count as big as the download leaves
+    // no hole. Notes that stay beside such a file are no reason to load it again.
     const first = await setup()
     const id = paused(first, { doneBytes: 1000 })
     first.disk.set(`${work}\\a.zip`, 1000)
     first.engine.leftovers.add(`${work}\\a.zip`)
-    // The engine that kept the notes is the one that is asked for them again.
     const rig = await setup({ store: first.store, disk: first.disk, engines: [first.engine] })
     await rig.m.resume([id])
-    expect(rig.engine.started).toHaveLength(1)
-    expect(rig.engine.started[0]).toMatchObject({ folder: work, continuePartial: true })
-    expect(rig.files.move).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(rig.row().status).toBe('done'))
+    expect(rig.engine.started).toHaveLength(0)
+    expect(rig.disk.has(`${base}\\Archives\\a.zip`)).toBe(true)
   })
 
   it('is no whole file when it is smaller than the download', async () => {
@@ -738,5 +764,148 @@ describe('a folder that was made for a download', () => {
     expect(rig.engine.started).toHaveLength(1)
     expect(rig.engine.started[0]).toMatchObject({ folder: work, continuePartial: false })
     expect(rig.row().workFolder).toBe(work)
+  })
+})
+
+describe('the file of the owner at the place of a download', () => {
+  const CAPTURED = {
+    url: 'https://cdn.test/files/a.zip',
+    sourcePage: 'https://page.test/dl',
+    cookie: '',
+    userAgent: 'UA/1'
+  }
+
+  it("is not taken for the download's own after a download from a browser turned out to be another file", async () => {
+    const rig = await setup()
+    await rig.m.addCaptured(CAPTURED)
+    const work = rig.row().workFolder!
+    rig.disk.set(path.join(work, 'a.zip'), 300)
+    rig.engine.emit({
+      type: 'progress',
+      jobId: 'job-1',
+      doneBytes: 300,
+      totalBytes: 300,
+      speedBps: 1,
+      connections: 1
+    })
+    await vi.waitFor(() => expect(rig.row().workFolder).toBeNull())
+    // The owner saves a file under that name by hand. It was never written by the download.
+    const place = path.join(rig.row().folder, 'a.zip')
+    rig.disk.set(place, 5)
+    await rig.m.remove([rig.row().id], true)
+    expect(rig.m.list()).toHaveLength(0)
+    expect(rig.disk.get(place)).toBe(5)
+  })
+
+  it("is not taken for the download's own after a job that failed before it wrote anything", async () => {
+    const rig = await setup({ root: null })
+    await rig.m.addUrl('https://h/a.zip')
+    expect(rig.row().workFolder).toBeNull()
+    rig.engine.emit({ type: 'failed', jobId: 'job-1', reason: 'HTTP 404' })
+    await vi.waitFor(() => expect(rig.row().status).toBe('failed'))
+    const place = path.join(rig.row().folder, 'a.zip')
+    rig.disk.set(place, 5)
+    await rig.m.remove([rig.row().id], true)
+    expect(rig.disk.get(place)).toBe(5)
+  })
+
+  it("is still taken for the download's own when the job that failed had written a part", async () => {
+    const rig = await setup({ root: null })
+    await rig.m.addUrl('https://h/a.zip')
+    const place = path.join(rig.row().folder, 'a.zip')
+    rig.disk.set(place, 400)
+    rig.engine.emit({
+      type: 'progress',
+      jobId: 'job-1',
+      doneBytes: 400,
+      totalBytes: 1000,
+      speedBps: 1,
+      connections: 1
+    })
+    rig.engine.emit({ type: 'failed', jobId: 'job-1', reason: 'Connection lost' })
+    await vi.waitFor(() => expect(rig.row().status).toBe('failed'))
+    await rig.m.remove([rig.row().id], true)
+    expect(rig.disk.has(place)).toBe(false)
+  })
+})
+
+describe('a whole file whose notes could not be removed', () => {
+  it('is moved by Retry though the engine still keeps notes of it, and the server cannot carry on', async () => {
+    const rig = await setup({ probe: (url) => ({ ...okProbe(url), resumable: false }) })
+    const { id, work, place } = await loaded(rig)
+    // The engine finished, but a program holds its control file: it stays beside the file.
+    rig.engine.leftovers.add(path.join(work, 'a.zip'))
+    rig.move.failWith = errno('EACCES')
+    finish(rig)
+    await vi.waitFor(() => expect(rig.row().status).toBe('failed'))
+    rig.move.failWith = null
+    await rig.m.retry([id])
+    await vi.waitFor(() => expect(rig.row().status).toBe('done'))
+    expect(rig.disk.has(place)).toBe(true)
+    expect(rig.engine.started).toHaveLength(1)
+  })
+
+  it('is not lost when it is removed, keeping the files, while the engine says it is whole', async () => {
+    const rig = await setup()
+    const { id, place } = await loaded(rig)
+    // The download ends while the row is on its way out: the engine's last word comes with the cancel.
+    const cancel = rig.engine.cancel.bind(rig.engine)
+    rig.engine.cancel = async (jobId: string) => {
+      finish(rig, 1000)
+      await cancel(jobId)
+    }
+    await rig.m.remove([id], false)
+    expect(rig.m.list()).toHaveLength(0)
+    expect(rig.disk.has(place)).toBe(true)
+  })
+})
+
+describe('a move that is overtaken', () => {
+  it('leaves the note of the row as it was when the move and the removal both fail', async () => {
+    const rig = await setup()
+    const { id } = await loaded(rig)
+    let release!: () => void
+    rig.move.hold = new Promise<void>((resolve) => (release = resolve))
+    finish(rig)
+    await vi.waitFor(() => expect(rig.files.move).toHaveBeenCalledTimes(1))
+    expect(rig.row().note).toMatch(/^Moving to /)
+    const removing = rig.m.remove([id], false)
+    rig.move.failWith = errno('ENOSPC')
+    release()
+    await expect(removing).rejects.toThrow(/Could not move a.zip to the download folder/)
+    // The row stays, and it does not claim to be moving.
+    expect(rig.row().status).toBe('failed')
+    expect(rig.row().note).toBeNull()
+  })
+
+  it('does not touch the new job of a download that was started again meanwhile', async () => {
+    const rig = await setup()
+    const { id } = await loaded(rig)
+    const old = rig.row().workFolder!
+    // The restart is asked for, and the old job ends before it is carried out.
+    const restarting = rig.m.restart([id])
+    finish(rig)
+    await restarting
+    await vi.waitFor(() => expect(rig.engine.started).toHaveLength(2))
+    await vi.waitFor(() => expect(rig.row().status).toBe('running'))
+    expect(rig.files.move).not.toHaveBeenCalled()
+    expect(rig.row()).toMatchObject({ status: 'running', error: null })
+    expect(rig.row().workFolder).not.toBe(old)
+    expect(rig.row().note).toBeNull()
+  })
+
+  it('does not call a file that is in its place a failure when the list cannot be written', async () => {
+    const rig = await setup()
+    const { place } = await loaded(rig)
+    const write = rig.store.updateDownload.bind(rig.store)
+    rig.store.updateDownload = (id, patch) => {
+      if (patch.status === 'done') throw new Error('database or disk is full')
+      return write(id, patch)
+    }
+    finish(rig)
+    await vi.waitFor(() => expect(rig.files.move).toHaveBeenCalled())
+    await vi.waitFor(() => expect(rig.row().status).toBe('done'))
+    expect(rig.disk.has(place)).toBe(true)
+    expect(rig.row().error).toBeNull()
   })
 })

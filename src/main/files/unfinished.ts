@@ -104,9 +104,15 @@ export async function moveFile(
   waitMs: number = HELD_WAIT_MS
 ): Promise<void> {
   const taken = (): Error => Object.assign(new Error('A file is there'), { code: 'EEXIST' })
+  // A rename replaces a file on Windows, so the name is looked at before every try: a file that
+  // turns up while a held file is waited for is not gone over.
+  const renameTo = (source: string): Promise<void> => {
+    if (ops.exists(to)) throw taken()
+    return ops.rename(source, to)
+  }
   if (ops.exists(to)) throw taken()
   try {
-    await whenFree(() => ops.rename(from, to), waitMs)
+    await whenFree(async () => renameTo(from), waitMs)
     return
   } catch (err) {
     if (codeOf(err) !== 'EXDEV') throw err
@@ -119,9 +125,8 @@ export async function moveFile(
     if ((await ops.size(partial)) !== (await ops.size(from))) {
       throw Object.assign(new Error('The copy is short'), { code: 'ESHORT' })
     }
-    // The copy took a while: a rename replaces a file, so look again just before it.
-    if (ops.exists(to)) throw taken()
-    await whenFree(() => ops.rename(partial, to), waitMs)
+    // The copy took a while: look again before every try of the rename.
+    await whenFree(async () => renameTo(partial), waitMs)
   } catch (err) {
     await ops.remove(partial).catch(() => {})
     throw err
