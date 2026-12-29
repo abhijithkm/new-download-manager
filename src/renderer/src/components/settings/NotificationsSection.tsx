@@ -40,7 +40,7 @@ export function NotificationsSection({ settings, onChange, ...state }: Props): R
         <h3>Tell me when</h3>
         <SwitchLine
           label="A download finishes"
-          hint="Click it to see the file in its folder. Not shown while the app's window is in front."
+          hint="Click one to see its file in its folder. Not shown while the app's window is in front."
           checked={settings.notifyDone}
           onSave={(on) => onChange({ notifyDone: on })}
         />

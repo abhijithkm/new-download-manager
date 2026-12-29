@@ -54,10 +54,12 @@ export interface Notices {
 }
 
 /**
- * Downloads that end within this long are told in one notification: a queue of small files
- * would otherwise cover the screen.
+ * Downloads that end within this long of each other are told in one notification: a queue of
+ * small files would otherwise cover the screen.
  */
 const GATHER_MS = 2000
+/** A queue that goes on ending one after another is told at the latest this long after its first. */
+const GATHER_MAX_MS = 10_000
 
 /** Which of the two the notify of outside.ts means: it is told by its title. */
 export function outsideKind(title: string): 'started' | 'refused' {
@@ -87,7 +89,11 @@ export function createNotices(deps: NoticeDeps): Notices {
   const known = new Map<number, DownloadStatus>()
   let finished: Ended[] = []
   let failed: Ended[] = []
-  let cancelGather: (() => void) | null = null
+  /** Waits for the next ending; every ending starts it again. */
+  let cancelQuiet: (() => void) | null = null
+  /** The longest wait, from the first ending. */
+  let cancelLongest: (() => void) | null = null
+  let stopped = false
   /** The version that was told as ready, so that it is told once. */
   let toldVersion: string | null = null
 
@@ -112,8 +118,15 @@ export function createNotices(deps: NoticeDeps): Notices {
     deps.show({ title, body, silent: !deps.settings().notifySound, onClick })
   }
 
+  function stopWaiting(): void {
+    if (cancelQuiet) cancelQuiet()
+    if (cancelLongest) cancelLongest()
+    cancelQuiet = null
+    cancelLongest = null
+  }
+
   function flush(): void {
-    cancelGather = null
+    stopWaiting()
     const done = finished
     const bad = failed
     finished = []
@@ -142,6 +155,8 @@ export function createNotices(deps: NoticeDeps): Notices {
 
   return {
     rowsChanged(rows) {
+      if (stopped) return
+      let ending = false
       const ids = new Set<number>()
       for (const row of rows) {
         ids.add(row.id)
@@ -158,11 +173,14 @@ export function createNotices(deps: NoticeDeps): Notices {
         }
         if (row.status === 'done') finished.push(ended)
         else if (row.status === 'failed') failed.push(ended)
+        else continue
+        ending = true
       }
       for (const id of [...known.keys()]) if (!ids.has(id)) known.delete(id)
-      if ((finished.length > 0 || failed.length > 0) && cancelGather === null) {
-        cancelGather = deps.after(GATHER_MS, flush)
-      }
+      if (!ending) return
+      if (cancelQuiet) cancelQuiet()
+      cancelQuiet = deps.after(GATHER_MS, flush)
+      cancelLongest ??= deps.after(GATHER_MAX_MS, flush)
     },
 
     updateChanged(status) {
@@ -188,8 +206,8 @@ export function createNotices(deps: NoticeDeps): Notices {
     },
 
     stop() {
-      if (cancelGather) cancelGather()
-      cancelGather = null
+      stopped = true
+      stopWaiting()
       finished = []
       failed = []
     }

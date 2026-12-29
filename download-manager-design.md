@@ -1418,7 +1418,8 @@ Same card style as the main window. Groups:
   the browser", "A link or torrent could not be added" and "A new version is
   ready"; and under "How", "Play a sound" and a line "Not seeing any?" with
   the buttons "Show a test" and "Windows settings". With the main switch off
-  the switches under it are off and drawn dimmed, and they keep their state.
+  everything under it is locked (a disabled fieldset: out of the tab order)
+  and drawn dimmed, and the switches keep their state.
   The list names it with "Off", "On", "Nothing chosen" or "3 of 5 kinds on".
 - Browser link: for each of Chrome, Edge and Brave one of "Connected", "Not
   connected" (linked, but the browser is closed or has no extension loaded)
@@ -1458,17 +1459,20 @@ new ones without a visit to Settings):
   from queued or running to done or failed. A row that is first seen as done
   was done before; one the owner paused or removed never counts. The list is
   looked at once at the start, so what was done then is not news. Downloads
-  that end within 2 seconds of the first one are gathered into one
+  that end within 2 seconds of each other are gathered into one
   notification each for done and for failed ("4 downloads finished", with two
-  names and "and 2 more"). A single finished download names the file and its
-  size, and a click shows the file in its folder; every other click opens the
-  window. A failed one gives the reason of the row. (Calls: the 2 seconds, and
+  names and "and 2 more"): every ending starts the 2 seconds again, and a
+  queue that keeps ending is told 10 seconds after its first ending at the
+  latest, so 100 small files are not told every 2 seconds for ever. A single
+  finished download names the file and its size, and a click shows the file in
+  its folder; every other click opens the window. A failed one gives the reason of the row. (Calls: the 2 seconds, and
   that finished comes before failed.)
 - Neither of the two is told while the window is in front: on screen, not
-  minimized, and with the keyboard. The owner sees the list then, and the
-  shut-down countdown, which brings the window forward, is not told twice.
-  The switches are read when the notification is due, not when the download
-  ended.
+  minimized, and with the keyboard. The owner sees the list then. (Windows
+  may not give the keyboard to a window that the app brings forward from the
+  tray, as the shut-down countdown does; then the notification is shown too.
+  Not measured.) The switches are read when the notification is due, not when
+  the download ended.
 - A new version that is ready, once for each version, also when its switch is
   off at that moment, so that switching it on later does not tell an old
   one. It says "It installs when you quit the app." with automatic updates,
@@ -1481,7 +1485,8 @@ new ones without a visit to Settings):
   on, so the test is how the owner finds out. (Calls.)
 - The notifications of outside.ts keep their one `notify(title, body)`; its
   kind is told by the title: "Download not added" is the refusal, any other
-  the start. A test pins that pairing.
+  the start, "Saved for later" too. A test pins that pairing. (Call: a new
+  title would count as a start until it is added to `outsideKind`.)
 
 The newest 8 notifications are kept alive so that their clicks work. (Call.)
 

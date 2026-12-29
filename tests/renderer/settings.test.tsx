@@ -1411,7 +1411,7 @@ describe('notifications', () => {
     [
       'A download finishes',
       'notifyDone',
-      `Click it to see the file in its folder. ${WINDOW_IN_FRONT}`
+      `Click one to see its file in its folder. ${WINDOW_IN_FRONT}`
     ],
     ['A download fails', 'notifyFailed', `Says why. Click it to open the app. ${WINDOW_IN_FRONT}`],
     [

@@ -2,7 +2,8 @@ import {
   createNotices,
   outsideKind,
   type Note,
-  type NoticeSettings
+  type NoticeSettings,
+  type Notices
 } from '../../src/main/shell/notices'
 import type { DownloadRow, DownloadStatus, UpdateStatus } from '../../src/shared/types'
 import { row as plainRow } from '../helpers/row'
@@ -40,16 +41,22 @@ interface Setup {
   showWindow: ReturnType<typeof vi.fn>
   showFile: ReturnType<typeof vi.fn>
   notices: Notices
-  /** Lets the gathering time of every waiting timer go by. */
+  /** Lets the time of every timer that waits go by, the first one first. */
   wait(): void
-  waiting(): number
+  /** Lets the time of the timer that waits this long go by. */
+  fire(ms: number): void
+  /** The waits that are set, in milliseconds. */
+  waiting(): number[]
+  /** How many waits were ever set. */
+  armed(): number
 }
 
 /** The notices with everything around them made by hand: time stands still until it is moved. */
 function setup(overrides: Partial<NoticeSettings> = {}): Setup {
   const settings: NoticeSettings = { ...ALL_ON, ...overrides }
   const shown: Note[] = []
-  const timers: { run: () => void; cancelled: boolean }[] = []
+  const timers: { ms: number; run: () => void; cancelled: boolean }[] = []
+  let made = 0
   const state = { inFront: false }
   const showWindow = vi.fn()
   const showFile = vi.fn()
@@ -59,8 +66,9 @@ function setup(overrides: Partial<NoticeSettings> = {}): Setup {
     windowInFront: () => state.inFront,
     showWindow,
     showFile,
-    after: (_ms, run) => {
-      const timer = { run, cancelled: false }
+    after: (ms, run) => {
+      made++
+      const timer = { ms, run, cancelled: false }
       timers.push(timer)
       return () => void (timer.cancelled = true)
     }
@@ -75,7 +83,13 @@ function setup(overrides: Partial<NoticeSettings> = {}): Setup {
     wait: () => {
       for (const timer of timers.splice(0)) if (!timer.cancelled) timer.run()
     },
-    waiting: () => timers.filter((timer) => !timer.cancelled).length
+    fire: (ms) => {
+      const timer = timers.find((other) => other.ms === ms && !other.cancelled)
+      if (!timer) throw new Error(`no wait of ${ms} ms is set`)
+      timer.run()
+    },
+    waiting: () => timers.filter((timer) => !timer.cancelled).map((timer) => timer.ms),
+    armed: () => made
   }
 }
 
@@ -152,7 +166,7 @@ describe('a download that finishes', () => {
     t.notices.rowsChanged([row(1, 'paused')])
     t.wait()
     expect(t.shown).toEqual([])
-    expect(t.waiting()).toBe(0)
+    expect(t.waiting()).toEqual([])
   })
 
   it('is told with the others that end in the same moment, in one notification', () => {
@@ -160,7 +174,6 @@ describe('a download that finishes', () => {
     t.notices.rowsChanged([row(1, 'running'), row(2, 'running'), row(3, 'running')])
     t.notices.rowsChanged([row(1, 'done'), row(2, 'running'), row(3, 'running')])
     t.notices.rowsChanged([row(1, 'done'), row(2, 'done'), row(3, 'running')])
-    expect(t.waiting()).toBe(1)
     t.wait()
     expect(t.shown).toHaveLength(1)
     expect(t.shown[0]).toMatchObject({
@@ -204,6 +217,59 @@ describe('a download that finishes', () => {
     t.notices.rowsChanged([row(1, 'done'), row(2, 'running')])
     t.wait()
     expect(t.shown).toEqual([])
+  })
+})
+
+describe('how long it waits for the others', () => {
+  it('waits two seconds for the next one, and ten seconds at the most from the first', () => {
+    const t = setup()
+    t.notices.rowsChanged([row(1, 'running'), row(2, 'running')])
+    t.notices.rowsChanged([row(1, 'done'), row(2, 'running')])
+    expect(t.waiting().sort((a, b) => a - b)).toEqual([2000, 10000])
+  })
+
+  it('starts the two seconds again at every ending, and keeps the ten', () => {
+    const t = setup()
+    t.notices.rowsChanged([row(1, 'running'), row(2, 'running'), row(3, 'running')])
+    t.notices.rowsChanged([row(1, 'done'), row(2, 'running'), row(3, 'running')])
+    const first = t.armed()
+    t.notices.rowsChanged([row(1, 'done'), row(2, 'done'), row(3, 'running')])
+    expect(t.armed()).toBe(first + 1)
+    expect(t.waiting().sort((a, b) => a - b)).toEqual([2000, 10000])
+    // Not told yet: the next one may come. Told once, with both, when the quiet is over.
+    expect(t.shown).toEqual([])
+    t.fire(2000)
+    expect(t.shown.map((note) => note.title)).toEqual(['2 downloads finished'])
+    expect(t.waiting()).toEqual([])
+  })
+
+  it('does not start the wait again for a list that only repeats what was seen', () => {
+    const t = setup()
+    t.notices.rowsChanged([row(1, 'running'), row(2, 'running')])
+    t.notices.rowsChanged([row(1, 'done'), row(2, 'running')])
+    const before = t.armed()
+    t.notices.rowsChanged([row(1, 'done'), row(2, 'running')])
+    t.notices.rowsChanged([row(1, 'done'), row(2, 'running')])
+    expect(t.armed()).toBe(before)
+  })
+
+  it('tells a queue that never stops ending after ten seconds, whatever comes after', () => {
+    const t = setup()
+    const list = (done: number): DownloadRow[] =>
+      [1, 2, 3, 4].map((id) => row(id, id <= done ? 'done' : 'running'))
+    t.notices.rowsChanged(list(0))
+    t.notices.rowsChanged(list(1))
+    t.notices.rowsChanged(list(2))
+    t.notices.rowsChanged(list(3))
+    expect(t.shown).toEqual([])
+    t.fire(10000)
+    expect(t.shown).toHaveLength(1)
+    expect(t.shown[0].title).toBe('3 downloads finished')
+    expect(t.waiting()).toEqual([])
+    // What ends after that starts a gathering of its own.
+    t.notices.rowsChanged(list(4))
+    t.wait()
+    expect(t.shown.map((note) => note.title)).toEqual(['3 downloads finished', 'Download finished'])
   })
 })
 
@@ -331,6 +397,8 @@ describe('what happens outside the list', () => {
   it('takes the notification of outside.ts that names the refusal as refused, and any other as started', () => {
     expect(outsideKind('Download not added')).toBe('refused')
     expect(outsideKind('Download started')).toBe('started')
+    // A link sent with "Download later" is told as a start too: it is a download from the browser.
+    expect(outsideKind('Saved for later')).toBe('started')
   })
 })
 
@@ -420,6 +488,16 @@ describe('stopping', () => {
     t.notices.stop()
     t.wait()
     expect(t.shown).toEqual([])
-    expect(t.waiting()).toBe(0)
+    expect(t.waiting()).toEqual([])
+  })
+
+  it('tells nothing that ends after it, and sets no wait for it', () => {
+    const t = setup()
+    t.notices.rowsChanged([row(1, 'running')])
+    t.notices.stop()
+    t.notices.rowsChanged([row(1, 'done')])
+    expect(t.waiting()).toEqual([])
+    t.wait()
+    expect(t.shown).toEqual([])
   })
 })

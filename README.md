@@ -188,21 +188,23 @@ Good to know:
 The app tells you what happens while you are not looking at it, in Windows notifications.
 **Settings** > **Notifications** switches them all off, or one kind at a time:
 
-- **A download finishes.** The notification names the file and its size. A click shows the file in
-  its folder.
+- **A download finishes.** The notification names the file and its size. A click on it shows the
+  file in its folder. (A click on a notification for several downloads opens the app.)
 - **A download fails.** It says why. A click opens the app.
 - **A download starts from the browser** while the window stays in the background. This is what
-  **When a download starts** in App decides.
+  **When a download starts** in App decides. A link sent with "Download later" is told here too.
 - **A link or torrent could not be added.**
 - **A new version is ready.** It says whether the update installs when you quit.
 
 Downloads that end within two seconds of each other share one notification, such as "4 downloads
-finished", so a queue of small files does not cover the screen. While the app's window is in front,
+finished", so a queue of small files does not cover the screen. A queue that keeps ending is told at
+the latest ten seconds after its first. While the app's window is in front,
 a finished or failed download is not told, because the list shows it. A download that you paused or
 removed is never told. All kinds are on until you switch them off.
 
 **Play a sound** switches off the sound that Windows plays with a notification. **Show a test**
-shows one at once, also when every kind is off. If you see none, **Windows settings** opens Windows'
+shows one at once, also when all five kinds are switched off. With **Show notifications** off, the
+choices below it wait, dimmed, and keep what you had chosen. If you see none, **Windows settings** opens Windows'
 own notification settings: Windows can block notifications for the app, or hold them back while
 Focus or Do not disturb is on, and the app cannot tell.
 
