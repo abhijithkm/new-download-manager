@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { Ellipsis } from 'lucide-react'
 import type { DownloadRow as RowData, DownloadStatus } from '../../../shared/types'
 import { CATEGORY_ICONS } from '../lib/categoryIcons'
@@ -33,6 +34,7 @@ export function DownloadRow({
   onMenu
 }: Props): React.JSX.Element {
   const Icon = CATEGORY_ICONS[row.category]
+  const main = useRef<HTMLDivElement>(null)
   const done = percent(row)
   const showBar = done !== null && (row.status === 'running' || row.status === 'paused')
   const waiting = waitsForLater(row)
@@ -46,7 +48,35 @@ export function DownloadRow({
 
   return (
     <li role="none" className={`row ${row.status}${selected ? ' selected' : ''}`}>
+      {/*
+        The box is for the pointer, and the option beside it already says that the row is selected
+        and takes the keys. So a screen reader is not shown the box, and Tab does not stop at it:
+        shown, it would say the same thing twice, and put one more stop in front of every row. A
+        control inside the option would not do either. A click on it ticks that row, as Ctrl-click
+        does, or extends a range with Shift, and the keyboard goes to the option as it does after a
+        click on the row.
+      */}
+      <span
+        className="row-pick"
+        // No focus into a box that nothing can reach by keyboard.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          onSelect(e.shiftKey ? 'range' : 'toggle')
+          main.current?.focus()
+        }}
+      >
+        <input
+          type="checkbox"
+          className="pick"
+          aria-hidden="true"
+          tabIndex={-1}
+          checked={selected}
+          // Ticked as the row is selected. The click is handled by the cell around the box.
+          readOnly
+        />
+      </span>
       <div
+        ref={main}
         role="option"
         aria-selected={selected}
         tabIndex={0}

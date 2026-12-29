@@ -12,6 +12,7 @@ import { ChevronRight } from 'lucide-react'
 import { SEPARATOR } from '../../../shared/format'
 import { linesOf, treeOf, type FolderNode, type TorrentFile } from '../lib/fileTree'
 import { formatBytes } from '../lib/format'
+import { TickBox, type TickState } from './TickBox'
 
 /** With more files than this the folders are shut at first. */
 const MOST_FILES_OPEN = 100
@@ -136,45 +137,11 @@ export function TorrentFiles({
   )
 }
 
-/** How many of some files are ticked. */
-type TickState = 'none' | 'some' | 'all'
-
 function stateOf(of: (number | TorrentFile)[], ticked: ReadonlySet<number>): TickState {
   let count = 0
   for (const one of of) if (ticked.has(typeof one === 'number' ? one : one.n)) count++
   if (count === 0) return 'none'
   return count === of.length ? 'all' : 'some'
-}
-
-interface TickBoxProps {
-  ref?: React.RefObject<HTMLInputElement | null>
-  state: TickState
-  label?: string
-  describedBy?: string
-  onChange(on: boolean): void
-}
-
-/** A tick box for several files. It is mixed while only some of them are ticked. */
-function TickBox({ ref, state, label, describedBy, onChange }: TickBoxProps): React.JSX.Element {
-  const own = useRef<HTMLInputElement>(null)
-  const box = ref ?? own
-
-  // "Mixed" is no attribute: it is set on the box itself. A click takes it away, so it is set
-  // again after every change.
-  useLayoutEffect(() => {
-    if (box.current) box.current.indeterminate = state === 'some'
-  })
-
-  return (
-    <input
-      ref={box}
-      type="checkbox"
-      aria-label={label}
-      aria-describedby={describedBy}
-      checked={state === 'all'}
-      onChange={(e) => onChange(e.target.checked)}
-    />
-  )
 }
 
 /** Deeper folders than this stand no further to the right: their names need the room. */

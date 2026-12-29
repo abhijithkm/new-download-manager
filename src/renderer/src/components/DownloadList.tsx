@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { DownloadRow as RowData } from '../../../shared/types'
 import { DownloadRow, type SelectHow } from './DownloadRow'
+import { TickBox, type TickState } from './TickBox'
 
 /** later: mark it "Download later". now: start a marked one now, or let a running one go on past the stop time. */
 export type RowAction =
@@ -64,53 +65,75 @@ export function DownloadList(props: Props): React.JSX.Element {
     }
   }
 
+  // Of the rows shown only: a selected row that is gone, or that the category hides, is not counted.
+  const chosen = rows.filter((row) => selected.has(row.id)).length
+  const state: TickState = chosen === 0 ? 'none' : chosen === rows.length ? 'all' : 'some'
+  const countId = useId()
+
   return (
-    <div
-      className="list-scroll"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClearSelection()
-      }}
-    >
-      {rows.length === 0 ? (
-        <div className="empty">
-          <p className="empty-title">{empty.title}</p>
-          {empty.line && <p>{empty.line}</p>}
-        </div>
-      ) : (
-        <ul
-          ref={listRef}
-          className="rows"
-          role="listbox"
-          aria-label="Downloads"
-          aria-multiselectable="true"
-          onKeyDown={onKeyDown}
-        >
-          {rows.map((row) => (
-            <DownloadRow
-              key={row.id}
-              row={row}
-              selected={selected.has(row.id)}
-              scheduleOn={props.scheduleOn}
-              onSelect={(how) => onSelect(row.id, how)}
-              onOpen={() => onOpen(row)}
-              onMenu={(x, y) => setMenu({ rowId: row.id, x, y })}
+    <>
+      {rows.length > 0 && (
+        <div className="list-head">
+          <label className="list-all">
+            {/* The name stays "Select all": the text beside the box says how many are selected. */}
+            <TickBox
+              className="pick"
+              state={state}
+              label="Select all"
+              describedBy={chosen > 0 ? countId : undefined}
+              onChange={(on) => (on ? onSelectAll() : onClearSelection())}
             />
-          ))}
-        </ul>
+            <span id={countId}>{chosen === 0 ? 'Select all' : `${chosen} selected`}</span>
+          </label>
+        </div>
       )}
-      {menu && menuRow && (
-        <RowMenu
-          row={menuRow}
-          x={menu.x}
-          y={menu.y}
-          onClose={closeMenu}
-          onAction={(action) => {
-            closeMenu()
-            props.onMenuAction(action, menuRow)
-          }}
-        />
-      )}
-    </div>
+      <div
+        className="list-scroll"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClearSelection()
+        }}
+      >
+        {rows.length === 0 ? (
+          <div className="empty">
+            <p className="empty-title">{empty.title}</p>
+            {empty.line && <p>{empty.line}</p>}
+          </div>
+        ) : (
+          <ul
+            ref={listRef}
+            className="rows"
+            role="listbox"
+            aria-label="Downloads"
+            aria-multiselectable="true"
+            onKeyDown={onKeyDown}
+          >
+            {rows.map((row) => (
+              <DownloadRow
+                key={row.id}
+                row={row}
+                selected={selected.has(row.id)}
+                scheduleOn={props.scheduleOn}
+                onSelect={(how) => onSelect(row.id, how)}
+                onOpen={() => onOpen(row)}
+                onMenu={(x, y) => setMenu({ rowId: row.id, x, y })}
+              />
+            ))}
+          </ul>
+        )}
+        {menu && menuRow && (
+          <RowMenu
+            row={menuRow}
+            x={menu.x}
+            y={menu.y}
+            onClose={closeMenu}
+            onAction={(action) => {
+              closeMenu()
+              props.onMenuAction(action, menuRow)
+            }}
+          />
+        )}
+      </div>
+    </>
   )
 }
 

@@ -545,6 +545,83 @@ select {
   color: inherit;
 }
 
+/* The tick box of a row, and the one over the list for all of them. The browser's checkbox
+   underneath, drawn by the page: it keeps its states, and in Windows' contrast themes the browser
+   would take its fill and its mark away. */
+.pick {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 2px solid var(--text-muted);
+  border-radius: 5px;
+  background: var(--card-bg);
+  appearance: none;
+  cursor: pointer;
+  forced-color-adjust: none;
+}
+
+.pick:hover {
+  border-color: var(--primary-ink);
+}
+
+.pick:checked,
+.pick:indeterminate {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+
+/* The tick of a box that is ticked, and the dash of one that is ticked for some. */
+.pick:checked:not(:indeterminate)::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 4px;
+  width: 5px;
+  height: 10px;
+  border: solid var(--primary-text);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.pick:indeterminate::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--primary-text);
+  transform: translateY(-50%);
+}
+
+/* Over the rows, which scroll under it: the box for all of them and how many are selected. Its box
+   stands where the boxes of the rows do, and its text where their icons do. */
+.list-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 0 14px 0 16px;
+  border-bottom: 1px solid var(--card-border);
+  background: var(--hover-bg);
+}
+
+.list-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  height: 36px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+}
+
 .list-scroll {
   flex: 1;
   min-height: 0;
@@ -559,9 +636,11 @@ select {
   list-style: none;
 }
 
+/* The box, the row itself, and the More button. The row has what is left, and a long name gets
+   shorter: the row never grows sideways. */
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   padding-right: 10px;
   border-bottom: 1px solid var(--card-border);
@@ -575,12 +654,22 @@ select {
   background: var(--selected-bg);
 }
 
+/* The box is as high as the row, so that the pointer has more than the box to find. */
+.row-pick {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  padding: 0 4px 0 16px;
+  cursor: pointer;
+  user-select: none;
+}
+
 .row-main {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 14px;
-  padding: 12px 8px 12px 16px;
+  padding: 12px 8px 12px 10px;
   cursor: default;
   user-select: none;
   outline-offset: -2px;

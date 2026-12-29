@@ -529,6 +529,18 @@ Layout:
   Done, Failed). A torrent's row says `14 peers` (or `1 peer`) where a
   file's says `8 connections`, and `looking for peers` while it has none and
   nothing arrives. (Call.)
+- Selecting. Asked for by the owner after version 0.11.0: "a selectable checkbox in the list". Each
+  row has a tick box at its left, always shown, ticked while the row is selected. A click on it
+  selects that row and keeps the others, as Ctrl+click on the row does, and Shift+click on it
+  extends a range. A click on the rest of the row works as before. Over the rows, when there are
+  any, a slim bar holds a box "Select all" and a text: "Select all" while none are selected, else
+  "3 selected" (or "1 selected"). The box is empty, half ticked or ticked when none, some or all
+  of the rows the category shows are selected. A click on it selects all of those rows, or, when
+  all are selected, clears the selection. Rows the category hides are never selected by it, and
+  never counted. The
+  boxes of the rows are for the pointer: the row stays the option of the list box, says what is
+  selected to a screen reader and keeps the keys, so Tab does not stop at the boxes and a screen
+  reader is not shown them. The box of "Select all" is an ordinary labelled checkbox. (Call.)
 - Toolbar over the list: Resume, Pause, Delete act on the selected rows.
   "Clear finished" removes finished rows from the list and leaves the files
   on disk. (Decided: the button. Call: files stay.)

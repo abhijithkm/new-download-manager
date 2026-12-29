@@ -256,3 +256,98 @@ describe('the Settings page', () => {
     expect(rulesFor('.step:nth-last-child(2)::before').map(([name]) => name)).toContain('bottom')
   })
 })
+
+/** The token a rule names, wherever in the value: "var(--primary)" in "2px solid var(--primary)". */
+function tokenIn(selector: string, property: string): string {
+  const value = rulesFor(selector).find(([name]) => name === property)?.[1] ?? ''
+  const named = /var\(--([\w-]+)\)/.exec(value)?.[1]
+  if (named === undefined) throw new Error(`${selector} names no token for ${property}`)
+  return named
+}
+
+// The tick box of a row, and the one over the list for all of them. Both are the browser's
+// checkbox, drawn by the page: the browser's own would not be the same size in every theme.
+describe('the tick boxes of the list', () => {
+  it('are drawn by the page: 18px, with corners rounded by 5px, in no browser style', () => {
+    expect(rulesFor('.pick')).toEqual(
+      expect.arrayContaining([
+        ['appearance', 'none'],
+        ['width', '18px'],
+        ['height', '18px'],
+        ['border-radius', '5px']
+      ])
+    )
+  })
+
+  it("keep their fill and their marks in Windows' contrast themes", () => {
+    expect(rulesFor('.pick')).toContainEqual(['forced-color-adjust', 'none'])
+  })
+
+  it('draw a tick for a ticked box and a dash for a half ticked one, in the colour for text on it', () => {
+    expect(rulesFor('.pick:checked:not(:indeterminate)::after').length).toBeGreaterThan(0)
+    expect(rulesFor('.pick:indeterminate::after').length).toBeGreaterThan(0)
+    expect(tokenIn('.pick:checked:not(:indeterminate)::after', 'border')).toBe('primary-text')
+    expect(tokenIn('.pick:indeterminate::after', 'background')).toBe('primary-text')
+  })
+
+  it('are filled with the primary colour when ticked or half ticked', () => {
+    expect(tokenIn('.pick:checked', 'background')).toBe('primary')
+    expect(tokenIn('.pick:indeterminate', 'background')).toBe('primary')
+  })
+
+  // On the card, under the pointer, and chosen: where a row and the bar over the rows can stand.
+  describe.each(['light', 'dark'] as const)('can be seen, %s', (theme) => {
+    it.each(['card-bg', 'hover-bg', 'selected-bg'])('empty, and ticked, on %s', (ground) => {
+      const edge = token(theme, tokenIn('.pick', 'border'))
+      const fill = token(theme, tokenIn('.pick:checked', 'background'))
+      expect(contrast(edge, token(theme, ground))).toBeGreaterThanOrEqual(3)
+      expect(contrast(fill, token(theme, ground))).toBeGreaterThanOrEqual(3)
+    })
+
+    it('with the mark readable on the fill', () => {
+      const mark = token(theme, tokenIn('.pick:indeterminate::after', 'background'))
+      const fill = token(theme, tokenIn('.pick:indeterminate', 'background'))
+      expect(contrast(mark, fill)).toBeGreaterThanOrEqual(4.5)
+    })
+  })
+
+  it('show the ring of the keyboard, which nothing here takes away', () => {
+    expect(rulesFor(':focus-visible').map(([name]) => name)).toContain('outline')
+    const own = RULES.filter(
+      (one) => one.at === null && /\.(pick|list-all|row-pick)\b/.test(one.selector)
+    )
+    expect(own.length).toBeGreaterThan(0)
+    expect(own.flatMap((one) => one.declarations).filter(([name]) => name === 'outline')).toEqual(
+      []
+    )
+  })
+
+  it('have the pointer of a control', () => {
+    expect(rulesFor('.pick')).toContainEqual(['cursor', 'pointer'])
+    expect(rulesFor('.row-pick')).toContainEqual(['cursor', 'pointer'])
+    expect(rulesFor('.list-all')).toContainEqual(['cursor', 'pointer'])
+  })
+
+  // A box in front of the icon takes room from the name, and never from the edge of the window:
+  // in the narrowest window a long name gets shorter, and no row grows sideways.
+  it('leave the name of a row the room that is left, whatever its length', () => {
+    expect(rulesFor('.row')).toContainEqual(['grid-template-columns', 'auto minmax(0, 1fr) auto'])
+    expect(rulesFor('.row-main')).toContainEqual([
+      'grid-template-columns',
+      'auto minmax(0, 1fr) auto'
+    ])
+    expect(rulesFor('.row-pick')).toContainEqual(['align-self', 'stretch'])
+    expect(rulesFor('.row-name')).toEqual(
+      expect.arrayContaining([
+        ['overflow', 'hidden'],
+        ['text-overflow', 'ellipsis'],
+        ['white-space', 'nowrap']
+      ])
+    )
+  })
+
+  it('keep the bar over the rows in place while the rows scroll', () => {
+    expect(rulesFor('.list-head')).toContainEqual(['flex', 'none'])
+    expect(rulesFor('.list-scroll')).toContainEqual(['overflow-y', 'auto'])
+  })
+})

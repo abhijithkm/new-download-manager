@@ -89,6 +89,9 @@ and press Enter. The address of a page with a video offers a list of qualities f
 
 - Select rows with a click, Ctrl+click or Shift+click, then use **Resume**, **Pause** or
   **Delete**. The arrow keys, Delete and Ctrl+A work too.
+- Every row has a box at its left. Tick it to select that row and keep the others; Shift+click on a
+  box selects a range. **Select all**, above the list, ticks every row the list shows, and clears
+  the selection when all are ticked. Beside it the list says how many are selected.
 - Double-click a finished row to open the file. For a torrent of several files it opens the folder.
 - The **...** button on a row, or a right-click, gives Details, Show in folder, Copy address (for a
   torrent, a magnet link), Restart, and Retry on a failed row.
